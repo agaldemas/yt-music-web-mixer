@@ -255,34 +255,36 @@
     if (c.els.npActions) {
       var act = c.els.npActions;
       act.innerHTML = '';
-      if (info.id) {
+      c.els.npInfoBtn = null;
+      const isSoundCloud = info.provider === 'soundcloud';
+      const site = isSoundCloud ? 'SoundCloud' : 'YouTube';
+      if (info.id && (!isSoundCloud || /^https:\/\/soundcloud\.com\//.test(info.url))) {
         var ytBtn = document.createElement('a');
         ytBtn.className = 'search-result-youtube-link';
-        ytBtn.href = 'https://www.youtube.com/watch?v=' + encodeURIComponent(info.id);
+        ytBtn.href = isSoundCloud ? info.url : 'https://www.youtube.com/watch?v=' + encodeURIComponent(info.id);
         ytBtn.target = '_blank';
         ytBtn.rel = 'noopener noreferrer';
-        ytBtn.setAttribute('aria-label', 'Ouvrir ' + info.id + ' sur YouTube');
-        ytBtn.title = 'Ouvrir sur YouTube : ' + info.id;
+        ytBtn.setAttribute('aria-label', 'Ouvrir ' + info.id + ' sur ' + site);
+        ytBtn.title = 'Ouvrir sur ' + site + ' : ' + info.id;
         ytBtn.innerHTML = '<span class="youtube-play-icon" aria-hidden="true">▶</span>';
-        ytBtn.addEventListener('click', function (e) {
+        if (!isSoundCloud) ytBtn.addEventListener('click', function (e) {
           if (!window.confirm('Ouvrir cette vidéo YouTube dans un nouvel onglet ?\n\nID : ' + info.id)) {
             e.preventDefault();
           }
         });
         act.appendChild(ytBtn);
         c.npYtBtn = ytBtn;
-
-        var infoBtn = document.createElement('button');
-        infoBtn.type = 'button';
-        infoBtn.className = 'np-info-btn';
-        infoBtn.textContent = '!';
-        infoBtn.setAttribute('aria-label', 'Afficher la description');
-        infoBtn.title = 'Afficher la description';
-        infoBtn.addEventListener('click', function () {
-          toggleDesc(c);
-        });
-        act.appendChild(infoBtn);
-        c.els.npInfoBtn = infoBtn;
+        if (!isSoundCloud) {
+          var infoBtn = document.createElement('button');
+          infoBtn.type = 'button';
+          infoBtn.className = 'np-info-btn';
+          infoBtn.textContent = '!';
+          infoBtn.setAttribute('aria-label', 'Afficher la description');
+          infoBtn.title = 'Afficher la description';
+          infoBtn.addEventListener('click', function () { toggleDesc(c); });
+          act.appendChild(infoBtn);
+          c.els.npInfoBtn = infoBtn;
+        }
       } else {
         c.npYtBtn = null;
         c.els.npInfoBtn = null;

@@ -6,23 +6,31 @@ Cette page explique chaque contrôle du **deck DJ** (voie A ou B). Le mode DJ ac
 
 ---
 
-## 🔄 Les deux modes de l'application
+## 🔄 Les trois modes de l’application
 
-L'application fonctionne en **dual mode** : un bouton dans l'en-tête permute les **deux decks ensemble** entre le mode DJ et le mode vidéo YouTube. Il n'y a pas de mode hybride (un deck DJ + un deck YT) — la bascule est globale.
+Le menu de l’en-tête bascule **les deux voies ensemble** entre YouTube, SoundCloud et DJ. Les lecteurs intégrés ne se mélangent pas entre eux : pour mixer YouTube et SoundCloud sur deux voies, passe en DJ.
 
 ### Mode YT IFrame (YouTube) 📺
 
 ![Application en mode YouTube IFrame](app-youtube-mode.png)
 
-> Le bouton d'en-tête affiche **📺 YT IFrame**. Lecteur vidéo YouTube officiel, mais le "mixage" se fait **uniquement par contrôle du volume** (`setVolume`) — pas de DSP possible sur l'iframe (origine croisée, pas de CORS). Les contrôles DJ (trim, EQ, filtre, pitch, BPM, scratch, cue/loop, visualiseur) sont masqués.
+> Le lecteur vidéo YouTube officiel mélange les voies **par volume uniquement**. Les contrôles DJ (trim, EQ, filtre, pitch, BPM, scratch, cue/loop, visualiseur) sont masqués.
+
+### Mode SoundCloud
+
+Recherche par mot-clé ou colle le lien complet HTTPS d’une piste `soundcloud.com`. Le widget officiel mélange les voies **par volume uniquement** ; utilise « Activer le son » sur chaque voie. Ce mode nécessite le serveur local et `yt-dlp`, mais aucune clé SoundCloud. Les liens courts `on.soundcloud.com` ne sont pas reconnus.
 
 ### Mode DJ (Audio / DSP) 🔊
 
 ![Application en mode DJ](app-dj-mode.png)
 
-> Le bouton d'en-tête affiche **🔊 DJ**. Le flux audio est extrait localement (backend `yt-dlp`) puis traité via **Web Audio API**. On perd la vidéo YouTube (audio-only) mais on gagne le vrai mixage : crossfade audio réel, trim, EQ, filtres, analyse spectrale, scratch vinyle, BPM, cue/loop. Le visualiseur spectral et la platine scratch remplacent la vidéo.
+> Le bouton d’en-tête affiche **DJ**. Le flux audio est extrait localement (backend `yt-dlp`) puis traité via **Web Audio API**. On perd la vidéo YouTube (audio-only) mais on gagne le vrai mixage : crossfade audio réel, trim, EQ, filtres, analyse spectrale, scratch vinyle, BPM, cue/loop. Le visualiseur spectral et la platine scratch remplacent la vidéo.
 
-> 💡 **Pour passer de l'un à l'autre** : clique sur le bouton **🔊 DJ / 📺 YT IFrame** dans l'en-tête. Le mode « Auto » (résolution au démarrage) n'est atteignable que depuis la modal Paramètres.
+Avec le backend local, le bouton **YT ↔ SC** de chaque voie change le catalogue de recherche sans changer la piste qui joue. Une même piste conserve sa position lors d’une bascule ; si le navigateur bloque la reprise automatique, relance la lecture. De retour en DJ après un passage par un lecteur intégré, le mix précédent est restauré sauf si tu as choisi une autre piste compatible sur la voie.
+
+Pour SoundCloud en DJ, `ffmpeg` et `ffprobe` sont également requis. L’extraction refuse les pistes uniquement disponibles en extrait et applique la limite de durée configurée sur le serveur. Le premier chargement peut prendre plusieurs secondes ; le MP3 validé est mis en cache.
+
+« Auto » reste disponible dans les Paramètres uniquement.
 
 ---
 
@@ -40,8 +48,8 @@ Chaque deck (voie A à gauche, voie B à droite) contient, de haut en bas :
 
 | Zone | Rôle |
 |------|------|
-| **Recherche** | Champ de recherche YouTube (clé API) ou Piped (sans clé). Les résultats se superposent au lecteur. Sélectionner un morceau, appuyer sur **Échap**, cliquer en dehors ou utiliser **▲** ferme le popup ; **▼** le rouvre et **✕** efface la recherche. |
-| **Now playing** | Miniature, titre, uploader, badge de mode (DJ · DSP / YT IFrame) |
+| **Recherche** | YouTube (API ou Piped) ou SoundCloud selon le bouton **YT ↔ SC**. Les résultats se superposent au lecteur. Sélectionner un morceau, appuyer sur **Échap**, cliquer en dehors ou utiliser **▲** ferme le popup ; **▼** le rouvre et **✕** efface la recherche. |
+| **Now playing** | Miniature, titre, uploader, badge de mode (DJ · DSP / YT IFrame / SoundCloud) |
 | **Fichier local** | Deux boutons : **📁 Load local** (importer un fichier audio depuis le disque) et **💾 Save local** (télécharger le MP3 en cours) |
 | **Lecteur + visualiseur + scratch** | Canvas spectre/waveform (remplace la vidéo YouTube en mode DJ) + **platine vinyle scratch** à droite. En mode DJ, la forme d’onde sous le curseur de lecture représente le morceau entier et reste visible en pause. |
 | **Barre de transport** | ▶/⏸ lecture/pause, curseur de position, temps courant / durée |
@@ -134,7 +142,7 @@ Chaque deck embarque une **platine vinyle tactile** (`.platter`) à droite du vi
 2. Fais glisser en cercle : ta vitesse angulaire → vitesse du scratch (bidirectionnel).
 3. Relâche : le son reprend là où tu as arrêté le scratch.
 
-> ⚠️ Le scratch ne fonctionne qu'en **mode DJ** (mode Piped audio). En mode IFrame YouTube, la platine est masquée. Le buffer nécessite que le flux audio soit accessible (backend local `yt-dlp` ou Piped avec CORS).
+> ⚠️ Le scratch ne fonctionne qu'en **mode DJ** (mode Piped audio). En modes YouTube et SoundCloud, la platine est masquée. Le buffer nécessite que le flux audio soit accessible (backend local `yt-dlp` ou Piped avec CORS).
 
 ---
 
@@ -153,7 +161,7 @@ En mode DJ, chaque deck a un bouton **📁 Load local** qui permet d'ouvrir un f
 
 ### 💾 Save Local — Sauvegarder le morceau en cours
 
-Le bouton **💾 Save local** copie le MP3 du morceau courant en modes DJ et YouTube, sans interrompre la lecture. Il reste grisé si aucun MP3 terminé n’existe dans le cache local (y compris si le morceau n’a été lu qu’en IFrame), si la source est déjà un fichier local, ou si aucune vidéo n’est chargée. Cliquer ne lance ni extraction ni conversion.
+Le bouton **💾 Save local** copie le MP3 du morceau courant dans les trois modes, sans interrompre la lecture. Il reste grisé si aucun MP3 terminé n’existe dans le cache local (y compris si le morceau n’a été lu qu’en IFrame), si la source est déjà un fichier local, ou si aucune piste distante n’est chargée. Cliquer ne lance ni extraction ni conversion.
 
 - **Nom proposé** : `<titre>-<artiste>.mp3`, `<titre>.mp3` sans artiste, ou `audio-<id>.mp3` sans titre.
 - **Destination** : le gestionnaire de téléchargements du navigateur prend le relais. Active « Demander où enregistrer chaque fichier » dans les paramètres de téléchargement si tu veux choisir le dossier à chaque fois.
@@ -238,7 +246,7 @@ Depuis la modal **Paramètres** (bouton ⚙️ dans l'en-tête), tu peux configu
 
 ### 🔄 Auto XF — case à cocher dans la barre de mixage
 
-À droite du bouton **⏸️ Pause both**, une case **🔄 Auto XF** permet d'**armer** (cochée) ou **désarmer** (décochée) le crossfade progressif, dans les **deux modes** (DJ et YT IFrame) :
+À droite du bouton **⏸️ Pause both**, une case **🔄 Auto XF** permet d'**armer** (cochée) ou **désarmer** (décochée) le crossfade progressif, dans **les trois modes** :
 
 | État | Comportement du slider crossfade |
 |------|----------------------------------|
@@ -284,7 +292,7 @@ Les réglages suivants sont sauvegardés dans le `localStorage` et restaurés au
 
 ## ⚠️ Limites & points d'attention
 
-- **Mode DJ uniquement** : le bloc CUE & LOOP, le scratch, le trim, et les contrôles DJ sont masqués en mode IFrame YouTube.
+- **Mode DJ uniquement** : le bloc CUE & LOOP, le scratch, le trim, et les contrôles DJ sont masqués en modes YouTube et SoundCloud.
 - **BPM approximatif** (±2-3 BPM) : les boucles de N beats peuvent être légèrement décalées sur des morceaux à tempo variable (transitions, breaks).
 - **Loop de N beats sans BPM** : si le détecteur n'a pas encore de valeur, attends quelques secondes que le BPM provisoire (orange) s'affiche.
 - **Deux boucles actives** (A et B) : tu peux avoir une boucle active sur chaque voie simultanément — utile pour caler une transition.

@@ -37,7 +37,7 @@ window.YT_CONFIG = {
   TEST_VIDEO_B: 'sBBxnnIQ-Vk',
   // Mode de lecture par défaut quand aucune préférence n'est persistée.
   // 'auto' → Piped Audio (DSP) si reachable, sinon IFrame YouTube (volume-only).
-  // Valeurs possibles pour STORAGE_KEYS.PLAYER_MODE : 'auto' | 'piped' | 'iframe'.
+  // Valeurs possibles : 'auto' | 'piped' | 'iframe' | 'soundcloud'.
   PLAYER_MODE_DEFAULT: 'auto',
   // Crossfade progressif par paliers. La valeur cible du slider est atteinte
   // par incréments de stepPercent toutes les stepIntervalMs ms (via setInterval).

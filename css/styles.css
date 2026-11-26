@@ -46,25 +46,35 @@ input { font-family: inherit; }
   transition: background 0.12s, border-color 0.12s, color 0.12s, opacity 0.12s;
 }
 /* Mode Piped actif (Audio / DSP) : teinte verte */
-body.mode-piped .player-mode-btn[aria-pressed="true"] {
+body.mode-piped .player-mode-btn {
   background: #0f2a1f;
   border-color: #2f6b52;
   color: #6ee7b7;
 }
 /* Mode IFrame actif (YouTube) : teinte bleue */
-body.mode-iframe .player-mode-btn[aria-pressed="false"] {
+body.mode-iframe:not(.mode-soundcloud) .player-mode-btn {
   background: #1b2a52;
   border-color: #3b6bd6;
   color: #93c5fd;
 }
-/* Mode contraint (Piped indisponible) : grisé + curseur interdit */
-.player-mode-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-  background: #1f2430;
-  border-color: #2e3444;
-  color: #9ca3af;
+/* Menu de lecture global. */
+.player-mode-control { position: relative; }
+.player-mode-menu {
+  position: absolute;
+  z-index: 50;
+  inset: calc(100% + 4px) 0 auto auto;
+  min-width: 130px;
+  padding: 4px;
+  background: #15181f;
+  border: 1px solid #2e3444;
+  border-radius: 8px;
 }
+.player-mode-menu button { width: 100%; padding: 6px 10px; color: inherit; background: transparent; border: 0; text-align: left; }
+.player-mode-menu button:hover, .player-mode-menu button:focus-visible { background: #272d3b; }
+.player-mode-menu button[aria-checked="true"] { color: #93c5fd; }
+body.mode-soundcloud .deck-player { aspect-ratio: auto; min-height: 166px; }
+body.mode-soundcloud .player-placeholder { position: absolute; pointer-events: none; }
+.sc-widget-frame { width: 100%; height: 166px; display: block; border: 0; }
 
 /* ===== Banner d'erreur global ===== */
 .api-error-banner {

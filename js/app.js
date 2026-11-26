@@ -1,10 +1,8 @@
 /* app.js — bootstrap, câblage événements, état global
  *
- * Dual mode (section 4 du plan de migration Piped) :
- *   - Mode Piped Audio (Web Audio DSP) ou IFrame YouTube (volume-only).
- *   - Détection au démarrage : 'auto' → Piped si reachable, sinon IFrame.
- *   - Bascule globale (en-tête) : permute les DEUX decks Piped ↔ IFrame.
- *   - Mode manuel (Paramètres) : auto / Piped / IFrame.
+ * Modes globaux : YouTube et SoundCloud (volume), DJ (Web Audio DSP).
+ * Au démarrage, « Auto » préfère le backend DJ local, sinon YouTube.
+ * Le menu de l’en-tête bascule les deux voies ensemble.
  *   - Fallback runtime : si Piped échoue en lecture, alerte globale proposant
  *     de rebasculer les deux decks en IFrame (jamais de mode hybride).
  *
@@ -44,6 +42,8 @@
     resolvedMode: 'iframe',              // 'piped' | 'iframe' (mode réellement actif)
     pipedAvailable: false,               // Piped reachable au dernier test
     audioAvailable: false,                // backend local audio réellement prêt
+    soundCloudAvailable: false,
+    localFiles: { A: null, B: null },
     visualizers: { A: null, B: null, master: null }, // instances Visualizer par voie + master
     bpmRafId: null,                      // boucle de rafraîchissement des badges BPM
     // Cue points & boucles (phase 10) — mode Piped uniquement
@@ -53,6 +53,14 @@
     loopActive: { A: false, B: false },    // boucle A↔B active par voie
     loopRafId: null,                       // boucle de surveillance des loops
   };
+
+  const decks = ['A', 'B'];
+  const modeLabels = { iframe: 'YouTube', soundcloud: 'SoundCloud', piped: 'DJ' };
+  const modeMemory = {
+    last: { youtube: {}, soundcloud: {} }, dj: {}, replacements: {},
+  };
+  const playerEpoch = { A: 0, B: 0 };
+  let switching = false;
 
   // ===== Helpers UI =====
 
@@ -385,7 +393,7 @@
     var videoId = state.videoIds[deck];
     var player = state.players[deck];
     var isDj = state.backendMode[deck] === 'piped';
-    var info = { title: '', uploader: '', thumbnailUrl: '', modeLabel: isDj ? 'DJ · DSP' : 'YT IFrame', id: videoId };
+    var info = { title: '', uploader: '', thumbnailUrl: '', modeLabel: isDj ? 'DJ · DSP' : state.resolvedMode === 'soundcloud' ? 'SoundCloud' : 'YT IFrame', id: videoId };
 
     if (state.sourceKind[deck] === 'local') {
       if (player) {
@@ -394,6 +402,10 @@
         info.thumbnailUrl = player.lastLocalCover || FALLBACK_THUMB;
         info.modeLabel = 'Fichier local' + (player.lastLocalFileName ? ' (' + player.lastLocalFileName + ')' : '');
       }
+    } else if (videoId && state.sourceKind[deck] === 'soundcloud') {
+      const knownSc = state.videoInfo[deck];
+      if (knownSc?.id === videoId) Object.assign(info, knownSc);
+      info.provider = 'soundcloud';
     } else if (videoId) {
       var known = state.videoInfo[deck];
       if (!known || known.id !== videoId) known = {};
@@ -485,7 +497,7 @@
   function loadPlayerMode() {
     try {
       var m = localStorage.getItem(CFG.STORAGE_KEYS.PLAYER_MODE);
-      if (m === 'auto' || m === 'piped' || m === 'iframe') return m;
+      if (m === 'auto' || Object.hasOwn(modeLabels, m)) return m;
     } catch (e) { /* ignore */ }
     return CFG.PLAYER_MODE_DEFAULT || 'auto';
   }
@@ -524,7 +536,8 @@
   // Applique la classe de mode sur <body> (hooks CSS pour l'UI DJ future).
   function applyModeBodyClass(mode) {
     document.body.classList.toggle('mode-piped', mode === 'piped');
-    document.body.classList.toggle('mode-iframe', mode === 'iframe');
+    document.body.classList.toggle('mode-iframe', mode !== 'piped');
+    document.body.classList.toggle('mode-soundcloud', mode === 'soundcloud');
   }
 
   // Met à jour le bouton global de bascule (libellé + état désactivé).
@@ -533,22 +546,21 @@
   function updateModeButton() {
     var btn = document.getElementById('player-mode-btn');
     if (!btn) return;
-    var piped = state.resolvedMode === 'piped';
-    btn.textContent = piped ? '🔊 DJ' : '📺 YT IFrame';
-    btn.setAttribute('aria-pressed', piped ? 'true' : 'false');
-    var blockedFromIframe = (!piped && !state.pipedAvailable);
-    btn.disabled = blockedFromIframe;
-    btn.title = blockedFromIframe
-      ? 'Mode DJ indisponible (instances Piped injoignables).'
-      : (piped
-        ? 'Mode DJ (DSP audio). Cliquez pour repasser en YT IFrame (vidéo YouTube).'
-        : 'Mode YT IFrame (volume uniquement). Cliquez pour le mode DJ (DSP audio).');
+    btn.textContent = modeLabels[state.resolvedMode] + ' ▾';
+    document.querySelectorAll('#player-mode-menu [data-mode]').forEach(function (item) {
+      item.setAttribute('aria-checked', String(item.dataset.mode === state.resolvedMode));
+      if (item.dataset.mode === 'soundcloud') item.hidden = !state.soundCloudAvailable;
+    });
   }
 
   // Synchronise le <select> de la modal Paramètres avec l'état courant.
   function syncSettingsModeSelect() {
     var sel = document.getElementById('player-mode-select');
-    if (sel) sel.value = state.playerMode;
+    if (sel) {
+      const soundcloud = sel.querySelector('option[value="soundcloud"]');
+      if (soundcloud) soundcloud.hidden = soundcloud.disabled = !state.soundCloudAvailable;
+      sel.value = state.playerMode === 'soundcloud' && !state.soundCloudAvailable ? state.resolvedMode : state.playerMode;
+    }
   }
 
   // ===== Alerte fallback Piped → IFrame =====
@@ -569,15 +581,44 @@
 
   function wireModeButton() {
     var btn = document.getElementById('player-mode-btn');
-    if (!btn) return;
-    btn.addEventListener('click', function () {
-      if (btn.disabled) return;
-      var target = (state.resolvedMode === 'piped') ? 'iframe' : 'piped';
-      // La bascule globale persiste un mode CONCRET (surcharge 'auto').
-      switchResolvedMode(target).then(function (ok) {
-        if (ok) { state.playerMode = target; persistPlayerMode(target); }
-        syncSettingsModeSelect();
-      });
+    const menu = document.getElementById('player-mode-menu');
+    if (!btn || !menu) return;
+    const items = () => Array.from(menu.querySelectorAll('button:not([hidden])'));
+    function close(focus) {
+      menu.hidden = true;
+      btn.setAttribute('aria-expanded', 'false');
+      if (focus) btn.focus();
+    }
+    function open(last) {
+      menu.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+      const choices = items();
+      (last ? choices.at(-1) : choices.find(i => i.dataset.mode === state.resolvedMode) || choices[0])?.focus();
+    }
+    btn.addEventListener('click', () => { if (menu.hidden) open(false); else close(false); });
+    btn.addEventListener('keydown', event => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); open(event.key === 'ArrowUp'); }
+    });
+    menu.addEventListener('keydown', event => {
+      if (event.key === 'Tab') { close(true); return; }
+      if (!['Escape', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      if (event.key === 'Escape') { event.stopPropagation(); close(true); return; }
+      const choices = items();
+      const at = choices.indexOf(document.activeElement);
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1
+        : (at + (event.key === 'ArrowUp' ? -1 : 1) + choices.length) % choices.length;
+      choices[next]?.focus();
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!menu.hidden && !menu.contains(event.target) && !btn.contains(event.target)) close(false);
+    });
+    menu.addEventListener('click', async function (event) {
+      const target = event.target.closest('[data-mode]')?.dataset.mode;
+      if (!target) return;
+      close(true);
+      if (await switchResolvedMode(target)) { state.playerMode = target; persistPlayerMode(target); }
+      syncSettingsModeSelect();
     });
   }
 
@@ -614,9 +655,9 @@
           if (ok) {
             state.playerMode = m;
             persistPlayerMode(m);
-            showStatus('Mode « ' + (m === 'piped' ? 'DJ' : 'YT IFrame') + ' » activé.', true);
+            showStatus('Mode « ' + modeLabels[m] + ' » activé.', true);
           } else {
-            showStatus('Bascule impossible : DJ indisponible. Reste en YT IFrame.', false);
+            showStatus('Bascule impossible. Le mode actuel est conservé.', false);
           }
           syncSettingsModeSelect();
         });
@@ -661,6 +702,7 @@
   // - Piped : déconnecte la chaîne Web Audio + retire l'élément <audio>.
   // - IFrame : retire l'iframe et recrée le div placeholder.
   function teardownPlayer(deck) {
+    playerEpoch[deck] += 1;
     var p = state.players[deck];
     if (p) {
       try { if (typeof p.pauseVideo === 'function') p.pauseVideo(); } catch (e) {}
@@ -694,19 +736,23 @@
     // canplay (changement de vidéo) — il ne faut pas réappliquer la position
     // d'origine sur une vidéo nouvellement sélectionnée.
     var pendingRestore = restore
-      ? { currentTime: restore.currentTime || 0, wasPlaying: !!restore.wasPlaying }
+      ? { ...restore }
       : null;
     const playerElId = 'player-' + deck;
-    const usePiped = (state.resolvedMode === 'piped');
-    state.backendMode[deck] = usePiped ? 'piped' : 'iframe';
+    const backend = state.resolvedMode;
+    const usePiped = backend === 'piped';
+    const useSoundCloud = backend === 'soundcloud';
+    const epoch = ++playerEpoch[deck];
+    state.backendMode[deck] = backend;
     state.playerType[deck] = state.backendMode[deck];
-    if (videoId) state.videoIds[deck] = videoId;
+    state.videoIds[deck] = videoId || '';
 
     // Callbacks communs aux deux backends (interface unifiée).
     const callbacks = {
       onReady: function () {
+        if (epoch !== playerEpoch[deck]) return;
         state.ready[deck] = true;
-        state.backendMode[deck] = usePiped ? 'piped' : 'iframe';
+        state.backendMode[deck] = backend;
         state.playerType[deck] = state.backendMode[deck];
         const player = state.players[deck];
         if (state.pendingVideoId[deck] && player) {
@@ -723,6 +769,7 @@
         Mixer.applyVolumes();
         hidePlaceholder(deck);
         clearDeckError(deck);
+        if (state.sourceKind[deck] === 'soundcloud') state.searches[deck]?.markActive?.(state.videoIds[deck]);
         updateNowPlaying(deck);
         // Ré-applique les réglages DJ persistés (EQ + filtre) sur la chaîne
         // (re)créée — les nœuds Web Audio sont neufs, ils repartent à 0.
@@ -734,15 +781,18 @@
         if (pendingRestore) {
           var r = pendingRestore;
           pendingRestore = null;
-          if (r.currentTime && player && typeof player.seekTo === 'function') {
+          const sameTrack = r.videoId === state.videoIds[deck] && r.source === state.sourceKind[deck]
+            && (!r.file || r.file === state.localFiles[deck]);
+          if (sameTrack && r.currentTime && player && typeof player.seekTo === 'function') {
             player.seekTo(r.currentTime);
           }
-          if (r.wasPlaying && player && typeof player.playVideo === 'function') {
+          if (sameTrack && r.wasPlaying && player && typeof player.playVideo === 'function') {
             player.playVideo();
           }
         }
       },
       onStateChange: function (evt) {
+        if (epoch !== playerEpoch[deck]) return;
         // Notifie l'UI de transport (icône play/pause + spinner de buffering).
         // On force toujours la mise à jour (même si l'état n'a pas changé)
         // pour resynchroniser l'icône après un échec de play() optimiste.
@@ -761,10 +811,11 @@
         }
       },
       onError: function (err) {
+        if (epoch !== playerEpoch[deck]) return;
         // En mode Piped, une erreur de lecture non récupérable (URL expirée,
         // instances down, CORS) dégrade le mixage : on propose le fallback
         // global vers IFrame (jamais de mode hybride laissé en place).
-        if (state.resolvedMode === 'piped') showPipedFallbackAlert();
+        if (state.resolvedMode === 'piped' && state.sourceKind[deck] === 'youtube') showPipedFallbackAlert();
         showDeckError(deck, (err && err.message) || 'Erreur de lecture.');
       },
     };
@@ -773,7 +824,18 @@
       // Lecteur audio Piped + chaîne Web Audio (createDeckChain appelé dedans).
       state.players[deck] = AudioPlayer.createAudioPlayer(deck, callbacks);
       // createAudioPlayer ne charge pas la vidéo lui-même → on le fait ici.
-      if (videoId) state.players[deck].loadVideoById(videoId);
+      if (restore?.file) {
+        Promise.resolve(state.players[deck].loadLocalFile(restore.file)).catch(callbacks.onError);
+      } else if (videoId) {
+        const player = state.players[deck];
+        if (restore) player.cueVideoById(videoId, state.sourceKind[deck]);
+        else player.loadVideoById(videoId, state.sourceKind[deck]);
+      }
+    } else if (useSoundCloud) {
+      state.players[deck] = window.SCWrapper.createPlayer(playerElId, Object.assign({
+        color: deck === 'A' ? '#3b82f6' : '#ec4899',
+      }, callbacks));
+      if (videoId) state.players[deck].cueVideoById(state.videoInfo[deck]?.url || videoId);
     } else {
       // Lecteur IFrame YouTube (le constructeur cue la videoId fournie).
       state.players[deck] = window.YTWrapper.createPlayer(playerElId, Object.assign(
@@ -787,10 +849,50 @@
   // vidéo + position + lecture. Aucun mode hybride : les deux decks suivent.
   // Retourne true si la bascule a réussi, false si elle a été abandonnée
   // (Piped injoignable → on reste en IFrame avec un message clair).
+  function updateSearchCatalogs(provenance) {
+    const mode = state.resolvedMode;
+    const toggle = mode === 'piped' && state.audioAvailable && state.soundCloudAvailable;
+    const allows = source => source === 'soundcloud' ? mode === 'soundcloud' || toggle : mode !== 'soundcloud';
+    decks.forEach(deck => {
+      const source = mode === 'soundcloud' || (toggle && (state.sourceKind[deck] === 'soundcloud'
+        || ((!state.videoIds[deck] || state.sourceKind[deck] === 'local') && provenance === 'soundcloud'))) ? 'soundcloud' : 'youtube';
+      state.searches[deck]?.setCatalog?.(source, toggle, allows);
+    });
+  }
+
+  function captureDeck(deck) {
+    const p = state.players[deck];
+    const source = state.sourceKind[deck];
+    const videoId = state.videoIds[deck] || '';
+    const file = source === 'local' ? state.localFiles[deck] : null;
+    if (!videoId && !file) return null;
+    let currentTime = 0;
+    let wasPlaying = false;
+    try {
+      currentTime = p?.getCurrentTime?.() || 0;
+      wasPlaying = p?.getPlayerState?.() === STATE.PLAYING;
+    } catch (_) { /* Un lecteur en cours de chargement peut ne pas répondre. */ }
+    return { source, videoId, file, info: state.videoInfo[deck], currentTime, wasPlaying };
+  }
+
+  function rememberTrack(deck, track) {
+    if (track && modeMemory.last[track.source]) modeMemory.last[track.source][deck] = track;
+  }
+
   async function switchResolvedMode(target, options) {
-    options = options || {};
-    if (target !== 'piped' && target !== 'iframe') return false;
+    if (switching || !Object.hasOwn(modeLabels, target)) return false;
     if (target === state.resolvedMode) return true;
+    switching = true;
+    try { return await doSwitchMode(target, options || {}); }
+    finally { switching = false; }
+  }
+
+  async function doSwitchMode(target, options) {
+    if (target === 'soundcloud' && (!state.soundCloudAvailable || !window.SCWrapper)) {
+      showGlobalError('SoundCloud nécessite le serveur local avec yt-dlp.');
+      return false;
+    }
+    const previous = state.resolvedMode;
 
     // Vers Piped : on vérifie d'abord que Piped est reachable (les instances
     // ont pu tomber depuis le boot). Sinon, bascule abandonnée + message.
@@ -801,23 +903,31 @@
       state.pipedAvailable = pr.reachable;
       updateModeButton();
       if (!pr.reachable) {
-        showGlobalError('Instances DJ indisponibles : bascule en mode DJ impossible. Reste en YT IFrame.');
+        showGlobalError('Mode DJ indisponible. Le mode actuel est conservé.');
         return false;
       }
     }
     hideGlobalError();
 
-    // Snapshot de l'état des 2 decks avant reconstruction.
-    var snapshot = {};
-    ['A', 'B'].forEach(function (deck) {
-      var p = state.players[deck];
-      var ready = state.ready[deck];
-      snapshot[deck] = {
-        videoId: state.videoIds[deck] || '',
-        currentTime: (ready && p && typeof p.getCurrentTime === 'function') ? (p.getCurrentTime() || 0) : 0,
-        wasPlaying: (ready && p && typeof p.getPlayerState === 'function'
-          && p.getPlayerState() === STATE.PLAYING) || false,
-      };
+    const snapshot = {};
+    const targetTracks = {};
+    const targetSource = target === 'soundcloud' ? 'soundcloud' : 'youtube';
+    decks.forEach(deck => {
+      const current = snapshot[deck] = captureDeck(deck);
+      rememberTrack(deck, current);
+      if (previous === 'piped' && (current || state.sourceKind[deck] !== 'soundcloud' || state.audioAvailable)) {
+        modeMemory.dj[deck] = current;
+      }
+      if (target === 'piped') {
+        const lastDj = modeMemory.dj[deck];
+        targetTracks[deck] = current && !modeMemory.replacements[deck] ? current : lastDj || current;
+        modeMemory.replacements[deck] = false;
+      } else {
+        const matches = current?.source === targetSource;
+        const replacement = modeMemory.last[targetSource][deck];
+        targetTracks[deck] = matches ? current : replacement ? { ...replacement, currentTime: 0, wasPlaying: false } : null;
+        modeMemory.replacements[deck] = !matches;
+      }
     });
 
     // Détruit les 2 lecteurs dans l'ancien mode.
@@ -825,14 +935,29 @@
 
     // Applique le nouveau mode (mixer + CSS + alerte).
     state.resolvedMode = target;
-    Mixer.setMode(target);
+    Mixer.setMode(target === 'piped' ? 'piped' : 'iframe');
     applyModeBodyClass(target);
     hidePipedFallbackAlert();
 
     // Recrée les 2 lecteurs dans le mode cible (avec restauration).
-    ['A', 'B'].forEach(function (deck) {
-      createDeckPlayer(deck, snapshot[deck].videoId, snapshot[deck]);
+    decks.forEach(deck => {
+      const track = targetTracks[deck];
+      const unavailable = track?.source === 'soundcloud' && target === 'piped' && !state.audioAvailable;
+      state.sourceKind[deck] = track?.source || targetSource;
+      state.videoInfo[deck] = track?.info || null;
+      state.localFiles[deck] = track?.file || null;
+      if (target === 'soundcloud') { state.muted[deck] = true; updateMuteButtonUI(deck); }
+      createDeckPlayer(deck, unavailable ? '' : track?.videoId, unavailable ? null : track);
+      const placeholder = document.querySelector('.player-placeholder[data-deck="' + deck + '"]');
+      if (placeholder && target === 'soundcloud') {
+        placeholder.style.display = track ? 'none' : '';
+        placeholder.textContent = 'Cherchez une piste SoundCloud ou collez son lien.';
+      }
+      if (unavailable) showDeckError(deck, 'Piste SoundCloud mémorisée : le serveur audio local est requis en DJ.');
+      else if (!track) showDeckError(deck, 'Aucune piste dans ce mode. Choisissez un morceau.');
+      else clearDeckError(deck);
     });
+    updateSearchCatalogs(previous);
 
     updateModeButton();
     syncSettingsModeSelect();
@@ -844,7 +969,7 @@
     // <audio>). En IFrame, on désactive toute boucle active et on arrête la
     // surveillance. Les marqueurs restent en mémoire (et localStorage) pour
     // un retour éventuel en Piped, mais ils ne sont pas appliqués.
-    if (target === 'iframe') {
+    if (target !== 'piped') {
       state.loopActive.A = false; state.loopActive.B = false;
       updateCueLoopUI('A'); updateCueLoopUI('B');
       stopLoopWatch();
@@ -872,23 +997,27 @@
 
   // Appelé par search.js quand l'utilisateur choisit un résultat
   function onSearchSelect(deck, videoId, info) {
-    state.videoIds[deck] = videoId;
-    state.sourceKind[deck] = 'youtube';
-    if (info) state.videoInfo[deck] = Object.assign({ id: videoId }, info);
+    const source = info?.provider === 'soundcloud' ? 'soundcloud' : 'youtube';
+    rememberTrack(deck, captureDeck(deck));
+    modeMemory.replacements[deck] = false;
+    state.videoIds[deck] = videoId || '';
+    state.sourceKind[deck] = source;
+    state.localFiles[deck] = null;
+    state.videoInfo[deck] = info ? Object.assign({ id: videoId }, info) : null;
     if (DeckTransport) DeckTransport.clearDownloadStatus(deck);
     updateNowPlaying(deck);
-    persistVideoId(deck, videoId);
+    if (source === 'youtube') persistVideoId(deck, videoId);
 
     // Marque le résultat comme "en cours" dans la grille (si elle est affichée)
     const search = state.searches[deck];
     if (search && typeof search.markActive === 'function') {
-      search.markActive(videoId);
+      search.markActive(source === 'soundcloud' ? '' : videoId);
     }
 
     const player = state.players[deck];
     if (!player) return;
 
-    if (!state.ready[deck] && state.backendMode[deck] !== 'piped') {
+    if (!state.ready[deck] && state.backendMode[deck] === 'iframe') {
       state.pendingVideoId[deck] = videoId;
       return;
     }
@@ -901,7 +1030,7 @@
     if (player && state.backendMode[deck] === 'piped' && '_pendingPlayRequested' in player) {
       player._pendingPlayRequested = true;
     }
-    player.loadVideoById(videoId);
+    player.loadVideoById(state.resolvedMode === 'soundcloud' ? info?.url || videoId : videoId, source);
 
     // Réinitialise la détection BPM de la voie : le morceau change, les
     // beats accumulés ne sont plus pertinents. On repart en 'detecting'.
@@ -929,8 +1058,8 @@
     updateCueLoopUI(deck);
     if (!state.loopActive.A && !state.loopActive.B) stopLoopWatch();
 
-    // Activer le son systématiquement au changement de vidéo
-    setDeckMuted(deck, false);
+    // Le widget SoundCloud conserve le mute jusqu'au geste dédié.
+    if (state.resolvedMode !== 'soundcloud') setDeckMuted(deck, false);
 
     hidePlaceholder(deck);
     clearDeckError(deck);
@@ -2119,11 +2248,13 @@
 
     // Lecture du mode persisté + résolution.
     state.playerMode = loadPlayerMode();
+    const health = await (window.LocalAPI?.getHealth?.() || Promise.resolve(null));
+    state.soundCloudAvailable = !!health?.dependencies?.ytDlp;
+    state.audioAvailable = !!health?.capabilities?.audio;
     var resolved = state.playerMode;
+    if (resolved === 'soundcloud' && !state.soundCloudAvailable) resolved = 'iframe';
 
     if (resolved === 'auto') {
-      var health = await ((window.LocalAPI && window.LocalAPI.getHealth) ? window.LocalAPI.getHealth() : Promise.resolve(null));
-      state.audioAvailable = !!(health && health.capabilities && health.capabilities.audio);
       state.pipedAvailable = state.audioAvailable || !!(CFG.PIPED_INSTANCES && CFG.PIPED_INSTANCES.length);
       resolved = state.audioAvailable ? 'piped' : 'iframe';
     } else if (resolved === 'piped') {
@@ -2145,15 +2276,24 @@
 
     state.resolvedMode = resolved;
     applyModeBodyClass(resolved);
-    Mixer.setMode(resolved);
+    Mixer.setMode(resolved === 'piped' ? 'piped' : 'iframe');
     Mixer.init(state.players);
 
     // Restaurer les derniers videoIds depuis localStorage, fallback sur les vidéos de test
       const demo = new URLSearchParams(window.location.search).get('demo') === '1';
       const videoIdA = getPersistedVideoId('A') || (demo ? CFG.TEST_VIDEO_A : '');
       const videoIdB = getPersistedVideoId('B') || (demo ? CFG.TEST_VIDEO_B : '');
-    createDeckPlayer('A', videoIdA);
-    createDeckPlayer('B', videoIdB);
+    decks.forEach((deck, i) => {
+      const id = i === 0 ? videoIdA : videoIdB;
+      if (id) modeMemory.last.youtube[deck] = { source: 'youtube', videoId: id, currentTime: 0, wasPlaying: false };
+      if (resolved === 'soundcloud') {
+        state.sourceKind[deck] = 'soundcloud';
+        state.muted[deck] = true;
+        updateMuteButtonUI(deck);
+      }
+      createDeckPlayer(deck, resolved === 'soundcloud' ? '' : id);
+    });
+    updateSearchCatalogs();
 
     updateModeButton();
     syncSettingsModeSelect();
@@ -2183,9 +2323,11 @@
     }
     const player = state.players[deck];
     if (!player || typeof player.loadLocalFile !== 'function') throw new Error('Lecteur audio local indisponible.');
+    rememberTrack(deck, captureDeck(deck));
     state.sourceKind[deck] = 'local';
     state.videoIds[deck] = '';
-    persistVideoId(deck, null);
+    state.videoInfo[deck] = null;
+    state.localFiles[deck] = file;
     const result = await player.loadLocalFile(file);
     updateNowPlaying(deck);
     return result;

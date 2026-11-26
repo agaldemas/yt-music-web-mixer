@@ -18,6 +18,14 @@
     return (s.videoIds && s.videoIds[deck]) || '';
   }
 
+  function currentSource(deck) {
+    return window.state?.sourceKind?.[deck] === 'soundcloud' ? 'sc' : 'yt';
+  }
+
+  function route(name, id, src) {
+    return '/api/' + name + '/' + encodeURIComponent(id) + (src === 'sc' ? '?src=sc' : '');
+  }
+
   function renderSaveButton(deck) {
     var btn = saveButton(deck);
     if (!btn) return;
@@ -25,7 +33,7 @@
     var busy = saving.has(deck);
     btn.disabled = busy || !check || !check.ready;
     btn.title = busy ? 'Sauvegarde en cours…'
-      : !check ? 'Aucune vidéo YouTube chargée'
+      : !check ? 'Aucune piste distante chargée'
       : check.ready ? 'Sauvegarder le MP3 en cache'
       : 'MP3 pas encore disponible dans le cache local';
   }
@@ -33,10 +41,11 @@
   function updateSaveButtonState(deck, info, retry) {
     var api = window.LocalAPI;
     var id = api && api.available() ? currentVideoId(deck) : '';
+    var src = currentSource(deck);
     var check = checks[deck];
-    if (!id || !check || check.id !== id) {
+    if (!id || !check || check.id !== id || check.src !== src) {
       if (check && check.controller) check.controller.abort();
-      check = checks[deck] = id ? { id: id, ready: false, controller: null } : null;
+      check = checks[deck] = id ? { id: id, src: src, ready: false, controller: null } : null;
     }
     if (check && info && info.id === id) check.info = info;
     renderSaveButton(deck);
@@ -46,7 +55,7 @@
     var controller = check.controller = new AbortController();
     var timeout = setTimeout(function () { controller.abort(); }, 5000);
     // HEAD vérifie le disque sans télécharger ni lancer une extraction.
-    return api.fetch('/api/download-ready/' + encodeURIComponent(id), {
+    return api.fetch(route('download-ready', id, src), {
       method: 'HEAD', cache: 'no-store', signal: controller.signal,
     }).then(function (res) {
       check.ready = res.status === 200;
@@ -55,17 +64,17 @@
     }).finally(function () {
       clearTimeout(timeout);
       check.controller = null;
-      if (check === checks[deck] && id === currentVideoId(deck)) renderSaveButton(deck);
+      if (check === checks[deck] && id === currentVideoId(deck) && src === currentSource(deck)) renderSaveButton(deck);
     });
   }
 
   function saveCurrent(deck) {
     var check = checks[deck];
-    if (!check || !check.ready || currentVideoId(deck) !== check.id || saving.has(deck)) return;
+    if (!check || !check.ready || currentVideoId(deck) !== check.id || currentSource(deck) !== check.src || saving.has(deck)) return;
 
     var info = check.info || {};
     var filename = window.buildMp3Filename(info.title, info.uploader, check.id);
-    var url = '/api/download/' + encodeURIComponent(check.id);
+    var url = route('download', check.id, check.src);
     saving.add(deck);
     renderSaveButton(deck);
 

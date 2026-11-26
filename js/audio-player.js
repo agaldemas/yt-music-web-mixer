@@ -264,13 +264,14 @@
 
     function reportLoadError(err) {
       if (err && err.name === 'AbortError') return;
-      const classified = PipedStreams.classifyError(err);
-      const message = classified.message || (err && err.message) || 'Erreur du mode DJ.';
+      const message = state.sourceKind === 'soundcloud'
+        ? (err && err.message) || 'Erreur de lecture SoundCloud.'
+        : PipedStreams.classifyError(err).message || (err && err.message) || 'Erreur du mode DJ.';
       if (window.DeckTransport && typeof window.DeckTransport.setDownloadError === 'function') {
         window.DeckTransport.setDownloadError(deckId, message);
       }
       try {
-        onError({ code: 0, message: message, originalEvent: err });
+        onError({ code: state.sourceKind === 'soundcloud' ? (err && err.code) || 'sc-audio' : 0, message: message, originalEvent: err });
       } catch (_) {}
     }
 
@@ -318,7 +319,7 @@
       // Polling de la progression de l'extraction backend tant que la réponse HTTP n'est pas arrivée
       var progressPollTimer = null;
       var isLocalAudio = /^\/api\/audio\//.test(url) || (typeof location !== 'undefined' && url.indexOf(location.origin + '/api/audio/') === 0);
-      if (isLocalAudio) {
+      if (isLocalAudio && state.sourceKind !== 'soundcloud') {
         var videoIdMatch = url.match(/\/api\/audio\/([a-zA-Z0-9_-]+)/);
         var targetVideoId = videoIdMatch ? videoIdMatch[1] : null;
         if (targetVideoId) {
@@ -344,9 +345,11 @@
         if (progressPollTimer) { clearInterval(progressPollTimer); progressPollTimer = null; }
         if (!res.ok && res.status !== 206) {
           var errorMessage = 'download HTTP ' + res.status;
+          var errorCode;
           try {
             if (typeof res.json === 'function') {
               var errData = await res.json();
+              if (errData && errData.code) errorCode = errData.code;
               if (errData && (errData.error || errData.message)) {
                 errorMessage = errData.error || errData.message;
               }
@@ -355,7 +358,7 @@
               if (errText) errorMessage = errText;
             }
           } catch (e) { /* ignore parse error */ }
-          throw new Error(errorMessage);
+          throw Object.assign(new Error(errorMessage), { code: errorCode });
         }
         var mime = res.headers.get('content-type') || 'audio/mpeg';
         var contentLength = res.headers.get('content-length');
@@ -458,6 +461,11 @@
     // refreshCount évite les boucles infinies (max 2 tentatives).
     async function handleMediaError() {
       if (!audio.error) return;
+      if (state.sourceKind === 'soundcloud') {
+        reportLoadError(new Error('Le fichier audio SoundCloud est illisible.'));
+        return;
+      }
+      if (state.sourceKind !== 'youtube') return;
       const code = audio.error.code || 0;
       if (!RETRYABLE_AUDIO_ERRORS.has(code)) return; // pas une erreur réseau
       if (state.refreshCount >= 2) {
@@ -475,8 +483,10 @@
       state.refreshCount += 1;
       const id = state.currentVideoId;
       if (!id) return;
+      const generation = state.loadGeneration;
       try {
         const entry = await PipedStreams.refreshStream(id);
+        if (!isCurrent(generation)) return;
         const newUrl = PipedStreams.getCorsSafeUrl(entry, entry.bestAudio && entry.bestAudio.stream);
         if (!newUrl) {
           throw new Error('Le mode DJ n\'a pas renvoyé d\'URL audio pour ' + id);
@@ -492,6 +502,7 @@
           }
         }, { once: true });
       } catch (err) {
+        if (!isCurrent(generation)) return;
         const classified = PipedStreams.classifyError(err);
         try {
           onError({
@@ -567,6 +578,13 @@
       }
     });
 
+    function loadSoundCloud(id, pendingPlay) {
+      const operation = beginLoad(id, 'soundcloud', pendingPlay);
+      window.DeckTransport?.setDownloadProgress?.(deckId, null, 0, 0, '⏳ Préparation SoundCloud…');
+      // URL locale et authentifiée ; le serveur résout et valide la piste sur demande.
+      return loadDeckArrayBuffer('/api/audio/' + encodeURIComponent(id) + '?src=sc', operation, true);
+    }
+
     // ===== Wrapper public =====
     //
     // Mêmes méthodes que YTWrapper.createPlayer. C'est cette interface
@@ -583,10 +601,11 @@
 
       // loadVideoById(id) → fetch Piped → audio.src = CORS-safe → load()
       // Si autoplay/lecture en cours avant ce load, on la reprend après ready.
-      loadVideoById: function (id) {
+      loadVideoById: function (id, source) {
         if (!id || state.disposed) return;
         const shouldPlay = (p._pendingPlayRequested === true) || (!audio.paused);
         p._pendingPlayRequested = false;
+        if (source === 'soundcloud') return loadSoundCloud(id, shouldPlay);
         const operation = beginLoad(id, 'youtube', shouldPlay);
         if (window.DeckTransport && typeof window.DeckTransport.setDownloadProgress === 'function') {
           window.DeckTransport.setDownloadProgress(deckId, 0, 0, 0);
@@ -605,9 +624,10 @@
       // cueVideoById(id) → comme loadVideoById, mais sans lecture auto.
       // En mode Piped, la différence est uniquement sur le pendingPlay : on
       // ne lance pas la lecture même si playVideo() a été demandé avant.
-      cueVideoById: function (id) {
+      cueVideoById: function (id, source) {
         if (!id || state.disposed) return;
         p._pendingPlayRequested = false;
+        if (source === 'soundcloud') return loadSoundCloud(id, false);
         const operation = beginLoad(id, 'youtube', false);
         PipedStreams.fetchStreamInfo(id, operation.signal).then(function (entry) {
           if (!isCurrent(operation.generation)) return;

@@ -12,7 +12,14 @@
     <h1>🎵 YT Music Web Mixer</h1>
     <div class="header-actions">
       <a href="sequencer.html" class="header-btn" title="Séquenceur de batterie" target="_blank">🥁 Séquenceur</a>
-      <button id="player-mode-btn" class="header-btn player-mode-btn" type="button" aria-pressed="false" title="Mode de lecture (DJ / YT IFrame)">🔊 DJ</button>
+      <div class="player-mode-control">
+        <button id="player-mode-btn" class="header-btn player-mode-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="player-mode-menu">YouTube ▾</button>
+        <div id="player-mode-menu" class="player-mode-menu" role="menu" aria-label="Mode de lecture" hidden>
+          <button type="button" role="menuitemradio" aria-checked="true" data-mode="iframe">YouTube</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-mode="soundcloud" hidden>SoundCloud</button>
+          <button type="button" role="menuitemradio" aria-checked="false" data-mode="piped">DJ</button>
+        </div>
+      </div>
       <button id="settings-btn" class="header-btn" type="button" aria-label="Paramètres">⚙️ Paramètres</button>
     </div>
   </header>
@@ -74,10 +81,11 @@
               <option value="auto">Auto</option>
               <option value="piped">🔊 DJ (Audio / DSP)</option>
               <option value="iframe">📺 YT IFrame (YouTube)</option>
+              <option value="soundcloud" hidden>SoundCloud</option>
             </select>
           </div>
           <p class="modal-hint modal-hint-mini">
-            Le bouton d'en-tête permute DJ ↔ YT IFrame (les deux decks ensemble). « Auto » n'est atteignable que depuis ce menu.
+            <strong>SoundCloud</strong> — lecteur officiel, crossfade par volume. Le menu d’en-tête change le mode des deux voies. « Auto » n'est atteignable que depuis ce menu.
           </p>
           <div id="player-mode-status" class="modal-status" hidden></div>
         </section>
@@ -476,6 +484,7 @@
   <script src="js/config.js"></script>
   <script src="js/local-api.js"></script>
   <script src="js/youtube.js"></script>
+  <script src="js/soundcloud.js"></script>
   <script src="js/search.js"></script>
   <script src="js/piped-streams.js"></script>
   <script src="js/audio-engine.js"></script>

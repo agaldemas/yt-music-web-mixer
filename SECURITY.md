@@ -9,7 +9,7 @@ on a public network. Threat modeling below assumes a single trusted
 operator on the loopback interface.
 
 The CSP and related headers are enforced by the `securityHeaders`
-middleware in `server/server.js` (around line 844) and apply to every
+middleware in `server/server.js` and apply to every
 response, including `index.html`, `sequencer.html`, static assets, and
 API endpoints.
 
@@ -23,15 +23,15 @@ The full CSP currently in effect:
 default-src 'self';
 base-uri 'self';
 object-src 'none';
-script-src 'self' https://www.youtube.com https://s.ytimg.com;
+script-src 'self' https://www.youtube.com https://s.ytimg.com https://w.soundcloud.com;
 style-src 'self' 'unsafe-inline';
 worker-src 'self' blob:;
 img-src 'self' data: blob: https://*.ytimg.com
-       https://*.googleusercontent.com https://*.private.coffee;
+       https://*.googleusercontent.com https://*.private.coffee https://i1.sndcdn.com;
 media-src 'self' blob: https:;
-frame-src https://www.youtube.com https://www.youtube-nocookie.com;
+frame-src https://www.youtube.com https://www.youtube-nocookie.com https://w.soundcloud.com;
 connect-src 'self' blob: data: https://www.youtube.com
-            https://*.private.coffee;
+            https://www.googleapis.com https://*.private.coffee;
 form-action 'self';
 ```
 
@@ -43,36 +43,41 @@ form-action 'self';
   relative URL resolution to an attacker-controlled origin.
 - `object-src 'none'` — Disables legacy `<object>`, `<embed>`, `<applet>`.
   Defense in depth against Flash/Java-style plugin exploits.
-- `script-src 'self' https://www.youtube.com https://s.ytimg.com` —
+- `script-src` —
   Scripts may only load from:
   - the local server (`'self'`), so third-party CDNs like `unpkg.com`,
     `cdnjs`, or `jsdelivr` are **automatically rejected** at parse time
     (this is intentional, see "Why Tone.js is bundled locally" below),
   - `https://www.youtube.com` and `https://s.ytimg.com`, the two
-    origins required by the YouTube IFrame Player API in fallback mode
-    (IFrame fallback path only — when the local DJ mode is unavailable).
+    origins required by the YouTube IFrame Player API;
+  - `https://w.soundcloud.com`, which serves the official widget SDK.
 - `style-src 'self' 'unsafe-inline'` — Inline styles are tolerated
   because some UI controls set computed `style` properties at runtime
   (sliders, playhead, pad hit-flash). No external stylesheet is needed.
 - `worker-src 'self' blob:` — See "Worker policy" below.
 - `img-src 'self' data: blob: https://*.ytimg.com
-  https://*.googleusercontent.com https://*.private.coffee` — Thumbnails
-  and cover art are loaded from YouTube's image CDN and from `private.coffee`
-  (Piped image proxy). `data:` and `blob:` allow canvas-generated and
+  https://*.googleusercontent.com https://*.private.coffee https://i1.sndcdn.com` —
+  Covers and thumbnails come from the YouTube CDNs, the Piped image proxy
+  and the SoundCloud artwork CDN. `data:` and `blob:` allow canvas-generated and
   locally-decoded images.
 - `media-src 'self' blob: https:` — Audio and video media can come from
   the local cache and from any HTTPS origin (YouTube audio relays,
   Piped fallbacks). `blob:` allows Web Audio decoded buffers to be played.
-- `frame-src https://www.youtube.com https://www.youtube-nocookie.com` —
-  The YouTube IFrame Player may be embedded. The `nocookie` variant is
-  the privacy-enhanced mode.
+- `frame-src` — Allows the YouTube IFrame Player (including the
+  `nocookie` variant) and the SoundCloud widget at `https://w.soundcloud.com`.
 - `connect-src 'self' blob: data: https://www.youtube.com
-  https://*.private.coffee` — `fetch` / `XHR` / WebSocket / WebRTC
+  https://www.googleapis.com https://*.private.coffee` — `fetch` / `XHR` / WebSocket / WebRTC
   connections are restricted to local server, blob URLs (Web Audio
-  internals), data URLs, YouTube, and Piped.
+  internals), data URLs, YouTube and Piped. `www.googleapis.com` is used
+  for optional YouTube Data API searches.
 - `form-action 'self'` — Forms can only POST to the local server. This
   prevents injected `<form>` elements from exfiltrating data to remote
   hosts.
+
+The SoundCloud widget SDK and iframe use `https://w.soundcloud.com`;
+track artwork uses `https://i1.sndcdn.com`. SoundCloud search, resolution
+and DJ audio use the authenticated local API, so the parent page does not
+need any additional `connect-src` permission. The iframe streams its own audio.
 
 ### Why Tone.js is bundled locally
 

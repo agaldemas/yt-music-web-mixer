@@ -188,6 +188,24 @@
   // ===== Rendu =====
 
   // Construit le DOM d'un résultat (bouton cliquable : vignette + titre + durée)
+  function explicitSource(input) {
+    try {
+      const host = new URL(input).hostname;
+      if (host === 'soundcloud.com' || host.endsWith('.soundcloud.com')) return 'soundcloud';
+      if (host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com')) return 'youtube';
+    } catch (_) {}
+    return '';
+  }
+
+  function soundCloudResult(track) {
+    if (!track || typeof track.id !== 'string' || !/^\d{1,20}$/.test(track.id)
+      || explicitSource(track.url) !== 'soundcloud' || !track.url.startsWith('https://soundcloud.com/')) return null;
+    const duration = Math.floor(track.duration || 0);
+    return { ...track, provider: 'soundcloud', uploaderName: track.uploader,
+      thumbnails: { medium: { url: track.thumbnailUrl } },
+      duration: duration > 0 ? Math.floor(duration / 60) + ':' + String(duration % 60).padStart(2, '0') : '' };
+  }
+
   function buildResultEl(video, onPick) {
     const card = document.createElement('div');
     card.className = 'search-result' + (video.isLive ? ' search-result-is-live' : '');
@@ -218,28 +236,30 @@
     html += '</div>';
     selectBtn.innerHTML = html;
 
+    const isSC = video.provider === 'soundcloud';
+    const site = isSC ? 'SoundCloud' : 'YouTube';
     const youtubeLink = document.createElement('a');
     youtubeLink.className = 'search-result-youtube-link';
-    youtubeLink.href = 'https://www.youtube.com/watch?v=' + encodeURIComponent(video.id);
+    youtubeLink.href = isSC ? video.url : 'https://www.youtube.com/watch?v=' + encodeURIComponent(video.id);
     youtubeLink.target = '_blank';
     youtubeLink.rel = 'noopener noreferrer';
-    youtubeLink.setAttribute('aria-label', 'Ouvrir ' + video.id + ' sur YouTube');
-    youtubeLink.title = 'Ouvrir sur YouTube : ' + video.id;
+    youtubeLink.setAttribute('aria-label', 'Ouvrir ' + video.id + ' sur ' + site);
+    youtubeLink.title = 'Ouvrir sur ' + site + ' : ' + video.id;
     youtubeLink.innerHTML = '<span class="youtube-play-icon" aria-hidden="true">▶</span>';
 
     card.appendChild(selectBtn);
     card.appendChild(youtubeLink);
-    card.addEventListener('pointerenter', function () {
+    if (!isSC) card.addEventListener('pointerenter', function () {
       clearTimeout(hoverTimer);
       hoverTimer = setTimeout(function () { showPopup(video, card); }, 500);
     });
     card.addEventListener('pointerleave', function () {
       clearTimeout(hoverTimer); hoverTimer = null; scheduleHidePopup();
     });
-    selectBtn.addEventListener('focus', function () { showPopup(video, card); });
+    if (!isSC) selectBtn.addEventListener('focus', function () { showPopup(video, card); });
     selectBtn.addEventListener('blur', hidePopup);
     youtubeLink.addEventListener('click', function (event) {
-      const open = window.confirm('Ouvrir cette vidéo YouTube dans un nouvel onglet ?\n\nID : ' + video.id);
+      const open = window.confirm('Ouvrir cette piste sur ' + site + ' dans un nouvel onglet ?\n\nID : ' + video.id);
       if (!open) event.preventDefault();
     });
     selectBtn.addEventListener('click', function () { onPick(video, selectBtn); });
@@ -810,6 +830,10 @@
     }
 
     let abortController = null;
+    let catalog = 'youtube';
+    let catalogToggle = false;
+    let canPaste = function (source) { return source === catalog; };
+    let soundCloudPanel = false;
     var prevPageToken = null;
     var nextPageToken = null;
     var lastQuery = '';
@@ -955,8 +979,8 @@
       toolbar.hidden = state !== UI_STATE.RESULTS;
       var prevBtn = toolbar.querySelector('.deck-nav-prev');
       var nextBtn = toolbar.querySelector('.deck-nav-next');
-      if (prevBtn) prevBtn.disabled = !prevPageToken;
-      if (nextBtn) nextBtn.disabled = !nextPageToken;
+      if (prevBtn) { prevBtn.hidden = soundCloudPanel; prevBtn.disabled = !prevPageToken; }
+      if (nextBtn) { nextBtn.hidden = soundCloudPanel; nextBtn.disabled = !nextPageToken; }
     }
 
     // Charge la page précédente ou suivante.
@@ -996,8 +1020,7 @@
     // l'erreur ou s'il retombe sur Piped.
     async function searchViaYtApi(query, apiKey, signal, pageToken) {
       const data = await callSearchApi(query, apiKey, signal, pageToken);
-      nextPageToken = data.nextPageToken || null;
-      prevPageToken = data.prevPageToken || null;
+      if (signal.aborted) return [];
       const items = (data && data.items) || [];
       const videoIds = items
         .map(function (i) { return i.id && i.id.videoId; })
@@ -1013,6 +1036,9 @@
         // autre erreur → on continue sans les durées
       }
 
+      if (signal.aborted) return [];
+      nextPageToken = data.nextPageToken || null;
+      prevPageToken = data.prevPageToken || null;
       return items
         .filter(function (i) { return i.id && i.id.videoId; })
         .map(function (i) {
@@ -1036,6 +1062,34 @@
         });
     }
 
+    async function searchSoundCloud(query, direct) {
+      if (abortController) abortController.abort();
+      abortController = new AbortController();
+      const signal = abortController.signal;
+      prevPageToken = nextPageToken = null;
+      soundCloudPanel = true;
+      setState(UI_STATE.LOADING);
+      const route = direct ? 'resolve?url=' : 'search?q=';
+      try {
+        const res = await window.LocalAPI.fetch('/api/sc/' + route + encodeURIComponent(query), { signal });
+        const data = await res.json();
+        if (signal.aborted) return;
+        if (!res.ok) throw new Error(data.error || 'Recherche SoundCloud indisponible.');
+        if (direct) {
+          const track = soundCloudResult(data.track);
+          if (!track) throw new Error('Piste SoundCloud introuvable.');
+          setState(UI_STATE.IDLE);
+          pickResult(track);
+        } else {
+          const tracks = (data.results || []).map(soundCloudResult).filter(Boolean);
+          if (tracks.length) renderResults(tracks);
+          else setState(UI_STATE.NO_RESULTS, 'Aucun résultat SoundCloud.');
+        }
+      } catch (err) {
+        if (!signal.aborted) setState(UI_STATE.ERROR, err.message || 'Recherche SoundCloud indisponible.');
+      }
+    }
+
     async function performSearch(query, pageToken) {
       query = String(query || '').trim();
       // Sentinelle "page 1 Piped" → pas de token (on repasse par /search)
@@ -1046,6 +1100,16 @@
         return;
       }
 
+      const explicit = explicitSource(query);
+      if (explicit && !canPaste(explicit)) {
+        if (abortController) abortController.abort();
+        setState(UI_STATE.ERROR, 'Ce lien ne peut pas être lu dans ce mode.');
+        return;
+      }
+      if (explicit === 'soundcloud' || (catalog === 'soundcloud' && explicit !== 'youtube')) {
+        return searchSoundCloud(query, explicit === 'soundcloud' || /^\d{1,20}$/.test(query));
+      }
+      soundCloudPanel = false;
       // 1) Fallback URL / ID brut : pas besoin de clé API (pas de pagination)
       const directId = extractVideoId(query);
       if (directId) {
@@ -1090,12 +1154,14 @@
           // pagination par pageToken).
           try {
             videos = await searchViaYtApi(query, apiKey, signal, pageToken);
+            if (signal.aborted) return;
             lastWasPiped = false;
             if (!videos.length) {
               setState(UI_STATE.NO_RESULTS, 'Aucun résultat pour « ' + query + ' ».');
               return;
             }
           } catch (e) {
+            if (signal.aborted) return;
             if (e && e.name === 'AbortError') throw e;
             // Clé invalide / quota / erreur explicite de l'API → message dédié.
             if (e && (e.code === 400 || e.code === 403 || e.code === 429 || e.kind === 'api')) throw e;
@@ -1125,11 +1191,12 @@
             // depuis cette page, sinon celui renvoyé lors de sa première charge
             nextPageToken = pipedHistory[visitedIdx + 1] || pipedNextpage;
             prevPageToken = visitedIdx > 0 ? pipedHistory[visitedIdx - 1] : null;
-            renderPipedPage(pipedPageCache[visitedIdx]);
+            renderResults(pipedPageCache[visitedIdx]);
             return;
           }
 
           const page = await callPipedSearch(query, signal, pageToken, pipedInstance);
+          if (signal.aborted) return;
           pipedNextpage = page.nextpage;
           pipedInstance = page.instance;
           videos = page.videos;
@@ -1160,7 +1227,7 @@
         }
 
         if (signal.aborted) return;
-        renderPipedPage(videos);
+        renderResults(videos);
         const local = window.LocalAPI;
         if (local && local.available()) {
           // Envoyer les IDs par lots, sans attendre le serveur ni transmettre la clé API.
@@ -1175,6 +1242,7 @@
           }
         }
       } catch (err) {
+        if (signal.aborted) return;
         const info = classifyError(err);
         if (info.kind === 'abort') return; // silencieux, une nouvelle requête a pris le relais
         // Quota / rate limiting : non bloquant. L'utilisateur peut retenter
@@ -1206,7 +1274,7 @@
     }
 
     // Affiche une page Piped (du cache, sans appel réseau)
-    function renderPipedPage(videos) {
+    function renderResults(videos) {
       setState(UI_STATE.RESULTS);
       videos.forEach(function (v) {
         panelEl.appendChild(buildResultEl(v, pickResult));
@@ -1215,6 +1283,12 @@
     }
 
     function pickResult(video, button) {
+      if (video.provider === 'soundcloud') {
+        setCollapsed(true);
+        onSelect(video.id, { provider: 'soundcloud', title: video.title, uploader: video.uploaderName,
+          url: video.url, thumbnailUrl: video.thumbnailUrl });
+        return;
+      }
       if (!extractVideoId(video.id)) return;
       function select() {
         setCollapsed(true);
@@ -1232,7 +1306,7 @@
       }
     }
 
-    function clear() {
+    function clear(keepQuery) {
       if (abortController) abortController.abort();
       prevPageToken = null;
       nextPageToken = null;
@@ -1245,7 +1319,7 @@
       lastWasPiped = false;
       lastQuery = '';
       setState(UI_STATE.IDLE);
-      inputEl.value = '';
+      if (!keepQuery) inputEl.value = '';
     }
 
     // Wire input + bouton
@@ -1267,7 +1341,16 @@
     // est déjà le seul chemin, le bouton n'aurait aucun sens.
     function syncModeButton() {
       if (!modeBtnEl) return;
-      const hasKey = !!getApiKey();
+      if (catalogToggle) {
+        modeBtnEl.hidden = false;
+        modeBtnEl.textContent = catalog === 'soundcloud' ? 'SC' : 'YT';
+        modeBtnEl.title = 'Catalogue de recherche : ' + (catalog === 'soundcloud' ? 'SoundCloud' : 'YouTube') + '. Cliquer pour changer.';
+        modeBtnEl.setAttribute('aria-pressed', catalog === 'soundcloud' ? 'true' : 'false');
+        modeBtnEl.setAttribute('aria-label', modeBtnEl.title);
+        return;
+      }
+      modeBtnEl.removeAttribute('aria-label');
+      const hasKey = catalog === 'youtube' && !!getApiKey();
       const forced = isPipedForced();
       // Sans clé API : on masque le bouton (Piped est déjà le défaut).
       modeBtnEl.hidden = !hasKey;
@@ -1285,17 +1368,33 @@
 
     if (modeBtnEl) {
       modeBtnEl.addEventListener('click', function () {
+        if (catalogToggle) {
+          setCatalog(catalog === 'soundcloud' ? 'youtube' : 'soundcloud', true, canPaste);
+          return;
+        }
         setPipedForced(!isPipedForced());
         syncModeButton();
       });
     }
     syncModeButton();
 
+    function setCatalog(source, toggle, accepts) {
+      clear(true);
+      lastActiveId = null;
+      catalog = source;
+      catalogToggle = toggle;
+      canPaste = accepts || function (value) { return value === catalog; };
+      inputEl.placeholder = catalog === 'soundcloud' ? 'Rechercher sur SoundCloud ou coller un lien…' : originalPlaceholder;
+      syncModeButton();
+    }
+    const originalPlaceholder = inputEl.placeholder;
+
     // État initial = idle (data-state pour le CSS)
     setState(UI_STATE.IDLE);
 
     return {
       search: performSearch,
+      setCatalog: setCatalog,
       clear: clear,
       markActive: markActive,
       setApiKey: setApiKey,

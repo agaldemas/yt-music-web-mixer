@@ -85,6 +85,18 @@ const AP=window.AudioPlayer;
  await new Promise(resolve => setImmediate(resolve));
  assert('un décodage périmé ne restaure pas l’ancienne forme d’onde', waveforms.B === null);
 
+ const calls = [];
+ window.AudioEngine.loadDeckBufferFromBlob = () => Promise.resolve(null);
+ streamImpl = () => { throw new Error('Le parcours SoundCloud ne doit pas appeler Piped'); };
+ fetchImpl = async (url, opts) => {
+   calls.push([url, opts.headers.Range]);
+   await new Promise(resolve => setTimeout(resolve, 340));
+   return { ok: false, status: 422, json: async () => ({ code: 'preview-only', error: 'Extrait seulement.' }) };
+ };
+ await p.cueVideoById('88335161', 'soundcloud');
+ assert('SoundCloud utilise le relais Range local sans polling YouTube', JSON.stringify(calls) === JSON.stringify([['/api/audio/88335161?src=sc', 'bytes=0-']]));
+ assert('SoundCloud conserve le code métier du serveur', errors.at(-1)?.code === 'preview-only' && errors.at(-1)?.message === 'Extrait seulement.');
+ assert('La source du deck reste SoundCloud', window.state.sourceKind.A === 'soundcloud');
  p.dispose(); assert('dispose marque le player',p._getState().disposed===true);
  pLocal.dispose();
  console.log(`AudioPlayer: ${pass} pass / ${fail} fail`); process.exit(fail?1:0);

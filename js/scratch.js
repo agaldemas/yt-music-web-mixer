@@ -190,6 +190,9 @@
   function getStreamUrlForDeck(deck) {
     var PipedStreams = window.PipedStreams;
     var videoId = window.state && window.state.videoIds ? window.state.videoIds[deck] : '';
+    if (window.state?.sourceKind?.[deck] === 'soundcloud' && /^\d{1,20}$/.test(videoId)) {
+      return '/api/audio/' + videoId + '?src=sc';
+    }
     // Gestion des fichiers locaux : on utilise la source Blob directe de l'élément audio
     if (!videoId || videoId === 'local') {
       var player = window.state && window.state.players ? window.state.players[deck] : null;
@@ -327,7 +330,9 @@ function ensureBuffer(deck) {
 
     var scratchUrl = url;
     if (/\/api\/audio\//.test(url)) {
-      scratchUrl = url.replace('/api/audio/', '/api/scratch/') + '?t=' + Math.round(currentTime);
+      var target = new URL(url.replace('/api/audio/', '/api/scratch/'), window.location.href);
+      target.searchParams.set('t', Math.round(currentTime));
+      scratchUrl = target.href;
     }
 
     if (p.bufferReady && p.lastUrl === scratchUrl && AE.getDeckBuffer(deck)) {

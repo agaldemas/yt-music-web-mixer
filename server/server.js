@@ -44,6 +44,7 @@ const crypto = require('crypto');
 const { execFile, spawn } = require('child_process');
 const { TaskQueue } = require('./task-queue');
 const { createCacheManager } = require('./cache-manager');
+const { createSoundCloud, RE_SOUND_CLOUD_ID } = require('./soundcloud');
 const buildMp3Filename = require('../js/mp3-filename');
 
 let express;
@@ -93,6 +94,9 @@ let ytdlpAvailable = null;
 let httpServer = null;
 const extractQueue = new TaskQueue({ concurrency: EXTRACT_CONCURRENCY, maxPending: EXTRACT_MAX_PENDING });
 const cacheManager = createCacheManager({ dir: CACHE_DIR, maxBytes: CACHE_MAX_BYTES, maxEntries: CACHE_MAX_ENTRIES });
+
+const soundcloud = createSoundCloud({ queue: extractQueue, bin: YTDLP_BIN,
+  maxDuration: () => MAX_TRACK_DURATION_SEC, extractionTimeout: () => YTDLP_BIN_TIMEOUT_MS });
 
 // Chemin du MP3 en cache pour un videoId.
 function cachePathFor(videoId) { return path.join(CACHE_DIR, videoId + '.mp3'); }
@@ -903,12 +907,12 @@ app.use(function securityHeaders(req, res, next) {
   res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges');
   res.setHeader('Content-Security-Policy', [
     "default-src 'self'", "base-uri 'self'", "object-src 'none'",
-    "script-src 'self' https://www.youtube.com https://s.ytimg.com", "style-src 'self' 'unsafe-inline'",
+    "script-src 'self' https://www.youtube.com https://s.ytimg.com https://w.soundcloud.com", "style-src 'self' 'unsafe-inline'",
     // Tone.js (séquenceur) crée un Worker interne pour son horloge via blob: URL.
     // worker-src hérite de script-src par défaut, on l'autorise explicitement.
     "worker-src 'self' blob:",
-    "img-src 'self' data: blob: https://*.ytimg.com https://*.googleusercontent.com https://*.private.coffee",
-    "media-src 'self' blob: https:", "frame-src https://www.youtube.com https://www.youtube-nocookie.com",
+    "img-src 'self' data: blob: https://*.ytimg.com https://*.googleusercontent.com https://*.private.coffee https://i1.sndcdn.com",
+    "media-src 'self' blob: https:", "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://w.soundcloud.com",
     // googleapis : recherche via l'API YouTube Data v3 quand l'utilisateur a
     // saisi une clé dans les Paramètres (appel direct navigateur, CORS OK).
     "connect-src 'self' blob: data: https://www.youtube.com https://www.googleapis.com https://*.private.coffee", "form-action 'self'"
@@ -1105,15 +1109,64 @@ app.post('/api/prefetch', express.json({ limit: '8kb' }), (req, res) => {
   res.status(202).json({ queued: schedulePrefetch(ids) });
 });
 
+function audioRequest(req) {
+  const id = req.params.id;
+  const src = req.query.src === undefined ? 'yt' : req.query.src;
+  if (src === 'yt' && RE_VIDEOID.test(id)) return { id, src, key: id };
+  if (src === 'sc' && RE_SOUND_CLOUD_ID.test(id)) return { id, src, key: 'sc.' + id };
+  return null;
+}
+
+function extractRequestedAudio({ id, src, key }) {
+  if (src === 'yt') return extractAudio(id);
+  const file = cachePathFor(key);
+  if (extracting.has(key)) return extracting.get(key);
+  if (hasCached(key)) return cacheManager.touch(file).then(() => file);
+  const pending = extractQueue.add(() => soundcloud.extract(id, file))
+    .then(() => cacheManager.prune([file])).then(() => file)
+    .finally(() => extracting.delete(key));
+  extracting.set(key, pending);
+  return pending;
+}
+
+function sendSoundCloudError(res, err) {
+  const code = typeof err.code === 'string' ? err.code : 'extract';
+  const status = code.startsWith('invalid-') && code !== 'invalid-audio' ? 400
+    : code === 'notfound' ? 404
+    : ['queue-full', 'rate-limited'].includes(code) ? 429
+    : ['no-ffmpeg', 'no-ffprobe', 'no-yt-dlp'].includes(code) ? 503
+    : ['track-too-long', 'live-not-supported', 'preview-only', 'truncated-audio'].includes(code) ? 422 : 502;
+  res.status(status).json({ code, error: status === 502 && code !== 'invalid-audio' && code !== 'extract-timeout'
+    ? 'La requête SoundCloud a échoué.' : err.message });
+}
+
+app.get('/api/sc/search', async (req, res) => {
+  try { res.json({ results: await soundcloud.search(req.query.q), nextCursor: null }); }
+  catch (err) { sendSoundCloudError(res, err); }
+});
+app.get('/api/sc/resolve', async (req, res) => {
+  try { res.json({ track: await soundcloud.resolve(req.query.url) }); }
+  catch (err) { sendSoundCloudError(res, err); }
+});
+app.get('/api/sc/streams/:id', async (req, res) => {
+  const id = req.params.id;
+  if (!RE_SOUND_CLOUD_ID.test(id)) return res.status(400).json({ error: 'Identifiant SoundCloud invalide.' });
+  try {
+    const track = await soundcloud.resolve(id);
+    res.json({ ...track, audioStreams: [{ url: '/api/audio/' + id + '?src=sc', format: 'MP3', mimeType: 'audio/mpeg' }] });
+  } catch (err) { sendSoundCloudError(res, err); }
+});
+
 // --- GET /api/audio/:id ---
 // Sert le MP3. 1er appel : yt-dlp -x + ffmpeg (~10-15 s) → cache disque.
 // Suivants : sendFile direct (Range natif, seek OK pour le tee/scratch).
 app.get('/api/audio/:id', async (req, res) => {
-  const id = req.params.id;
-  if (!RE_VIDEOID.test(id)) return res.status(400).json({ error: 'videoId invalide.' });
+  const audio = audioRequest(req);
+  if (!audio) return res.status(400).json({ error: 'Identifiant ou source invalide.' });
+  const { id } = audio;
 
   try {
-    const file = await extractAudio(id);
+    const file = await extractRequestedAudio(audio);
     res.setHeader('Content-Type', mimeForExt(extOf(file)));
     res.sendFile(file, function (err) {
       if (err && !res.headersSent) {
@@ -1122,6 +1175,10 @@ app.get('/api/audio/:id', async (req, res) => {
       }
     });
   } catch (err) {
+    if (audio.src === 'sc') {
+      if (!res.headersSent) sendSoundCloudError(res, err);
+      return;
+    }
     const code = err.code === 'antibot' ? 451 : (err.code === 'notfound' ? 404 : (err.code === 'no-ffmpeg' || err.code === 'no-yt-dlp' ? 503 : (err.code === 'queue-full' ? 429 : (err.code === 'track-too-long' || err.code === 'live-not-supported' ? 422 : 502))));
     console.error('[api] ✗ /api/audio/' + id + ' → HTTP ' + code + ' (' + (err.code || 'extract') + ') : ' + err.message);
     if (!res.headersSent) {
@@ -1135,15 +1192,15 @@ app.get('/api/audio/:id', async (req, res) => {
 // (`?t=secondes`) pour permettre un décodage PCM instantané et ultra-léger (< 40 Mo de RAM)
 // même sur les mix de plusieurs heures.
 app.get('/api/scratch/:id', async (req, res) => {
-  const id = req.params.id;
-  if (!RE_VIDEOID.test(id)) return res.status(400).json({ error: 'videoId invalide.' });
+  const audio = audioRequest(req);
+  if (!audio) return res.status(400).json({ error: 'Identifiant ou source invalide.' });
 
   const t = Math.max(0, parseFloat(req.query.t) || 0);
   const duration = 180; // 3 minutes
   const start = Math.max(0, t - 30); // 30s avant la position courante
 
   try {
-    const file = await extractAudio(id);
+    const file = await extractRequestedAudio(audio);
     res.setHeader('Content-Type', 'audio/mpeg');
     res.setHeader('X-Scratch-Start', String(start));
     res.setHeader('X-Scratch-Duration', String(duration));
@@ -1162,7 +1219,10 @@ app.get('/api/scratch/:id', async (req, res) => {
       try { ffmpegProc.kill('SIGKILL'); } catch (_) {}
     });
   } catch (err) {
-    if (!res.headersSent) res.status(500).json({ error: 'Extraction de la tranche scratch échouée.' });
+    if (!res.headersSent) {
+      if (audio.src === 'sc') sendSoundCloudError(res, err);
+      else res.status(500).json({ error: 'Extraction de la tranche scratch échouée.' });
+    }
   }
 });
 
@@ -1173,24 +1233,25 @@ function canDownloadMp3(id) {
 // Route dédiée : une ancienne version du serveur traite HEAD /api/download
 // comme GET et lancerait une extraction si le fichier était absent.
 app.head('/api/download-ready/:id', (req, res) => {
-  const id = req.params.id;
-  if (!RE_VIDEOID.test(id)) return res.status(400).end();
+  const audio = audioRequest(req);
+  if (!audio) return res.status(400).end();
   res.setHeader('Cache-Control', 'no-store');
   // Un MP3 absent ou en cours d’extraction n’est pas une erreur HTTP.
-  res.status(canDownloadMp3(id) ? 200 : 204).end();
+  res.status(canDownloadMp3(audio.key) ? 200 : 204).end();
 });
 
 // GET copie uniquement un MP3 terminé, sans lancer d'extraction.
 app.get('/api/download/:id', (req, res) => {
-  const id = req.params.id;
-  if (!RE_VIDEOID.test(id)) return res.status(400).json({ error: 'videoId invalide.' });
+  const audio = audioRequest(req);
+  if (!audio) return res.status(400).json({ error: 'Identifiant ou source invalide.' });
+  const { id, key, src } = audio;
   res.setHeader('Cache-Control', 'no-store');
-  if (!canDownloadMp3(id)) {
+  if (!canDownloadMp3(key)) {
     return res.status(404).json({ error: 'MP3 non disponible dans le cache.' });
   }
-  const meta = readMetaCache(id);
+  const meta = src === 'yt' ? readMetaCache(id) : null;
   res.attachment(buildMp3Filename(meta && meta.title, meta && meta.uploader, id));
-  res.sendFile(cachePathFor(id), function (err) {
+  res.sendFile(cachePathFor(key), function (err) {
     if (err && !res.headersSent) {
       res.removeHeader('Content-Disposition');
       res.status(err.status === 404 ? 404 : 500).json({ error: 'Fichier audio indisponible.' });

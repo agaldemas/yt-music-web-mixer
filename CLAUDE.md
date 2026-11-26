@@ -1,6 +1,6 @@
 # YT Music Web Mixer — Agent Guide
 
-Dual-deck web DJ mixer (HTML/vanilla JS + Express backend) with dual-mode playback:
+Dual-deck web DJ mixer (HTML/vanilla JS + Express backend). The three playback modes are described below; the list here summarizes the YouTube and DJ playback paths:
 - **Local Backend Mode (Primary, DSP)**: Audio extracted via local `yt-dlp` (`/api/streams/:id`), relayed same-origin (`/api/audio/:id`), processed in Web Audio API (crossfade, 3-band EQ, DJ filter, spectrum/waveform, BPM, pitch/tempo, cue/loop).
 - **Piped Mode (Fallback, DSP)**: Streams from Piped API (`/streams/:id`) via Web Audio API if CORS permits.
 - **IFrame Mode (Fallback, Volume-only)**: YouTube IFrame API; crossfade via `setVolume()`. No DSP mixing possible.
@@ -15,6 +15,8 @@ Dual-deck web DJ mixer (HTML/vanilla JS + Express backend) with dual-mode playba
 
 ## 🎯 Product Goal
 
+- The header menu selects **YouTube** (`iframe`), **SoundCloud** (`soundcloud`) or **DJ** (`piped`) for both decks. The two embedded players mix by volume only. DJ can mix one source per deck (YouTube, SoundCloud or a local file) through the shared Web Audio graph.
+- The SoundCloud widget (`js/soundcloud.js`) requires the local backend and `yt-dlp` for search and track resolution. In DJ, SoundCloud uses the same authenticated MP3 cache and HTTP Range route (`/api/audio/:id?src=sc`); `ffmpeg` and `ffprobe` are required, and preview-only tracks are not cached. The per-deck `YT ↔ SC` switch changes the search catalog without changing the loaded track. See `souncloud-integration-tasks.md` for the implementation and validation status.
 - Two side-by-side decks: **A** (left) and **B** (right), each with player + search bar.
 - Bottom toolbar: **crossfader A↔B** (0=A, 50=balanced, 100=B), transport (play/pause, sync, master volume).
 - **DSP Mode (Local/Piped)**: 3-band EQ, sweep filter, pitch/tempo, BPM detection, beatmatch, cue points, loops, visualizer.
