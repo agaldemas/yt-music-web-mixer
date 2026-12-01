@@ -210,6 +210,7 @@
     const card = document.createElement('div');
     card.className = 'search-result' + (video.isLive ? ' search-result-is-live' : '');
     card.dataset.videoId = video.id;
+    if (video.provider === 'soundcloud') card.dataset.provider = 'soundcloud';
 
     const selectBtn = document.createElement('button');
     selectBtn.type = 'button';
@@ -834,6 +835,9 @@
     let catalogToggle = false;
     let canPaste = function (source) { return source === catalog; };
     let soundCloudPanel = false;
+    const soundCloudPreviews = new Set();
+    let previewBatch = 0;
+    let previewRequest;
     var prevPageToken = null;
     var nextPageToken = null;
     var lastQuery = '';
@@ -892,6 +896,7 @@
     });
 
     function setState(state, payload) {
+      previewRequest?.abort();
       hidePopup();
       confirmEl.hidden = true;
       renderPanel(panelEl, state, payload);
@@ -902,6 +907,19 @@
         setCollapsed(state === UI_STATE.IDLE);
       }
       if (clearResultsBtnEl) clearResultsBtnEl.hidden = state === UI_STATE.IDLE;
+    }
+
+    function markPreviewOnly(id) {
+      if (soundCloudPanel && soundCloudPreviews.size < 100) soundCloudPreviews.add(id);
+      panelEl.querySelectorAll('.search-result[data-provider="soundcloud"]').forEach(card => {
+        if (card.dataset.videoId !== id || card.querySelector('.search-result-preview')) return;
+        const badge = document.createElement('span');
+        badge.className = 'search-result-preview';
+        badge.textContent = 'Extrait uniquement';
+        card.querySelector('.search-result-info').appendChild(badge);
+        const button = card.querySelector('.search-result-select');
+        button.setAttribute('aria-label', button.getAttribute('aria-label') + ' — ' + badge.textContent);
+      });
     }
 
     // Marque un résultat comme "en cours de lecture" (badge ▶).
@@ -965,6 +983,7 @@
         (toggleBtn.hidden ? inputEl : toggleBtn).focus({ preventScroll: true });
       }
       if (collapsed) {
+        previewRequest?.abort();
         hidePopup();
         confirmEl.hidden = true;
       }
@@ -979,8 +998,8 @@
       toolbar.hidden = state !== UI_STATE.RESULTS;
       var prevBtn = toolbar.querySelector('.deck-nav-prev');
       var nextBtn = toolbar.querySelector('.deck-nav-next');
-      if (prevBtn) { prevBtn.hidden = soundCloudPanel; prevBtn.disabled = !prevPageToken; }
-      if (nextBtn) { nextBtn.hidden = soundCloudPanel; nextBtn.disabled = !nextPageToken; }
+      if (prevBtn) prevBtn.disabled = !prevPageToken;
+      if (nextBtn) nextBtn.disabled = !nextPageToken;
     }
 
     // Charge la page précédente ou suivante.
@@ -990,6 +1009,12 @@
     //   revenir en arrière.
     function loadPage(direction) {
       if (!lastQuery) return;
+
+      if (soundCloudPanel) {
+        const page = direction === 'next' ? nextPageToken : prevPageToken;
+        if (page) void searchSoundCloud(lastQuery, false, Number(page));
+        return;
+      }
 
       if (lastWasPiped) {
         var idx = pipedPageIndex + (direction === 'next' ? 1 : -1);
@@ -1062,16 +1087,34 @@
         });
     }
 
-    async function searchSoundCloud(query, direct) {
+    async function enrichPreviews(tracks) {
+      if (!previewBatch || popup.hidden) return;
+      const ids = [...new Set(tracks.map(track => track.id))].slice(0, previewBatch);
+      const { signal } = previewRequest = new AbortController();
+      try {
+        const res = await window.LocalAPI.fetch('/api/sc/prefetch-flags', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }), signal,
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (signal.aborted || !Array.isArray(data.previewOnly)) return;
+        for (const id of data.previewOnly) if (ids.includes(id)) markPreviewOnly(id);
+      } catch (_) { /* L’enrichissement ne doit pas bloquer la recherche. */ }
+    }
+
+    async function searchSoundCloud(query, direct, page = 1) {
+      if (!soundCloudPanel || query !== lastQuery || direct) soundCloudPreviews.clear();
+      lastQuery = direct ? '' : query;
       if (abortController) abortController.abort();
       abortController = new AbortController();
       const signal = abortController.signal;
       prevPageToken = nextPageToken = null;
       soundCloudPanel = true;
       setState(UI_STATE.LOADING);
-      const route = direct ? 'resolve?url=' : 'search?q=';
+      const url = direct ? '/api/sc/resolve?url=' + encodeURIComponent(query)
+        : '/api/sc/search?q=' + encodeURIComponent(query) + (page === 1 ? '' : '&page=' + page);
       try {
-        const res = await window.LocalAPI.fetch('/api/sc/' + route + encodeURIComponent(query), { signal });
+        const res = await window.LocalAPI.fetch(url, { signal });
         const data = await res.json();
         if (signal.aborted) return;
         if (!res.ok) throw new Error(data.error || 'Recherche SoundCloud indisponible.');
@@ -1082,7 +1125,13 @@
           pickResult(track);
         } else {
           const tracks = (data.results || []).map(soundCloudResult).filter(Boolean);
-          if (tracks.length) renderResults(tracks);
+          prevPageToken = page > 1 ? String(page - 1) : null;
+          nextPageToken = data.nextCursor === String(page + 1) ? data.nextCursor : null;
+          if (tracks.length || prevPageToken) {
+            renderResults(tracks);
+            if (tracks.length) void enrichPreviews(tracks);
+            else panelEl.insertAdjacentElement('beforeend', buildInlineWarning('Aucun résultat supplémentaire.'));
+          }
           else setState(UI_STATE.NO_RESULTS, 'Aucun résultat SoundCloud.');
         }
       } catch (err) {
@@ -1279,6 +1328,7 @@
       videos.forEach(function (v) {
         panelEl.appendChild(buildResultEl(v, pickResult));
       });
+      if (soundCloudPanel) soundCloudPreviews.forEach(markPreviewOnly);
       if (lastActiveId) markActive(lastActiveId);
     }
 
@@ -1318,6 +1368,8 @@
       pipedCacheQuery = '';
       lastWasPiped = false;
       lastQuery = '';
+      soundCloudPanel = false;
+      soundCloudPreviews.clear();
       setState(UI_STATE.IDLE);
       if (!keepQuery) inputEl.value = '';
     }
@@ -1378,8 +1430,9 @@
     }
     syncModeButton();
 
-    function setCatalog(source, toggle, accepts) {
+    function setCatalog(source, toggle, accepts, batch = previewBatch) {
       clear(true);
+      previewBatch = batch;
       lastActiveId = null;
       catalog = source;
       catalogToggle = toggle;
@@ -1397,6 +1450,7 @@
       setCatalog: setCatalog,
       clear: clear,
       markActive: markActive,
+      markPreviewOnly: markPreviewOnly,
       setApiKey: setApiKey,
       getApiKey: getApiKey,
       syncModeButton: syncModeButton,

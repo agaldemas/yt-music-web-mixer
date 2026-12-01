@@ -8,6 +8,10 @@ Le menu d’en-tête propose **YouTube**, **SoundCloud** et **DJ**. Les deux lec
 
 SoundCloud nécessite le serveur local et `yt-dlp`. On peut chercher par mot-clé ou coller un lien de piste `soundcloud.com`, sans clé. Le parcours DJ requiert aussi `ffmpeg` et `ffprobe` ; il refuse les pistes dont seul un extrait est disponible et celles au-delà de la durée configurée. Les réglages et le moteur de recherche YouTube restent inchangés. Les liens courts `on.soundcloud.com` ne sont pas pris en charge : collez le lien complet de la piste. Après une mise à jour, redémarrez le serveur local puis rechargez la page.
 
+Les résultats SoundCloud se parcourent avec ‹ et ›, par pages de 10 (100 titres au maximum). Les pages déjà récupérées sont servies depuis le cache. Pour accélérer la recherche sans changer l’extraction DJ, indiquez un autre exécutable avec `SC_SEARCH_YTDLP_BIN="/chemin/vers/yt-dlp" npm start`.
+
+Le badge « Extrait uniquement » apparaît sur le résultat SoundCloud si le mode DJ refuse un extrait. Pour vérifier aussi les premiers résultats en arrière-plan, démarrez le serveur avec `SC_PREFETCH_FLAGS=1` (option expérimentale, désactivée par défaut).
+
 ---
 
 ## Captures d’écran

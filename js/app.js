@@ -43,6 +43,7 @@
     pipedAvailable: false,               // Piped reachable au dernier test
     audioAvailable: false,                // backend local audio réellement prêt
     soundCloudAvailable: false,
+    soundCloudPreviewBatch: 0,
     localFiles: { A: null, B: null },
     visualizers: { A: null, B: null, master: null }, // instances Visualizer par voie + master
     bpmRafId: null,                      // boucle de rafraîchissement des badges BPM
@@ -815,6 +816,9 @@
         // En mode Piped, une erreur de lecture non récupérable (URL expirée,
         // instances down, CORS) dégrade le mixage : on propose le fallback
         // global vers IFrame (jamais de mode hybride laissé en place).
+        if (backend === 'piped' && state.sourceKind[deck] === 'soundcloud' && err?.code === 'preview-only') {
+          state.searches[deck]?.markPreviewOnly(state.videoIds[deck]);
+        }
         if (state.resolvedMode === 'piped' && state.sourceKind[deck] === 'youtube') showPipedFallbackAlert();
         showDeckError(deck, (err && err.message) || 'Erreur de lecture.');
       },
@@ -856,7 +860,7 @@
     decks.forEach(deck => {
       const source = mode === 'soundcloud' || (toggle && (state.sourceKind[deck] === 'soundcloud'
         || ((!state.videoIds[deck] || state.sourceKind[deck] === 'local') && provenance === 'soundcloud'))) ? 'soundcloud' : 'youtube';
-      state.searches[deck]?.setCatalog?.(source, toggle, allows);
+      state.searches[deck]?.setCatalog?.(source, toggle, allows, state.soundCloudPreviewBatch);
     });
   }
 
@@ -2250,6 +2254,7 @@
     state.playerMode = loadPlayerMode();
     const health = await (window.LocalAPI?.getHealth?.() || Promise.resolve(null));
     state.soundCloudAvailable = !!health?.dependencies?.ytDlp;
+    state.soundCloudPreviewBatch = health?.capabilities?.scPreviewBatch || 0;
     state.audioAvailable = !!health?.capabilities?.audio;
     var resolved = state.playerMode;
     if (resolved === 'soundcloud' && !state.soundCloudAvailable) resolved = 'iframe';

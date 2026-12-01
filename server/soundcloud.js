@@ -9,6 +9,12 @@ const ID = /^\d{1,20}$/;
 const LOOKUP_TIMEOUT = 60000;
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 32;
+const SEARCH_PAGE_SIZE = 10;
+const SEARCH_MAX_PAGES = 10;
+const PREVIEW_BATCH_MAX = 4;
+const PREVIEW_CACHE_MAX = 200;
+const PREVIEW_TTL = 60 * 60 * 1000;
+const PREVIEW_GAP = 12000;
 
 function failure(code, message) {
   return Object.assign(new Error(message), { code });
@@ -39,14 +45,78 @@ function normalize(row) {
   };
 }
 
-function createSoundCloud({ queue, bin, maxDuration, extractionTimeout }) {
+function audioAvailability(row) {
+  const formats = (Array.isArray(row.formats) ? row.formats : [])
+    .filter(f => f && f.url && f.acodec && f.acodec !== 'none' && f.vcodec === 'none' && !f.has_drm);
+  if (!formats.length) return null;
+  return formats.every(f => /preview/i.test(f.format_id) || /preview/i.test(f.format_note)) ? 'preview-only' : 'full';
+}
+
+function createSoundCloud({ queue, bin, maxDuration, extractionTimeout, searchBin = bin, canPrefetch = () => true }) {
   const cached = new Map();
   const searching = new Map();
   const resolving = new Map();
+  const previewCache = new Map();
+  let previewJob;
+  let nextPreviewStart = 0;
 
-  async function ytDlp(args, timeout = LOOKUP_TIMEOUT) {
+  function cancelPreviewChecks() { previewJob?.controller.abort(); }
+
+  function cachedAvailability(id) {
+    const hit = previewCache.get(id);
+    if (hit && hit.until > Date.now()) return hit.status;
+    if (hit) previewCache.delete(id);
+    return null;
+  }
+
+  function rememberAvailability(id, status) {
+    previewCache.delete(id);
+    if (previewCache.size >= PREVIEW_CACHE_MAX) previewCache.delete(previewCache.keys().next().value);
+    previewCache.set(id, { status, until: Date.now() + PREVIEW_TTL });
+  }
+
+  async function inspectPreviewBatch(ids, signal) {
+    let stdout;
     try {
-      const { stdout } = await run(bin, ['--ignore-config', '--no-plugin-dirs', '--no-warnings', '--no-playlist', ...args], {
+      ({ stdout } = await run(bin, ['--ignore-config', '--no-plugin-dirs', '--no-warnings', '--no-playlist',
+        '--ignore-errors', '--skip-download', '--dump-json', '--', ...ids.map(trackUrl)], {
+        signal, timeout: 25000, killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024,
+      }));
+    } catch (err) {
+      if (signal.aborted || err.killed || typeof err.code !== 'number') return;
+      if (/HTTP Error 429|too many requests/i.test(err.stderr)) nextPreviewStart = Date.now() + 5 * 60 * 1000;
+      stdout = err.stdout; // Un lot partiel peut avoir produit des verdicts valides.
+    }
+    if (signal.aborted || !stdout) return;
+    for (const line of stdout.split('\n')) {
+      try {
+        const row = JSON.parse(line);
+        if (row.extractor_key !== 'Soundcloud' || !ids.includes(row.id) || !normalize(row)) continue;
+        const status = audioAvailability(row);
+        if (status) rememberAvailability(row.id, status);
+      } catch (_) { /* Une ligne invalide ne vaut pas un verdict. */ }
+    }
+  }
+
+  async function previewFlags(input) {
+    if (!Array.isArray(input) || !input.length || input.length > PREVIEW_BATCH_MAX
+        || input.some(id => typeof id !== 'string' || !ID.test(id))) {
+      throw failure('invalid-track', 'Liste d’identifiants SoundCloud invalide.');
+    }
+    const ids = [...new Set(input)];
+    const missing = ids.filter(id => !cachedAvailability(id));
+    if (missing.length && !previewJob && Date.now() >= nextPreviewStart && canPrefetch()) {
+      const controller = new AbortController();
+      nextPreviewStart = Date.now() + PREVIEW_GAP;
+      previewJob = { controller, done: inspectPreviewBatch(missing, controller.signal).finally(() => { previewJob = null; }) };
+    }
+    if (missing.length && previewJob) await previewJob.done;
+    return ids.filter(id => cachedAvailability(id) === 'preview-only');
+  }
+
+  async function ytDlp(args, timeout = LOOKUP_TIMEOUT, executable = bin) {
+    try {
+      const { stdout } = await run(executable, ['--ignore-config', '--no-plugin-dirs', '--no-warnings', '--no-playlist', ...args], {
         timeout, killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024,
       });
       return stdout;
@@ -74,25 +144,42 @@ function createSoundCloud({ queue, bin, maxDuration, extractionTimeout }) {
     return map.get(key);
   }
 
-  async function search(input) {
+  async function search(input, page = '1') {
     const query = typeof input === 'string' ? input.trim() : '';
     if (!query || query.length > 200) throw failure('invalid-query', 'Saisissez une recherche de 1 à 200 caractères.');
-    const old = cached.get(query);
-    if (old) {
+    if (typeof page !== 'string' || !/^(?:[1-9]|10)$/.test(page)) throw failure('invalid-query', 'Page SoundCloud invalide.');
+    const number = Number(page);
+    const limit = SEARCH_PAGE_SIZE * Math.min(SEARCH_MAX_PAGES, Math.ceil(number / 2) * 2) + 1;
+    let entry = cached.get(query);
+    if (!entry || entry.until <= Date.now() || (entry.limit < limit && !entry.exhausted)) {
+      entry = await singleFlight(searching, limit + ':' + query, async () => {
+        const data = JSON.parse(await ytDlp(['--flat-playlist', '-J', '--', 'scsearch' + limit + ':' + query], LOOKUP_TIMEOUT, searchBin));
+        if (!Array.isArray(data.entries)) throw failure('extract', 'Réponse de recherche SoundCloud invalide.');
+        const seen = new Set();
+        const results = data.entries.slice(0, limit).map(normalize).filter(track => {
+          if (!track || seen.has(track.id)) return false;
+          seen.add(track.id);
+          return true;
+        });
+        const prior = cached.get(query);
+        if (prior && prior.until > Date.now() && prior.limit > limit) return prior;
+        // Conserver l’ordre déjà affiché si le classement distant change entre deux lots.
+        const stable = prior && prior.until > Date.now() ? new Map(prior.results.map(track => [track.id, track])) : new Map();
+        for (const track of results) if (!stable.has(track.id)) stable.set(track.id, track);
+        const fresh = { results: [...stable.values()].slice(0, limit), limit,
+          exhausted: data.entries.length < limit, until: Date.now() + SEARCH_TTL };
+        cached.delete(query);
+        if (cached.size >= SEARCH_MAX) cached.delete(cached.keys().next().value);
+        cached.set(query, fresh);
+        return fresh;
+      });
+    } else {
       cached.delete(query);
-      if (old.until > Date.now()) {
-        cached.set(query, old);
-        return old.results;
-      }
+      cached.set(query, entry);
     }
-    return singleFlight(searching, query, async () => {
-      const data = JSON.parse(await ytDlp(['--flat-playlist', '-J', '--', 'scsearch20:' + query]));
-      if (!Array.isArray(data.entries)) throw failure('extract', 'Réponse de recherche SoundCloud invalide.');
-      const results = data.entries.slice(0, 20).map(normalize).filter(Boolean);
-      if (cached.size === SEARCH_MAX) cached.delete(cached.keys().next().value);
-      cached.set(query, { results, until: Date.now() + SEARCH_TTL });
-      return results;
-    });
+    const end = number * SEARCH_PAGE_SIZE;
+    return { results: entry.results.slice(end - SEARCH_PAGE_SIZE, end),
+      nextCursor: number < SEARCH_MAX_PAGES && entry.results.length > end ? String(number + 1) : null };
   }
 
   async function resolve(input) {
@@ -106,9 +193,9 @@ function createSoundCloud({ queue, bin, maxDuration, extractionTimeout }) {
     const url = trackUrl(id);
     const { track, row } = await readTrack(url);
     if (track.id !== id) throw failure('notfound', 'Piste SoundCloud introuvable.');
-    const formats = (row.formats || []).filter(f => f && f.url && f.acodec !== 'none' && f.vcodec === 'none' && !f.has_drm);
-    if (!formats.length) throw failure('notfound', 'Aucun flux audio SoundCloud disponible.');
-    if (formats.every(f => /preview/i.test(f.format_id) || /preview/i.test(f.format_note))) {
+    const status = audioAvailability(row);
+    if (!status) throw failure('notfound', 'Aucun flux audio SoundCloud disponible.');
+    if (status === 'preview-only') {
       throw failure('preview-only', 'SoundCloud ne fournit qu’un extrait pour cette piste.');
     }
     if (track.duration <= 0) throw failure('live-not-supported', 'Durée de la piste SoundCloud inconnue.');
@@ -139,7 +226,7 @@ function createSoundCloud({ queue, bin, maxDuration, extractionTimeout }) {
     }
   }
 
-  return { search, resolve, extract };
+  return { search, resolve, extract, previewFlags, cancelPreviewChecks };
 }
 
-module.exports = { createSoundCloud, RE_SOUND_CLOUD_ID: ID };
+module.exports = { createSoundCloud, RE_SOUND_CLOUD_ID: ID, PREVIEW_BATCH_MAX };

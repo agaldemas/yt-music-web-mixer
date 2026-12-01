@@ -1,4 +1,6 @@
-# Intégration SoundCloud — plan v1 KISS
+# Intégration SoundCloud — V1 livrée et plan V2
+
+La V1 est décrite aux §0–5. La [V2](#6-v2--badges-soundcloud-dans-les-résultats) reprend l’option 2 mise de côté : vérifier les pistes en arrière-plan pour signaler les extraits avant sélection.
 
 Ajouter SoundCloud sans refondre le mixer : un widget officiel pour la lecture et le crossfade par volume ; un MP3 local pour réutiliser tout le parcours DJ. Le mode YouTube et sa recherche restent inchangés. Le séquenceur est hors périmètre.
 
@@ -73,6 +75,29 @@ Sondes consignées le 26/11/2026 sur la machine locale ; latences indicatives, n
 
 Après mise à jour, redémarrer le serveur local puis recharger l’interface. Le changement ne nécessite aucune migration du cache ni du stockage navigateur.
 
-## Hors v1
+## 6. V2 — badges SoundCloud dans les résultats
 
-Troisième moteur `ytsearch` ou refonte de la recherche YouTube, fusion des catalogues, pagination SC, descriptions SC enrichies, badges Go+ et cache négatif, préchargement, suivi détaillé de l’extraction SC, généralisation des tags ID3, liens courts, export de boucle, playlists, comptes/OAuth et scraping de l’API interne. Aucun de ces ajouts n’est nécessaire pour mixer les deux sources.
+Objectif : signaler « Extrait uniquement » dans la vignette SoundCloud avant le clic, sans retarder les résultats ni le chargement audio. Le message `preview-only` existe déjà au refus en V1 ; le badge n’a pas été livré. Un extrait seul ne prouve pas un abonnement requis : réserver `$ Go+` à un signal explicite et fiable du service. Une durée de 30 s, un délai dépassé, un échec réseau ou une limitation de requêtes ne déclenchent aucun badge.
+
+| Tâche | État | Travail et critère de sortie |
+|---|---|---|
+| V2.1 · Mesurer | [x] | À partir de la sonde §0 et du classificateur d’extraits dans `server/soundcloud.js:112`, tester un seul processus `yt-dlp --skip-download --dump-json` avec plusieurs URLs canoniques de pistes, puis comparer au contrôle piste par piste. Mesurer le premier résultat et le temps du lot, y compris un lot partiellement en échec. Tester `339400425`, une piste complète et une vraie piste courte. Ne pas activer le préchargement si les résultats ne peuvent pas être rattachés à leur ID ou si les requêtes gênent la lecture. |
+| V2.2 · Badge au refus | [x] | Brancher `preview-only` dans `js/app.js:813` sur un badge accessible dans la carte (`js/search.js:209`) et garder le message de voie. Réutiliser la même piste SoundCloud par ID, sans nouveau fetch ; une réponse obsolète ne modifie ni la recherche courante ni la piste active. |
+| V2.3 · Enrichir sans bloquer | [x] | Après affichage des résultats (`js/search.js:1065`), demander les statuts d’un lot borné d’IDs validés via une route locale authentifiée proposée (`POST /api/sc/prefetch-flags`). Réutiliser le contrôle des formats du serveur, sans télécharger d’audio. Dédupliquer les demandes, conserver uniquement les verdicts confirmés dans un cache mémoire borné à durée limitée, laisser les cas inconnus sans badge. S’inspirer du budget de préchargement existant (`server/server.js:317`) : pas de nouveau lot quand du travail audio est en attente ; pas de requête par vignette. Ignorer les réponses d’un ancien catalogue, mode ou panneau fermé. |
+| V2.4 · Valider et activer | [~] | Laisser l’enrichissement désactivé par défaut derrière `SC_PREFETCH_FLAGS` tant que la recette n’est pas concluante. Vérifier : résultats visibles avant enrichissement, badge unique et correct, piste courte sans faux positif, échec partiel, cache/déduplication et absence de gêne pour l’audio. Étendre `tests/test_soundcloud_server.js` et `tests/test_soundcloud_modes.js`, puis `npm run check:syntax`, `npm test` et recette Chromium. Documenter les mesures avant activation. |
+
+**Mesures et décision.** Le lot de 2 pistes a produit les deux verdicts en 13,6 s contre 14,0 s et 13,3 s séparément. En cas d’échec partiel, l’ID du résultat valide est resté exploitable. La piste `2288224475` (5,23 s) annonce des formats complets : aucun badge. Dans Chromium, un lot de 10 a atteint le délai de 25 s ; avec le plafond ramené à 4, les 20 résultats étaient visibles à 17,9 s, puis le badge confirmé à 28,4 s. Une demande audio pendant un autre lot l’a annulé : le Range sur le MP3 en cache a répondu `206` en 5 ms. Aucun élargissement de la CSP ; 19/19 suites passent.
+
+**Activation.** Le badge au refus est actif après mise à jour. L’enrichissement n’est pas activé par défaut : pour l’essayer, démarrer le serveur local avec `SC_PREFETCH_FLAGS=1`, puis recharger la page. Au plus 4 résultats contrôlés par recherche, un seul lot en vol, cache mémoire borné à 200 verdicts (1 h). Si le serveur est occupé, aucun nouveau lot n’est mis en attente. Le lot ne télécharge pas d’audio ni ne bloque la lecture.
+
+Retour arrière : désactiver `SC_PREFETCH_FLAGS` pour revenir au seul signal au chargement ; le contrôle `preview-only` avant publication du MP3 reste inchangé. Si le coût de l’enrichissement est trop élevé, livrer uniquement le badge au refus, sans préchargement.
+
+## 7. Recherche SoundCloud : latence et pagination
+
+- [x] Flèches ‹ et › dans les deux modes qui cherchent sur SoundCloud : 10 titres par page, 100 maximum. `GET /api/sc/search?q=…&page=…` fournit `nextCursor`. Le serveur charge par lots de deux pages plus un résultat témoin, puis utilise le cache existant ; changer de page conserve les badges déjà confirmés pour la recherche courante. Les mentions « pas de pagination » des §2–3 décrivent la V1 initiale.
+- [x] `SC_SEARCH_YTDLP_BIN` permet de séparer le binaire de recherche par mot-clé de `YTDLP_BIN`, qui continue de servir à la résolution, aux métadonnées et à l’extraction DJ. Sans réglage, aucun changement d’exécutable. Le séquenceur et la recherche YouTube ne changent pas.
+- [x] Mesure locale : le binaire autonome met 8,3 s rien que pour `--version` et 11,2 s pour 20 résultats « daft punk ». Avec le binaire Homebrew, Chromium a affiché la première page en 2,5 s et la deuxième (en cache) en 0,16 s ; la troisième, chargée à la demande, en 4,1 s. Ce sont des mesures, pas une garantie réseau.
+
+## Hors périmètre de cette V2
+
+`ytsearch` et refonte de la recherche YouTube, fusion des catalogues, descriptions enrichies, suivi détaillé de l’extraction SC, généralisation des tags ID3, liens courts, export de boucle (voir §10.3 de `piped-enhancement-tasks-list.md`), playlists, comptes/OAuth et scraping de l’API interne.

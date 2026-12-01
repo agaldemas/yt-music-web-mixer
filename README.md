@@ -8,6 +8,10 @@ The header menu offers **YouTube**, **SoundCloud**, and **DJ**. The two embedded
 
 SoundCloud search and track links on `soundcloud.com` require the local server and `yt-dlp`, but no key. SoundCloud DJ playback also requires `ffmpeg` and `ffprobe`; preview-only tracks and tracks beyond the configured duration are refused. YouTube search and its settings are unchanged. Short `on.soundcloud.com` links are not supported; paste the full track link instead. After updating, restart the local server and reload the page.
 
+Browse SoundCloud results with ‹ and ›, 10 tracks per page (up to 100). Fetched pages are cached. To use a faster executable for search without changing DJ extraction, start with `SC_SEARCH_YTDLP_BIN="/path/to/yt-dlp" npm start`.
+
+A SoundCloud result is marked “Extrait uniquement” (preview only) when DJ playback rejects a preview. To check the first few results in the background as well, start the local server with `SC_PREFETCH_FLAGS=1` (experimental, off by default).
+
 ---
 
 ## Screenshots

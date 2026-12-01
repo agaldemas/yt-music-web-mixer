@@ -22,6 +22,18 @@ const { randomInt } = require('node:crypto');
 const fs = require('node:fs');
 const a = process.argv.slice(2), ids = ${JSON.stringify(ids)};
 if (a.some(s => s.includes('cookies'))) process.exit(1);
+if (a.includes('--dump-json')) {
+  fs.appendFileSync(${JSON.stringify(log)}, 'flags\\n');
+  let failed = false;
+  for (const url of a.slice(a.indexOf('--') + 1)) {
+    const id = url.split('/').at(-1);
+    if (!ids.includes(id)) { failed = true; continue; }
+    console.log(JSON.stringify({ extractor_key: 'Soundcloud', id, webpage_url: 'https://soundcloud.com/artist/track',
+      duration: 30, formats: [{ url: 'https://example.com/audio', acodec: 'mp3', vcodec: 'none', format_id: id === ids[1] ? 'mp3_preview' : 'mp3' }] }));
+  }
+  process.exitCode = failed ? 1 : 0;
+  return;
+}
 const input = a.at(-1);
 const i = input.startsWith('scsearch') || input === 'https://soundcloud.com/artist/track' ? 0 : ids.indexOf(input.split('/').at(-1));
 if (i < 0) process.exit(1);
@@ -30,9 +42,13 @@ const track = { extractor_key: 'Soundcloud', id: ids[i], webpage_url: 'https://s
 if (a.includes('-x')) {
   if (i === 1 || !a[a.indexOf('-f')+1].includes('format_id!*=preview')) process.exit(1);
   fs.copyFileSync(${JSON.stringify(mp3)}, a[a.indexOf('-o')+1].replace('%(ext)s','mp3'));
-} else console.log(JSON.stringify(input.startsWith('scsearch') ? { entries: [track] } : track));
+} else if (input.startsWith('scsearch')) {
+  const count = Math.min(24, Number(input.match(/^scsearch(\\d+):/)[1]));
+  console.log(JSON.stringify({ entries: Array.from({ length: count }, (_, j) => ({ ...track, id: String(Number(ids[0]) + j) })) }));
+} else console.log(JSON.stringify(track));
 `, { mode: 0o700 });
     process.env.YTDLP_BIN = bin;
+    process.env.SC_PREFETCH_FLAGS = '1';
     const { createApp } = require('../server/server');
     server = createApp().listen(0, '127.0.0.1');
     await new Promise((resolve, reject) => server.once('listening', resolve).once('error', reject));
@@ -40,11 +56,32 @@ if (a.includes('-x')) {
     assert.equal((await fetch(base + '/api/sc/search?q=test')).status, 403);
     const { token } = await (await fetch(base + '/api/session')).json();
     const get = (url, opts = {}) => fetch(base + '/api/' + url, { ...opts, headers: { 'X-Local-Token': token, ...opts.headers } });
+    const flags = values => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: values }) });
+    assert.equal((await fetch(base + '/api/sc/prefetch-flags', flags(ids))).status, 403);
+    assert.equal((await get('sc/prefetch-flags', flags(['https://example.com/']))).status, 400);
+    const requested = [ids[0], ids[1], ids[1], '0'];
+    const check = async () => {
+      const res = await get('sc/prefetch-flags', flags(requested));
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { previewOnly: [ids[1]] });
+    };
+    await Promise.all([check(), check()]);
+    await check();
     const searches = await Promise.all([get('sc/search?q=test'), get('sc/search?q=test')]);
     for (const reply of searches) {
       assert.equal(reply.status, 200);
-      assert.equal((await reply.json()).results[0].provider, 'soundcloud');
+      const { results, nextCursor } = await reply.json();
+      assert.equal(results.length, 10);
+      assert.equal(results[0].provider, 'soundcloud');
+      assert.equal(nextCursor, '2');
     }
+    const second = await (await get('sc/search?q=test&page=2')).json();
+    assert.equal(second.results[0].id, String(startId + 10));
+    assert.equal(second.nextCursor, '3');
+    const third = await (await get('sc/search?q=test&page=3')).json();
+    assert.equal(third.results.length, 4);
+    assert.equal(third.nextCursor, null);
+    assert.equal((await get('sc/search?q=test&page=11')).status, 400);
     assert.equal((await get('sc/search?q=%20')).status, 400);
     assert.equal((await get('sc/resolve?url=' + encodeURIComponent('https://evil.example/artist/track'))).status, 400);
     assert.equal((await get('sc/resolve?url=' + encodeURIComponent('https://soundcloud.com/artist/track'))).status, 200);
@@ -72,7 +109,8 @@ if (a.includes('-x')) {
       await assert.rejects(fs.stat(files[i]), { code: 'ENOENT' });
     }
     const calls = (await fs.readFile(log, 'utf8')).split('\n');
-    assert.equal(calls.filter(c => c === 'search 0').length, 1);
+    assert.equal(calls.filter(c => c === 'search 0').length, 2);
+    assert.equal(calls.filter(c => c === 'flags').length, 1);
     assert.equal(calls.filter(c => c === 'extract 0').length, 1);
     assert.ok(!calls.includes('extract 1') && !calls.includes('extract 3'));
     console.log('SoundCloud API : recherche, résolution, cache, Range, authentification et refus vérifiés.');

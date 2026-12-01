@@ -44,7 +44,7 @@ const crypto = require('crypto');
 const { execFile, spawn } = require('child_process');
 const { TaskQueue } = require('./task-queue');
 const { createCacheManager } = require('./cache-manager');
-const { createSoundCloud, RE_SOUND_CLOUD_ID } = require('./soundcloud');
+const { createSoundCloud, RE_SOUND_CLOUD_ID, PREVIEW_BATCH_MAX } = require('./soundcloud');
 const buildMp3Filename = require('../js/mp3-filename');
 
 let express;
@@ -95,8 +95,15 @@ let httpServer = null;
 const extractQueue = new TaskQueue({ concurrency: EXTRACT_CONCURRENCY, maxPending: EXTRACT_MAX_PENDING });
 const cacheManager = createCacheManager({ dir: CACHE_DIR, maxBytes: CACHE_MAX_BYTES, maxEntries: CACHE_MAX_ENTRIES });
 
+const SC_PREFETCH_FLAGS = process.env.SC_PREFETCH_FLAGS === '1';
 const soundcloud = createSoundCloud({ queue: extractQueue, bin: YTDLP_BIN,
-  maxDuration: () => MAX_TRACK_DURATION_SEC, extractionTimeout: () => YTDLP_BIN_TIMEOUT_MS });
+  searchBin: process.env.SC_SEARCH_YTDLP_BIN || YTDLP_BIN,
+  maxDuration: () => MAX_TRACK_DURATION_SEC, extractionTimeout: () => YTDLP_BIN_TIMEOUT_MS,
+  canPrefetch: () => {
+    const { active, pending } = extractQueue.stats();
+    return !active && !pending && !prefetchRunning && !metaFetching.size && !descFetching.size;
+  },
+});
 
 // Chemin du MP3 en cache pour un videoId.
 function cachePathFor(videoId) { return path.join(CACHE_DIR, videoId + '.mp3'); }
@@ -945,7 +952,7 @@ function capabilitySnapshot() {
   const audio = !!ffmpegAvailable && !!ytdlpAvailable;
   return {
     ok: true, ready: audio, port: PORT, host: HOST,
-    capabilities: { metadata: true, audio: audio },
+    capabilities: { metadata: true, audio, scPreviewBatch: SC_PREFETCH_FLAGS ? PREVIEW_BATCH_MAX : 0 },
     dependencies: {
       ytDlp: !!ytdlpAvailable, ytDlpVersion: typeof ytdlpAvailable === 'string' ? ytdlpAvailable : null,
       ffmpeg: !!ffmpegAvailable, ffmpegVersion: typeof ffmpegAvailable === 'string' ? ffmpegAvailable : null,
@@ -1118,6 +1125,7 @@ function audioRequest(req) {
 }
 
 function extractRequestedAudio({ id, src, key }) {
+  soundcloud.cancelPreviewChecks();
   if (src === 'yt') return extractAudio(id);
   const file = cachePathFor(key);
   if (extracting.has(key)) return extracting.get(key);
@@ -1140,15 +1148,24 @@ function sendSoundCloudError(res, err) {
     ? 'La requête SoundCloud a échoué.' : err.message });
 }
 
+app.post('/api/sc/prefetch-flags', express.json({ limit: '2kb' }), async (req, res) => {
+  if (!SC_PREFETCH_FLAGS) return res.json({ previewOnly: [] });
+  try { res.json({ previewOnly: await soundcloud.previewFlags(req.body?.ids) }); }
+  catch (err) { sendSoundCloudError(res, err); }
+});
+
 app.get('/api/sc/search', async (req, res) => {
-  try { res.json({ results: await soundcloud.search(req.query.q), nextCursor: null }); }
+  soundcloud.cancelPreviewChecks();
+  try { res.json(await soundcloud.search(req.query.q, req.query.page)); }
   catch (err) { sendSoundCloudError(res, err); }
 });
 app.get('/api/sc/resolve', async (req, res) => {
+  soundcloud.cancelPreviewChecks();
   try { res.json({ track: await soundcloud.resolve(req.query.url) }); }
   catch (err) { sendSoundCloudError(res, err); }
 });
 app.get('/api/sc/streams/:id', async (req, res) => {
+  soundcloud.cancelPreviewChecks();
   const id = req.params.id;
   if (!RE_SOUND_CLOUD_ID.test(id)) return res.status(400).json({ error: 'Identifiant SoundCloud invalide.' });
   try {

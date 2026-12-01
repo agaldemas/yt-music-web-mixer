@@ -8,7 +8,7 @@ const ytA = 'UD5y5SbQaos', ytB = 'j9QXpfvgSVk', ytNew = 'lfmxnzJAbl8';
 const sc = { id: '88335161', url: 'https://soundcloud.com/artist/track', title: 'Track SC', duration: 246 };
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
-function setup(hasBackend) {
+function setup(hasBackend, scPreviewBatch = 0) {
   const dom = new JSDOM(read('index.html'), { url: 'http://127.0.0.1:5400/', runScripts: 'outside-only' });
   const w = dom.window;
   w.eval(read('js/config.js'));
@@ -20,7 +20,10 @@ function setup(hasBackend) {
       playVideo() { this.playing = true; }, pauseVideo() { this.playing = false; },
       getPlayerState() { return this.playing ? 1 : 2; }, mute() {}, unMute() {}, setVolume() {}, dispose() {},
       cueVideoById(next) { this.id = next; this.time = 0; this.playing = false; queueMicrotask(callbacks.onReady); },
-      loadVideoById(next) { this.cueVideoById(next); },
+      loadVideoById(next) {
+        if (next === '339400425') queueMicrotask(() => callbacks.onError({ code: 'preview-only' }));
+        else this.cueVideoById(next);
+      },
       loadLocalFile(file) { this.file = file; this.time = 0; queueMicrotask(callbacks.onReady); return Promise.resolve(); },
     };
     if (id !== undefined) queueMicrotask(callbacks.onReady);
@@ -30,16 +33,23 @@ function setup(hasBackend) {
   w.SCWrapper = { createPlayer(_id, opts) { return player(opts); } };
   w.AudioPlayer = { createAudioPlayer(_deck, opts) { return player(opts); } };
   w.PipedStreams = { fetchStreamInfo: async () => ({ bestAudio: {} }) };
-  let delayed;
+  let delayed, flagsResponse;
   w.LocalAPI = {
-    getHealth: async () => ({ dependencies: { ytDlp: hasBackend }, capabilities: { audio: hasBackend } }),
-    fetch: async url => {
+    getHealth: async () => ({ dependencies: { ytDlp: hasBackend }, capabilities: { audio: hasBackend, scPreviewBatch } }),
+    fetch: async (url, opts) => {
+      if (url.endsWith('/prefetch-flags')) {
+        assert.deepEqual(JSON.parse(opts.body).ids, ['339400425', sc.id]);
+        return new Promise(resolve => { flagsResponse = () => resolve({ ok: true, json: async () => ({ previewOnly: ['339400425'] }) }); });
+      }
       if (url.includes('/search?q=late')) return new Promise(resolve => { delayed = () => resolve({ ok: true, json: async () => ({ results: [sc] }) }); });
+      if (url.endsWith('/search?q=pages&page=2')) return { ok: true, json: async () => ({ results: [{ ...sc, id: '42' }], nextCursor: null }) };
+      if (url.endsWith('/search?q=pages')) return { ok: true, json: async () => ({ results: [sc], nextCursor: '2' }) };
+      if (url.includes('/search?q=preview')) return { ok: true, json: async () => ({ results: [{ ...sc, id: '339400425' }, sc] }) };
       return { ok: true, json: async () => url.includes('/resolve') ? { track: sc } : { results: [sc] } };
     },
   };
   for (const name of ['search', 'mixer', 'app']) w.eval(read('js/' + name + '.js'));
-  return { w, delayed: () => delayed() };
+  return { w, delayed: () => delayed(), finishFlags: () => flagsResponse() };
 }
 
 (async function () {
@@ -84,6 +94,28 @@ function setup(hasBackend) {
     assert.equal(deck('B').getCurrentTime(), 48);
     assert.equal(deck('B').playing, true);
     assert.equal($('.search-mode-btn[data-deck=B]').textContent, 'SC');
+    const next = $('#deck-results-toolbar-B .deck-nav-next') || w.document.querySelectorAll('.deck-nav-next')[1];
+    const prev = next.parentElement.querySelector('.deck-nav-prev');
+    await w.state.searches.B.search('pages');
+    assert.equal(next.disabled, false);
+    next.click();
+    await tick();
+    assert.ok($('.deck-results[data-deck=B] [data-video-id="42"]'));
+    assert.equal(next.disabled, true);
+    prev.click();
+    await tick();
+    assert.ok($('.deck-results[data-deck=B] [data-video-id="88335161"]'));
+    await w.state.searches.B.search('preview');
+    const previewCard = $('.deck-results[data-deck=B] [data-video-id="339400425"]');
+    assert.equal(previewCard.querySelector('.search-result-preview'), null);
+    for (let i = 0; i < 2; i++) {
+      previewCard.querySelector('button').click();
+      await tick();
+    }
+    assert.equal(previewCard.querySelectorAll('.search-result-preview').length, 1);
+    assert.equal(previewCard.querySelector('.search-result-preview').textContent, 'Extrait uniquement');
+    assert.ok(!previewCard.classList.contains('is-active'));
+    assert.equal($('.deck-results[data-deck=B] [data-video-id="88335161"] .search-result-preview'), null);
     const current = deck('B');
     $('.search-mode-btn[data-deck=B]').click();
     assert.equal($('.search-mode-btn[data-deck=B]').textContent, 'YT');
@@ -110,5 +142,26 @@ function setup(hasBackend) {
     assert.equal(await offline.YTMixerApp.switchResolvedMode('soundcloud'), false);
     assert.equal(await offline.YTMixerApp.switchResolvedMode('piped'), true, 'Piped reste utilisable sans backend');
   } finally { offline.close(); }
+  const experiment = setup(true, 4);
+  const e = experiment.w;
+  try {
+    await tick();
+    await e.YTMixerApp.switchResolvedMode('soundcloud');
+    const search = () => e.state.searches.A.search('preview');
+    const cards = () => e.document.querySelectorAll('.deck-results[data-deck=A] .search-result');
+    const badges = () => e.document.querySelectorAll('.search-result-preview');
+    await search();
+    assert.equal(cards().length, 2, 'les résultats précèdent la vérification');
+    assert.equal(badges().length, 0);
+    experiment.finishFlags();
+    await tick();
+    assert.equal(badges().length, 1);
+    await e.state.searches.A.search('preview2');
+    e.document.querySelector('.deck-results-toggle[data-deck=A]').click();
+    e.document.querySelector('.deck-results-toggle[data-deck=A]').click();
+    experiment.finishFlags();
+    await tick();
+    assert.equal(badges().length, 0, 'une réponse périmée reste ignorée après réouverture');
+  } finally { e.close(); }
   console.log('Modes : clavier, délai de recherche, mix YT/SC, sélection explicite, fichier local et Piped vérifiés.');
 })().catch(err => { console.error(err); process.exitCode = 1; });

@@ -794,6 +794,12 @@ body.mode-soundcloud .player-placeholder { position: absolute; pointer-events: n
   white-space: nowrap;
 }
 
+.search-result-preview {
+  color: #fbbf24;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
 /* Badge LIVE (stream) dans une carte résultat */
 .search-result-live {
   display: inline-block;
