@@ -22,16 +22,8 @@ if not exist node_modules (
   )
 )
 
-REM 2) Verifie yt-dlp : sans lui, l'extraction locale est inactive et l'app
-REM    bascule sur Piped/IFrame. Avertissement non bloquant.
-where yt-dlp >nul 2>&1
-if errorlevel 1 (
-  echo [ATTENTION] yt-dlp introuvable - l'extraction locale sera inactive.
-  echo   Installez-le : https://github.com/yt-dlp/yt-dlp#installation
-  echo   ^(L'app basculera sur Piped/IFrame en attendant.^)
-)
-
-REM 3) N'ouvre le navigateur que sur demande explicite.
+REM Le serveur verifie yt-dlp (YTDLP_BIN ou PATH), sans controle en double.
+REM 2) N'ouvre le navigateur que sur demande explicite.
 set "auto_open=%~1"
 if /i "%auto_open%"=="yes" goto open_browser
 if /i "%auto_open%"=="y" goto open_browser
@@ -47,6 +39,11 @@ if /i not "%auto_open%"=="y" goto start_server
 start "" "%URL%"
 
 :start_server
+
+REM Prefere yt-dlp installe via pipx, sauf configuration explicite.
+set "ytdlp_local=%USERPROFILE%\.local\bin\yt-dlp.exe"
+if defined PIPX_BIN_DIR set "ytdlp_local=%PIPX_BIN_DIR%\yt-dlp.exe"
+if not defined YTDLP_BIN if exist "%ytdlp_local%" set "YTDLP_BIN=%ytdlp_local%"
 
 set PORT=%PORT%
 node server/server.js

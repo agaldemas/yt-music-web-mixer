@@ -1,7 +1,7 @@
 @echo off
 REM ============================================================================
 REM install.bat - Installe toutes les dependances de yt-music-web-mixer sur
-REM Windows : Git, Node.js LTS, npm (installe avec Node), yt-dlp (nightly) et
+REM Windows : Git, Node.js LTS, npm (installe avec Node), yt-dlp et
 REM ffmpeg/ffprobe, puis lance npm install dans le projet.
 REM
 REM Usage : double-cliquez sur install.bat, ou depuis une console :
@@ -209,32 +209,22 @@ if not errorlevel 1 (
 echo.
 
 REM ============================================================================
-REM ETAPE 4 : yt-dlp (nightly obligatoire pour ce projet)
+REM ETAPE 4 : yt-dlp (seulement si absent)
 REM ============================================================================
-call :section "4) yt-dlp (nightly)"
+call :section "4) yt-dlp"
 
-where yt-dlp >nul 2>&1
-if errorlevel 1 goto :ytdlp_not_installed
-REM yt-dlp est present : verifier la version
-for /f "delims=" %%v in ('yt-dlp --version 2^>nul') do (
-  echo %%v | findstr /R "2026\.08" >nul && (
-    call :ok "Deja installe (nightly) : %%v"
-    goto :skip_ytdlp
-  )
-  echo %%v | findstr /R "2026\.09" >nul && (
-    call :ok "Deja installe (nightly) : %%v"
-    goto :skip_ytdlp
-  )
-  call :warn "yt-dlp installe mais en version stable : %%v"
-  call :info "La version 2026.07.04 est CASSEE pour ce projet. Reinstallation nightly..."
+if defined YTDLP_BIN (
+  call :info "YTDLP_BIN configure, installation ignoree."
+  goto :skip_ytdlp
 )
-goto :ytdlp_install_needed
-:ytdlp_not_installed
+where yt-dlp >nul 2>&1
+if not errorlevel 1 (
+  call :ok "yt-dlp deja installe dans le PATH."
+  goto :skip_ytdlp
+)
 call :info "yt-dlp manquant, installation..."
-:ytdlp_install_needed
 
-REM Strategie : winget (qui maintient a jour) puis fallback PowerShell sur la
-REM binaire nightly officiel.
+REM Strategie : winget, puis fallback PowerShell sur le binaire officiel.
 if "%HAS_WINGET%"=="1" (
   call :info "Tentative : winget install -e --id yt-dlp.yt-dlp"
   winget install -e --id yt-dlp.yt-dlp --accept-package-agreements --accept-source-agreements >> "%LOG_FILE%" 2>&1
@@ -246,20 +236,20 @@ if "%HAS_WINGET%"=="1" (
   )
 )
 
-REM Fallback PowerShell : telecharge yt-dlp.exe (nightly) dans %USERPROFILE%\bin
-call :info "Telechargement de yt-dlp.exe (nightly)..."
+REM Fallback PowerShell : telecharge yt-dlp.exe dans %USERPROFILE%\bin
+call :info "Telechargement de yt-dlp.exe..."
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "try {" ^
   "  $bin=Join-Path $env:USERPROFILE 'bin';" ^
   "  if (-not (Test-Path $bin)) { New-Item -ItemType Directory -Path $bin -Force | Out-Null };" ^
   "  $dst=Join-Path $bin 'yt-dlp.exe';" ^
   "  [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12;" ^
-  "  Invoke-WebRequest -Uri 'https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp.exe' -OutFile $dst -UseBasicParsing -ErrorAction Stop;" ^
+  "  Invoke-WebRequest -Uri 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe' -OutFile $dst -UseBasicParsing -ErrorAction Stop;" ^
   "  Write-Host ('yt-dlp.exe telecharge : ' + $dst)" ^
   "} catch { Write-Host ('ERREUR : ' + $_.Exception.Message); exit 1 }" >> "%LOG_FILE%" 2>&1
 if errorlevel 1 (
   call :error "Echec du telechargement de yt-dlp"
-  call :info "Telechargez manuellement depuis : https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest"
+  call :info "Telechargez manuellement depuis : https://github.com/yt-dlp/yt-dlp/releases/latest"
   goto :end_fail
 )
 

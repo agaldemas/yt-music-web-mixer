@@ -132,6 +132,8 @@ Nouveau module dédié à la récupération et gestion des URLs de flux audio Pi
 
 ### 1.1 — Version yt-dlp : le piège du client ANDROID_VR (FIXÉ [x])
 
+> Historique uniquement : pour l’installation actuelle, voir [§24](#24-accélérer-le-yt-dlp-système-pour-youtube-et-soundcloud-x).
+
 > 📌 **Incident 2026-08-18** — rupture complète du mode DJ suite à un `brew upgrade` yt-dlp vers `2026.07.04`. Docdumenté ici pour éviter de revivre le même enfer.
 
 **Symptômes observés :**
@@ -1282,6 +1284,7 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 29 | 17.7 | Résultats flottants et mixeur responsive dans les deux modes | 🟢 Interface | ✅ |
 | 30 | 8.1 | Forme d’onde du séquenceur réutilisée dans le transport DJ | 🟢 Interface | ✅ |
 | 31 | 23 | Séquenceur responsive, alignement de la grille et de la batterie | 🟡 Interface | ✅ |
+| 32 | 24 | yt-dlp système rapide, commun à YouTube et SoundCloud | 🟡 Compatibilité d’extraction | ✅ |
 
 ---
 
@@ -1291,6 +1294,18 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 - [x] **Batterie interactive** (`.drum-kit-stage`, `.drum-pad`) : l’image conserve ses proportions et les zones de frappe leurs positions et tailles relatives. La scène s’aligne sous les pas sur écran large et prend toute la largeur utile sur téléphone.
 - [x] **Menu supérieur** (`#sequencer-header`, `.transport-controls`) : les commandes passent sur plusieurs lignes. Les menus de rythmes, de presets et de sons se repositionnent dans la fenêtre lors d’un redimensionnement.
 - [x] **Validation** : Chromium à 320, 390, 768, 1024 et 1440 px avec contrôle de l’alignement, des débordements, des menus, des zones de frappe et de la forme d’onde avec MP3. `npm run check:syntax` et `npm test` passent. Aucun changement serveur.
+
+---
+
+## 24. Accélérer le yt-dlp système pour YouTube et SoundCloud [x]
+
+Le mixer utilise déjà le `yt-dlp` du `PATH` pour les deux sources (`server/server.js:64`, `server/soundcloud.js`), sauf si `YTDLP_BIN` est défini. La nightly autonome avait été installée sur le Mac pour réparer YouTube (§1.1) ; elle n’est pas embarquée dans le mixer. Aujourd’hui, son démarrage coûte 8 à 10 s même pour `--version`, sans réseau. En comparaison, le paquet Python stable testé rend 20 résultats SoundCloud en ~2 s. Réduire la liste ou la paginer ne supprime pas ce démarrage.
+
+- [x] `2026.11.23` via pipx, vérifié hors cache avec le serveur de test : 20 résultats SoundCloud en 2,1 s (2 ms en cache), métadonnées des deux sources, MP3 valides servis en HTTP `206` pour YouTube et SoundCloud.
+- [x] Le serveur est seul à vérifier l’exécutable (`YTDLP_BIN`, sinon `PATH`). Les guides ne prescrivent plus la nightly autonome et `install.bat` ne remplace plus un yt-dlp présent.
+- [x] `npm run check:syntax`, `npm test` (19/19) et lancement macOS vérifiés. Les scripts Windows ont été relus, pas exécutés sur ce Mac.
+
+Au prochain lancement normal, `start.sh` et `start.bat` choisissent le yt-dlp local de pipx s’il est présent. Un `YTDLP_BIN` explicite reste prioritaire ; sinon, à défaut de pipx, le serveur utilise le `PATH`. Pour revenir au binaire du `PATH`, définir `YTDLP_BIN=yt-dlp`. Ni pagination, ni processus permanent, ni changement au séquenceur.
 
 ---
 

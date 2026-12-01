@@ -59,7 +59,7 @@ SoundCloud nécessite le serveur local et `yt-dlp`. On peut chercher par mot-cl�
   - **Voice-Over micro 🎤** : un bouton toggle + un slider balance directement dans la barre de mixage (à gauche) permettent de capturer le micro de l'utilisateur (`navigator.mediaDevices.getUserMedia`, avec echo/noise/AGC) et de le mixer en parallèle de la musique dans le graphe Web Audio. Le slider (0 = musique seule, 50 = mix, 100 = micro seul) applique un ducking doux sur la musique via `GainNode.setTargetAtTime`. Le serveur local autorise explicitement la capture (`Permissions-Policy: microphone=(self)`) — pure config locale, pas d'élargissement réseau. Le bouton vire au vert quand `aria-pressed=true`, le slider apparaît. État armé + balance persistés en `localStorage` (`voiceoverEnabled`/`voiceoverBalance`). Au boot, le micro n'est PAS ré-activé automatiquement (geste utilisateur requis pour `getUserMedia`). **Phase 2 — Effets vocaux** : un sélecteur 🎙️ Off / 🎵 Pitch / 📻 Radio / 🤖 Robot apparaît à droite du slider quand le micro est ON. Pitch = pseudo pitch-shift (-12..+12 demi-tons via BiquadFilter allpass). Radio = distortion saturée type talk-show (WaveShaperNode + courbe arctangente). Robot = les deux combinés. Deux sliders de paramètres apparaissent dynamiquement (pitch ±12 demi-tons, distortion 0-100%) selon le mode. Implémenté en Web Audio natif, pas de Tone.js (synchronisation AudioContext + ~500 Ko évités). Tout l'état (mode + paramètres) est persisté en `localStorage`.
 - **Persistance** via `localStorage` : clé API, dernières requêtes, derniers videoIds, trim de gain, EQ, filtre DJ et pitch par voie sont sauvegardés et restaurés au reload et à la bascule de mode.
 - **Scripts de lancement en un clic** : `start.sh` (macOS/Linux/WSL) et `start.bat` (Windows) démarrent le serveur Express local sur le port 5400 et ouvrent l'app dans le navigateur par défaut.
-- **Script d'installation Windows (`install.bat`)** : double-cliquez dessus après le `git clone` pour installer automatiquement **Git, Node.js LTS, yt-dlp nightly, ffmpeg/ffprobe** et les dépendances npm du projet (via `winget` ou PowerShell en fallback).
+- **Script d'installation Windows (`install.bat`)** : double-cliquez dessus après le `git clone` pour installer automatiquement **Git, Node.js LTS, yt-dlp, ffmpeg/ffprobe** et les dépendances npm du projet (via `winget` ou PowerShell en fallback).
 - **Séquenceur & Boîte à rythmes** : page autonome sur `/sequencer` avec matrice 9 pistes × 16 pas et batterie interactive vue du dessus. Chaque piste a ses propres contrôles **Volume / Mute / Solo** ; **🗑 Clear** efface la grille, **🎲 Randomize** génère un pattern musical (déterministe — même seed à chaque clic), **🎵 Presets** charge Rock 4/4, House/Electro, Trap/Hip-hop, Funk/Disco ou Reggae/Dub (one-drop) codés à la main, et le menu **Rythmes** propose 20 patterns Musicca (Pop rock, Jazz, Funk, Disco, Hip-hop, Heavy metal) avec BPM + swing appliqués automatiquement. La pédale charleston bascule uniquement l'état open/closed (aucun son parasite). Voir [Guide d'utilisation du Séquenceur](sequencer-use.fr.md).
 - **Responsive** : passe en une colonne sur petit écran.
 
@@ -69,7 +69,7 @@ SoundCloud nécessite le serveur local et `yt-dlp`. On peut chercher par mot-cl�
 
 ### 1. Installation
 
-> 🚀 **Sur Windows ?** La méthode la plus simple est de **double-cliquer sur `install.bat`** (à la racine du projet, après le `git clone`) : il installe **Git, Node.js LTS, yt-dlp nightly et ffmpeg/ffprobe** automatiquement (via `winget` ou PowerShell en fallback), puis lance `npm install`. Une fois `install.bat` terminé, lancez `start.bat` pour démarrer l'app. Tout ce qui suit (sous-rubriques 1.1 → 1.5) est la version **détaillée / manuelle** : utile pour comprendre ce que `install.bat` fait sous le capot, ou si vous voulez installer les dépendances une par une (par exemple sur macOS/Linux, ou si `install.bat` n'est pas applicable dans votre environnement).
+> 🚀 **Sur Windows ?** La méthode la plus simple est de **double-cliquer sur `install.bat`** (à la racine du projet, après le `git clone`) : il installe **Git, Node.js LTS, yt-dlp et ffmpeg/ffprobe** automatiquement (via `winget` ou PowerShell en fallback), puis lance `npm install`. Une fois `install.bat` terminé, lancez `start.bat` pour démarrer l'app. Tout ce qui suit (sous-rubriques 1.1 → 1.5) est la version **détaillée / manuelle** : utile pour comprendre ce que `install.bat` fait sous le capot, ou si vous voulez installer les dépendances une par une (par exemple sur macOS/Linux, ou si `install.bat` n'est pas applicable dans votre environnement).
 
 Cette section décrit comment **récupérer le code** et **installer les dépendances** (Node.js, `yt-dlp`, `ffmpeg`) — l'accent est mis sur **Windows**, qui n'a aucun de ces outils préinstallés. Sur macOS ou Linux, les sous‑sections `Windows` sont simplement à ignorer.
 
@@ -183,7 +183,7 @@ winget install -e --id Gyan.FFmpeg
     yt-dlp --version
     ```
 
-    Doit afficher `2026.08.x` (la nightly) ou plus récent. **Important** : la version stable Homebrew/Chocolatey `2026.07.04` est cassée pour ce projet (voir avertissement plus bas) — utilisez la **nightly** ou winget qui la maintient à jour.
+    Vérifiez que la commande affiche la version installée.
 
 **Option installeur manuel `ffmpeg`** :
 
@@ -202,15 +202,8 @@ winget install -e --id Gyan.FFmpeg
 brew install yt-dlp ffmpeg
 ```
 
-Puis installez la **nightly** de `yt-dlp` par‑dessus (la version stable Homebrew est cassée pour ce projet, voir avertissement) :
+Si `yt-dlp` est déjà installé, gardez-le. Si `yt-dlp --version` prend plusieurs secondes sur macOS, la version PyPI installée avec `pipx install 'yt-dlp[default]'` évite le déballage du binaire autonome à chaque appel. Vérifiez les deux sources avant de changer de version.
 
-```bash
-sudo curl -L https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp_macos -o /usr/local/bin/yt-dlp
-sudo chmod +x /usr/local/bin/yt-dlp
-sudo mv /opt/homebrew/bin/yt-dlp /opt/homebrew/bin/yt-dlp.brew   # pour que la nightly gagne
-hash -r
-yt-dlp --version   # doit afficher 2026.08.x (pas 2026.07.04)
-```
 
 ##### Linux (Debian/Ubuntu)
 
@@ -321,7 +314,7 @@ Toutes les lignes doivent apparaître (pas de message d'erreur / `command not fo
 
 - **`'git' n'est pas reconnu` (Windows)** : fermez tous les shells et rouvrez un PowerShell (PATH non propagé). Si ça persiste : `where.exe git` doit renvoyer un chemin ; sinon Git n'est pas installé → revenez à 1.1.
 - **`'node' n'est pas reconnu`** : même réflexe, rouvrir un shell. Sinon Node n'a pas été ajouté au PATH lors de l'install `.msi` → réinstallez en cochant « Add to PATH ».
-- **`yt-dlp` trop ancien (`2026.07.04`)** : pip / winget / chocolatey peuvent la réinstaller par‑dessus ; sinon prenez la nightly depuis <https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest>.
+- **Ancienne version cassée (`2026.07.04`)** : mettez yt-dlp à jour et vérifiez une extraction DJ YouTube hors cache.
 - **`'ffmpeg'/'ffprobe' non trouvé`** : le dossier contenant les `.exe` n'est pas dans le `PATH` → voyez Variables d'environnement, point 1.3.
 - **`port 5400 : déjà occupé`** : un autre serveur tourne dessus (ou un `npm start` oublié). Sur Windows : `netstat -ano | findstr :5400` puis `taskkill /PID <pid> /F`. Sur macOS/Linux : `lsof -iTCP:5400 -sTCP:LISTEN` puis `kill <pid>`.
 
@@ -342,21 +335,8 @@ npm start
 
 Ouvrez ensuite <http://127.0.0.1:5400>. Sans `yt-dlp` ou `ffmpeg`, le mode `auto` démarre proprement en IFrame, sans lancer d'extraction audio. L'import de fichiers locaux reste disponible et active automatiquement le moteur Web Audio.
 
-> 🎛️ **Fonctionnement du mode DJ (extraction + cache disque)** — au lieu de retransmettre les URLs fragiles du CDN YouTube (bloquées en 403 sur les Range ouverts et bridées à ~30 Ko/s), le serveur **télécharge l'audio une seule fois** via `yt-dlp -x` (qui gère le throttling/les signatures YouTube en interne), l'extrait en MP3 avec **ffmpeg**, et le met en cache sur disque (`cache/audio/<videoId>.mp3`). Le client streame alors ce fichier local avec support natif du Range HTTP (`206` sur `bytes=0-` → le tee Web Audio et le scratch fonctionnent parfaitement). Les métadonnées du morceau (titre, vignette, auteur) viennent de l'endpoint **oEmbed** de YouTube (`/api/streams/:id` répond en ~0,15 s, sans `yt-dlp`), et `yt-dlp` n'est invoqué **qu'au 1er** `/api/audio/:id` d'un morceau — le démarrage du serveur ne l'attend plus.
->
-> ⚠️ **La version de `yt-dlp` est critique** — la version **stable** Homebrew (`2026.07.04`) est **cassée pour le mode DJ** : avec `-x` le téléchargement échoue (`HTTP Error 403`, le client `c=ANDROID_VR` qu'elle sélectionne n'est pas replayable). Un simple `brew upgrade yt-dlp` peut silencieusement casser l'appli de cette façon. La solution est d'installer la version **nightly** de `yt-dlp` (≥ `2026.08.18`), qui utilise le client `visionos` et télécharge correctement.
->
-> Installation de la nightly sur macOS (à placer avant le binaire brew dans le PATH) :
-> ```bash
-> sudo curl -L https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/latest/download/yt-dlp_macos -o /usr/local/bin/yt-dlp
-> sudo chmod +x /usr/local/bin/yt-dlp
-> sudo mv /opt/homebrew/bin/yt-dlp /opt/homebrew/bin/yt-dlp.brew   # pour que la nightly soit trouvée en premier
-> hash -r
-> yt-dlp --version   # doit afficher 2026.08.x (pas 2026.07.04)
-> ```
-> `ffmpeg` est également requis pour l'extraction audio (`yt-dlp -x`). Il est vérifié au démarrage du serveur.
->
-> **Note sur le temps de chargement** : au 1er chargement d'un morceau, l'extraction (`yt-dlp -x` + ffmpeg) prend ~10–15 s (téléchargement complet + conversion). Ce coût n'est payé qu'**une seule fois par morceau** — le MP3 résultant est mis en cache sur disque et servi instantanément à chaque chargement suivant (et survit aux redémarrages du serveur). L'affichage du HTML et des métadonnées est rapide : le serveur ne lance plus le lent `yt-dlp --version` au démarrage, et `/api/streams/:id` utilise oEmbed (~0,15 s) au lieu d'une extraction `yt-dlp -J` complète.
+> Par défaut, le serveur utilise le même `yt-dlp` pour la recherche SoundCloud, les métadonnées et l’extraction DJ des deux sources. Les scripts de lancement préfèrent la version pipx si elle est présente ; sinon, le serveur utilise le `PATH`. Dans tous les cas, `YTDLP_BIN` permet de choisir un exécutable précis, sans modifier le `PATH` : `YTDLP_BIN="$HOME/.local/bin/yt-dlp" npm start` (exemple pipx sur macOS/Linux). Le serveur vérifie cette commande au démarrage. Le premier chargement DJ télécharge et convertit l’audio avec ffmpeg ; les suivants réutilisent le MP3 en cache. Voir les §1.1 et §24 du [plan](piped-enhancement-tasks-list.md).
+
 
 Pour la recherche uniquement, un serveur statique reste possible. L'appel `fetch()` vers l'API YouTube Data peut être bloqué en `file://` (notamment sur Chrome) :
 

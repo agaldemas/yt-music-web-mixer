@@ -23,15 +23,12 @@ if [ ! -d node_modules ]; then
   npm install
 fi
 
-# 2) Vérifie yt-dlp : sans lui, l'extraction locale est inactive et l'app
-#    bascule sur Piped/IFrame. Avertissement non bloquant.
-if ! command -v yt-dlp >/dev/null 2>&1; then
-  echo "⚠ yt-dlp introuvable — l'extraction locale sera inactive." >&2
-  echo "  Installez-le : https://github.com/yt-dlp/yt-dlp#installation" >&2
-  echo "  (L'app basculera sur Piped/IFrame en attendant.)" >&2
+# 2) Préfère yt-dlp installé via pipx ; garde la configuration explicite.
+ytdlp_local="${PIPX_BIN_DIR:-$HOME/.local/bin}/yt-dlp"
+if [ -z "${YTDLP_BIN:-}" ] && [ -f "$ytdlp_local" ] && [ -x "$ytdlp_local" ]; then
+  export YTDLP_BIN="$ytdlp_local"
 fi
-
-# 3) Démarre le serveur Express en arrière-plan.
+# Sans réglage ni installation locale, le serveur utilise le PATH.
 export PORT
 node server/server.js &
 SERVER_PID=$!
