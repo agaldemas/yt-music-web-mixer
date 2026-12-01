@@ -1,8 +1,7 @@
 # CREDITS
 
-Attributions for third-party assets used in this project. All assets are
-either original, public domain, or released under a permissive open license
-(CC0 / CC-BY). They are bundled in this repository and may be redistributed.
+Credits for bundled assets, external tools, and online services used by
+YT Music Web Mixer. See each entry for its source and license where known.
 
 ---
 
@@ -77,9 +76,28 @@ intermediary work.
 
 ---
 
+## External tools and services
+
+- **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** — maintained by the yt-dlp contributors.
+  The local server uses a separately installed copy for SoundCloud search and
+  for metadata and DJ audio extraction from YouTube and SoundCloud. Upstream
+  source license: [The Unlicense](https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE).
+- **YouTube** — the [IFrame Player API](https://developers.google.com/youtube/iframe_api_reference)
+  provides embedded playback, and the [YouTube Data API v3](https://developers.google.com/youtube/data)
+  provides optional search with a user-supplied API key.
+- **SoundCloud** — the [Widget API](https://developers.soundcloud.com/docs/api/html5-widget)
+  provides embedded playback in SoundCloud mode.
+
+The embedded players are loaded from their respective services, not bundled
+in this repository. Media and artwork accessed through these services are
+not covered by the mixer’s license. YT Music Web Mixer is not affiliated with
+or endorsed by YouTube or SoundCloud.
+
+---
+
 ## 🛠️ Modified or original work
 
-Everything else in this project (the mixer UI, audio engine, server,
-sequencer, scratch implementation, ID3/cover embedding, Piped fallback,
-CSS themes) is original work by the YT Music Web Mixer contributors and
-is part of this project's license.
+The mixer UI, audio engine, server integration, sequencer, scratch
+implementation, ID3/cover embedding, Piped fallback integration, and CSS
+themes are original work by the YT Music Web Mixer contributors and are
+covered by this project's license.
