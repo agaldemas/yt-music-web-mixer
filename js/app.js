@@ -56,6 +56,9 @@
     loopOut: { A: null, B: null },         // marqueur loop-out (s, ou null)
     loopActive: { A: false, B: false },    // boucle A↔B active par voie
     loopRafId: null,                       // boucle de surveillance des loops
+    // Cue de fin programmé par une entrée de playlist : la voie se met en
+    // pause dès que currentTime l'atteint (null = aucune borne).
+    stopAt: { A: null, B: null },
   };
 
   const decks = ['A', 'B'];
@@ -1120,6 +1123,7 @@
     state.loopIn[deck] = null;
     state.loopOut[deck] = null;
     state.loopActive[deck] = false;
+    state.stopAt[deck] = null;
     persistLoopMarker(deck, 'in', null);
     persistLoopMarker(deck, 'out', null);
     updateCueLoopUI(deck);
@@ -1807,8 +1811,10 @@
       btn.disabled = false;
       if (top) {
         var tcue = Number(top.cueAt) || 0;
+        var tend = Number(top.cueEndAt) || 0;
         titleEl.textContent = top.title || '(piste)';
         cueEl.textContent = formatTime(tcue)
+          + (tend > tcue ? ' → ' + formatTime(tend) : '')
           + (Number(top.duration) > 0 ? ' / ' + formatTime(top.duration) : '');
         btn.title = 'Charger dans la voie ' + deck + ', en pause à ' + formatTime(tcue)
           + ' — retire la piste de la playlist';
@@ -1919,7 +1925,7 @@
   // Message → entrée de playlist (/api/queue). Le cue est celui du slider de
   // la modale, pas la position courante du deck. SoundCloud n'expose que son
   // identifiant numérique dans l'URL de la piste.
-  function queueItemFromMessage(info, track, cueAt) {
+  function queueItemFromMessage(info, track, cueAt, cueEndAt) {
     if (!track || !track.id) return null;
     var src = track.provider === 'soundcloud' ? 'sc' : 'yt';
     var id = String(track.id || '');
@@ -1938,6 +1944,7 @@
       duration: Number(track.duration) || 0,
       thumbnailUrl: thumb,
       cueAt: Math.max(0, Number(cueAt) || 0),
+      cueEndAt: Math.max(0, Number(cueEndAt) || 0),
     };
   }
 
@@ -1952,6 +1959,7 @@
         duration: Number(item.duration) || null,
       },
       cueAt: Number(item.cueAt) || 0,
+      cueEndAt: Number(item.cueEndAt) || 0,
     };
   }
 
@@ -1968,6 +1976,37 @@
     var id = track.provider === 'soundcloud' ? (track.url || track.id) : track.id;
     onSearchSelect(deck, id, info, { cueAt: message.cueAt });
     clearCueReadyBanner(deck);
+    // Cue de fin programmé dans la playlist : borne de lecture pour cette voie.
+    if (Number(message.cueEndAt) > Number(message.cueAt || 0)) {
+      state.stopAt[deck] = Number(message.cueEndAt);
+      startStopAtWatch();
+    }
+  }
+
+  // ===== Cue de fin (playlist) — pause automatique =====
+  // Une seule boucle pour les deux voies, démarrée à la demande et arrêtée dès
+  // qu'aucune borne ne reste. `getPlayerState() === 1` = PLAYING.
+  var stopAtRafId = null;
+
+  function stopAtTick() {
+    stopAtRafId = null;
+    ['A', 'B'].forEach(function (deck) {
+      var at = state.stopAt[deck];
+      if (!at) return;
+      var player = state.players[deck];
+      if (!player || typeof player.getCurrentTime !== 'function') return;
+      if (typeof player.getPlayerState === 'function' && player.getPlayerState() !== 1) return;
+      if (Number(player.getCurrentTime()) >= at) {
+        state.stopAt[deck] = null;
+        if (typeof player.pauseVideo === 'function') player.pauseVideo();
+      }
+    });
+    if (state.stopAt.A || state.stopAt.B) stopAtRafId = window.requestAnimationFrame(stopAtTick);
+  }
+
+  function startStopAtWatch() {
+    if (stopAtRafId) return;
+    stopAtRafId = window.requestAnimationFrame(stopAtTick);
   }
 
   // ===== Messages DJ — envoi depuis un deck =====
@@ -1982,6 +2021,9 @@
     var slider = document.getElementById('msg-cue-slider');
     var valueEl = document.getElementById('msg-cue-value');
     var durEl = document.getElementById('msg-cue-duration');
+    var endSlider = document.getElementById('msg-cue-end');
+    var endValueEl = document.getElementById('msg-cue-end-value');
+    var endHintEl = document.getElementById('msg-cue-end-hint');
     var statusEl = document.getElementById('msg-send-status');
     var confirmBtn = document.getElementById('msg-send-confirm');
     var durLabel = '';
@@ -1989,9 +2031,27 @@
     function currentCue() {
       return Math.max(0, Number(slider.value) || 0);
     }
+    function cueMax() {
+      return Math.max(0, Number(slider.max) || 0);
+    }
+    function currentCueEnd() {
+      if (!endSlider) return cueMax();
+      return Math.max(0, Number(endSlider.value) || 0);
+    }
+    // La fin ne peut pas précéder le départ : remonter la fin si besoin.
+    function clampCueEnd() {
+      if (!endSlider) return;
+      var start = currentCue();
+      if (Number(endSlider.value) < start) endSlider.value = String(start);
+    }
     function syncReadout() {
+      clampCueEnd();
       valueEl.textContent = formatTime(currentCue());
       durEl.textContent = durLabel;
+      if (endValueEl) endValueEl.textContent = formatTime(currentCueEnd());
+      if (endHintEl) {
+        endHintEl.textContent = currentCueEnd() >= cueMax() ? 'fin du morceau' : durLabel;
+      }
     }
 
     // Ouvre/réouvre la modale avec une durée exploitable. Appelée une fois avec
@@ -2002,6 +2062,11 @@
       slider.max = String(dur);
       durLabel = dur > 1 ? '/ ' + formatTime(dur) : '';
       slider.value = String(currentSec > 3 ? Math.min(dur - 1, Math.round(currentSec)) : 0);
+      // Fin par défaut : le morceau entier.
+      if (endSlider) {
+        endSlider.max = String(dur);
+        endSlider.value = String(dur);
+      }
       syncReadout();
       statusEl.hidden = true;
       modal.hidden = false;
@@ -2058,6 +2123,7 @@
     });
 
     slider.addEventListener('input', syncReadout);
+    if (endSlider) endSlider.addEventListener('input', syncReadout);
     modal.querySelectorAll('[data-cue-step]').forEach(function (el) {
       el.addEventListener('click', function () {
         var step = Number(el.dataset.cueStep) || 0;
@@ -2068,6 +2134,19 @@
     modal.querySelectorAll('[data-cue-start]').forEach(function (el) {
       el.addEventListener('click', function () {
         slider.value = '0';
+        syncReadout();
+      });
+    });
+    modal.querySelectorAll('[data-cue-end-step]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        var step = Number(el.dataset.cueEndStep) || 0;
+        endSlider.value = String(Math.min(cueMax(), Math.max(0, currentCueEnd() + step)));
+        syncReadout();
+      });
+    });
+    modal.querySelectorAll('[data-cue-end-fin]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        endSlider.value = String(cueMax());
         syncReadout();
       });
     });
@@ -2093,10 +2172,13 @@
       }
       confirmBtn.disabled = true;
       var cueAt = currentCue();
-      DM.send({ track: track, cueAt: cueAt }).then(function () {
+      // Fin au maximum = aucune borne (jusqu'à la fin du morceau).
+      var cueEndAt = currentCueEnd();
+      if (cueEndAt >= cueMax() || cueEndAt <= cueAt) cueEndAt = 0;
+      DM.send({ track: track, cueAt: cueAt, cueEndAt: cueEndAt }).then(function () {
         // Le deck d'origine doit voir la file bouger : la piste envoyée entre
         // aussi dans la playlist, puis on relit immédiatement la file.
-        var queueItem = queueItemFromMessage(info, track, cueAt);
+        var queueItem = queueItemFromMessage(info, track, cueAt, cueEndAt);
         if (queueItem && window.QueuePanel && typeof window.QueuePanel.add === 'function') {
           window.QueuePanel.add(queueItem).catch(function () {
             /* le message est déjà parti : une file indisponible ne le défait pas */

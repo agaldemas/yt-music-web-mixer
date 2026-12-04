@@ -2086,6 +2086,18 @@ body.mode-iframe .deck-scratch { display: none; }
 
 /* ===== Popup file d'attente ===== */
 .queue-modal .modal-content { max-width: 760px; }
+.queue-file-btn {
+  margin-left: 6px;
+  padding: 3px 8px;
+  font-size: 0.75rem;
+  color: #cbd5e1;
+  background: #1b1f29;
+  border: 1px solid #2c3340;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.queue-file-btn:hover { background: #272d3b; color: #fff; }
 .queue-totals {
   margin-left: auto;
   margin-right: 10px;
@@ -2101,7 +2113,7 @@ body.mode-iframe .deck-scratch { display: none; }
 .queue-list { display: flex; flex-direction: column; }
 .queue-row {
   display: grid;
-  grid-template-columns: 26px 96px minmax(0, 1fr) 54px 58px 72px 36px;
+  grid-template-columns: 26px 96px minmax(0, 1fr) 54px 92px 72px 36px;
   align-items: center;
   gap: 10px;
   padding: 7px 4px;

@@ -1287,6 +1287,7 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 32 | 24 | yt-dlp système rapide, commun à YouTube et SoundCloud | 🟡 Compatibilité d’extraction | ✅ |
 | 33 | 25 | Mise en cache automatique du MP3 dans tous les modes + pourcentage dans « Save local » | 🟡 Extraction / file partagée | ✅ |
 | 34 | 26 | Playlist persistante : popup, dépilement depuis les decks, ajout « + ajout » | 🟢 Interface + champ serveur optionnel | ✅ |
+| 35 | 27 | Playlist : sauvegarde/chargement JSON (téléchargement navigateur) et cue de fin | 🟢 Interface + deux champs serveur | ✅ |
 
 ---
 
@@ -1390,6 +1391,55 @@ Au prochain lancement normal, `start.sh` et `start.bat` choisissent le yt-dlp lo
 - Ajouter à la playlist depuis un résultat de recherche (hors « + ajout » du deck).
 - Réordonner les entrées, sélection multiple + suppression groupée, « Vider la playlist ».
 - Lancer une entrée de la popup dans un deck (le dépilement passe par le bouton de tête).
+
+---
+
+## 27. Playlist — sauvegarde/chargement JSON et cue de fin
+
+**Constat.** La playlist ne quitte jamais le serveur (`cache/queue.json`) et une entrée ne porte qu'un point de départ (`cueAt`). Impossible d'archiver une setlist, de la rejouer sur une autre machine, ni de programmer un extrait borné.
+
+**Décisions (KISS).**
+
+- **Sauvegarde/chargement** : deux boutons dans l'en-tête de la popup playlist, `⬇ JSON` et `⬆ JSON`. Même méthode que « Save local » (§19.4) : le navigateur télécharge un fichier via un lien `<a download>` sur un Blob — pas de File System Access, pas de dossier géré par l'app. Le chargement passe par un `<input type="file">` caché et **ajoute** les entrées à la playlist existante (aucun effacement, doublons autorisés).
+- **Cue de fin** : second slider dans la fenêtre d'ajout (`#msg-send-modal`), stocké sur l'entrée (`cueEndAt`, `0` = jusqu'à la fin du morceau) et affiché `début → fin` dans la popup et dans la barre de voie. Une piste chargée depuis la playlist avec un cue de fin **se met en pause** à cette position.
+
+### 27.1 Serveur — `cueEndAt` optionnel
+
+- [x] `server/queue-store.js` : `cueEndAt` (nombre fini ≥ 0, défaut `0`) accepté à `load()` et `add()`, conservé dans `entries`.
+- [x] `server/routes/queue.js` : `normalizeItem` lit `raw.cueEndAt` (défaut `0`), `describe()` renvoie `cueEndAt`.
+
+### 27.2 Fenêtre d'ajout — cue de fin
+
+- [x] `index.html` : sous « Point de départ », un bloc « Point de fin » (`#msg-cue-end`, `#msg-cue-end-value`, boutons −5 s / +5 s / Fin, mention « fin du morceau » quand le curseur est au maximum).
+- [x] `js/app.js` (`wireMessageSendButtons`) : le slider de fin suit la durée du morceau (même `max` que le départ), reste ≥ au départ (le départ remonte la fin si besoin, la fin ne descend pas sous le départ) ; `cueEndAt` est envoyé à `DM.send` et à `QueuePanel.add`. Au maximum, `cueEndAt = 0` (jusqu'à la fin).
+
+### 27.3 Lecture — arrêt au cue de fin
+
+- [x] `js/app.js` : `state.stopAt[deck]` posé au dépilement quand l'entrée a un `cueEndAt > cueAt`, remis à `null` au changement de morceau. Une seule boucle `requestAnimationFrame` (démarrée à la demande, arrêtée quand plus aucune voie n'a de borne) met la voie en pause dès que `currentTime` atteint la borne.
+
+### 27.4 Popup playlist — boutons JSON
+
+- [x] `index.html` : boutons `#queue-save-json` / `#queue-load-json` dans l'en-tête de `#queue-modal`, plus `<input id="queue-load-input" type="file" accept=".json,application/json" hidden>`.
+- [x] `js/queue-panel.js` :
+  - `serialize()` : `{ format: 'ytwm-playlist', version: 1, savedAt, items: [{ id, src, title, uploader, duration, thumbnailUrl, cueAt, cueEndAt }] }` — aucun champ d'état de cache ni index.
+  - Sauvegarde : `Blob` + `URL.createObjectURL` + `<a download="playlist-AAAA-MM-JJ-HHMM.json">` puis révocation (même schéma que le MP3).
+  - Chargement : `File.text()` → `JSON.parse` → tableau nu ou `{ items }` → entrées valides seulement (ID YouTube 11 caractères / SoundCloud numérique ≥ 6 chiffres) → `POST /api/queue?duplicates=1` en un lot → `refresh()`.
+  - Aucun texte d'erreur dans la popup : un JSON illisible ou une entrée invalide est ignoré (`console.warn`), la playlist reste inchangée.
+  - `serialize()` et `importJson(text)` exposés dans `window.QueuePanel` pour les tests.
+- [x] `css/styles.css` : `.queue-file-btn` compact dans l'en-tête (aligné avant le compteur), `.queue-cue` élargi pour `début → fin`.
+
+### 27.5 Validation
+
+- [x] `tests/test_queue_panel.js` : colonne cue avec borne (`0:20 → 1:00`), `serialize()` (format, champs, absence d'index), `importJson()` (POST `duplicates=1`, relecture, lot invalide ignoré sans requête), sauvegarde (Blob + `<a download>` avec le bon nom), `cueEndAt` propagé de la barre.
+- [x] `npm run check:syntax` puis `npm test`.
+- [x] Navigateur : ajout d'une piste avec fin à 0:30, ligne `0:15 → 0:30`, dépilement → lecture en pause au cue, play, pause automatique à 0:30 ; `⬇ JSON` télécharge le fichier, `⬆ JSON` le recharge et la playlist double (doublons autorisés) ; aucune erreur console.
+
+**Vérification réelle (2026-12-04).** `npm run check:syntax` 88/88 et `npm test` 23/23 (`test_queue_panel.js` : 57 assertions ; `test_queue_playlist.js` : 26). Navigateur, serveur de test `127.0.0.1:5432` (le 5400 tournait une build antérieure) : deux entrées `POST /api/queue` (YouTube `cueAt 42 / cueEndAt 150`, SoundCloud sans fin) → ligne `0:42 → 2:30` et `0:15`, boutons `⬇ JSON` / `⬆ JSON` visibles dans l'en-tête (758 px à 800 px, modale 358 px à 390 px sans débordement) ; `serialize()` renvoie `format: ytwm-playlist`, sans index ni état de cache ; `importJson(serialize())` → 4 → 8 entrées, JSON illisible ignoré sans requête ; curseur de fin ramené au départ (`60` → `120`) et mention « fin du morceau » au maximum. `cache/queue.json` restauré à son état d'origine, serveur de test arrêté.
+
+### Hors v1
+
+- Remplacer la playlist au lieu d'ajouter lors d'un chargement (choix binaire dans l'UI).
+- Import de playlists YouTube/SoundCloud natives (CSV, export de compte).
 
 ---
 

@@ -145,8 +145,13 @@
 
     row.appendChild(el('span', 'queue-duration', item.duration > 0 ? fmtTime(item.duration) : '—'));
 
-    var cue = el('span', 'queue-cue', fmtTime(item.cueAt || 0));
-    cue.title = 'Cue : position de départ dans le morceau';
+    // Extrait programmé : début → fin. Sans fin, un seul cue de départ.
+    var cueStart = Number(item.cueAt) || 0;
+    var cueEnd = Number(item.cueEndAt) || 0;
+    var cue = el('span', 'queue-cue', fmtTime(cueStart) + (cueEnd > cueStart ? ' → ' + fmtTime(cueEnd) : ''));
+    cue.title = cueEnd > cueStart
+      ? 'Extrait : de ' + fmtTime(cueStart) + ' à ' + fmtTime(cueEnd)
+      : 'Cue : position de départ dans le morceau';
     row.appendChild(cue);
 
     var status = statusLabel(item);
@@ -228,6 +233,103 @@
 
   function take(index) { return removeAt(index); }
 
+  // ===== Sauvegarde / chargement JSON =====
+  // Même méthode que la sauvegarde MP3 (§19.4) : Blob + lien <a download>;
+  // le navigateur écrit le fichier, l'app ne touche pas au système de fichiers.
+  function serialize() {
+    return {
+      format: 'ytwm-playlist',
+      version: 1,
+      savedAt: new Date().toISOString(),
+      items: state.items.map(function (item) {
+        return {
+          id: item.id,
+          src: item.src,
+          title: item.title || '',
+          uploader: item.uploader || '',
+          duration: Number(item.duration) || 0,
+          thumbnailUrl: item.thumbnailUrl || '',
+          cueAt: Number(item.cueAt) || 0,
+          cueEndAt: Number(item.cueEndAt) || 0,
+        };
+      }),
+    };
+  }
+
+  function jsonFileName() {
+    var d = new Date();
+    var pad = function (n) { return String(n).padStart(2, '0'); };
+    return 'playlist-' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+      + '-' + pad(d.getHours()) + pad(d.getMinutes()) + '.json';
+  }
+
+  function download(text, name) {
+    if (typeof window.Blob !== 'function' || !window.URL
+      || typeof window.URL.createObjectURL !== 'function') return false;
+    var blob = new window.Blob([text], { type: 'application/json' });
+    var url = window.URL.createObjectURL(blob);
+    var link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(function () { window.URL.revokeObjectURL(url); }, 1000);
+    return true;
+  }
+
+  function saveJson() {
+    if (!available() || !state.items.length) return false;
+    return download(JSON.stringify(serialize(), null, 2), jsonFileName());
+  }
+
+  function normalizeImportRow(row) {
+    if (!row || typeof row !== 'object') return null;
+    var id = typeof row.id === 'string' ? row.id.trim() : '';
+    var src = row.src === 'sc' ? 'sc' : 'yt';
+    if (src === 'yt' && !/^[A-Za-z0-9_-]{11}$/.test(id)) return null;
+    if (src === 'sc' && !/^\d{6,}$/.test(id)) return null;
+    return {
+      id: id,
+      src: src,
+      title: typeof row.title === 'string' ? row.title : '',
+      uploader: typeof row.uploader === 'string' ? row.uploader : '',
+      duration: Number(row.duration) || 0,
+      thumbnailUrl: typeof row.thumbnailUrl === 'string' ? row.thumbnailUrl : '',
+      cueAt: Number(row.cueAt) || 0,
+      cueEndAt: Number(row.cueEndAt) || 0,
+    };
+  }
+
+  // Le chargement AJOUTE à la playlist existante (doublons autorisés : une
+  // même piste peut être jouée deux fois). Entrées invalides ignorées en
+  // silence, aucun message d'erreur dans la popup.
+  function importJson(text) {
+    if (!available()) return Promise.resolve(null);
+    var payload = null;
+    try { payload = JSON.parse(text); } catch (_) { return Promise.resolve(null); }
+    var raw = Array.isArray(payload) ? payload
+      : (payload && Array.isArray(payload.items) ? payload.items : []);
+    var items = [];
+    for (var i = 0; i < raw.length; i++) {
+      var item = normalizeImportRow(raw[i]);
+      if (item) items.push(item);
+    }
+    if (!items.length) return Promise.resolve(null);
+    return api().fetch('/api/queue?duplicates=1', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: items }),
+    })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function (data) { return refresh().then(function () { return data; }); })
+      .catch(function () { return null; });
+  }
+
   function onBodyClick(event) {
     var target = event.target;
     if (!target || !target.closest) return;
@@ -279,6 +381,28 @@
         node.addEventListener('click', close);
       });
       if (els.body) els.body.addEventListener('click', onBodyClick);
+
+      var saveBtn = document.getElementById('queue-save-json');
+      var loadBtn = document.getElementById('queue-load-json');
+      var fileInput = document.getElementById('queue-load-input');
+      if (saveBtn) saveBtn.addEventListener('click', function () { saveJson(); });
+      if (loadBtn && fileInput) {
+        loadBtn.addEventListener('click', function () {
+          fileInput.value = '';
+          fileInput.click();
+        });
+        fileInput.addEventListener('change', function () {
+          var file = fileInput.files && fileInput.files[0];
+          if (!file) return;
+          if (typeof file.text === 'function') {
+            file.text().then(function (txt) { importJson(txt); });
+          } else {
+            var reader = new window.FileReader();
+            reader.onload = function () { importJson(String(reader.result || '')); };
+            reader.readAsText(file);
+          }
+        });
+      }
       document.addEventListener('keydown', function (event) {
         if (event.key === 'Escape' && state.open) close();
       });
@@ -300,6 +424,9 @@
     add: add,
     top: top,
     take: take,
+    serialize: serialize,
+    saveJson: saveJson,
+    importJson: importJson,
     isOpen: isOpen,
     count: function () { return state.count; },
   };

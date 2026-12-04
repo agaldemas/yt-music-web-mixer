@@ -52,6 +52,7 @@ function createQueueStore(options) {
           // Position de départ souhaitée dans le morceau (entrée de playlist).
           // Absente des anciens fichiers : 0:00, jamais une ligne cassée.
           cueAt: Number.isFinite(Number(row.cueAt)) && Number(row.cueAt) >= 0 ? Number(row.cueAt) : 0,
+          cueEndAt: Number.isFinite(Number(row.cueEndAt)) && Number(row.cueEndAt) > 0 ? Number(row.cueEndAt) : 0,
         }));
     } catch (_) {
       // Fichier absent ou illisible : on repart d'une playlist vide, jamais
@@ -110,6 +111,7 @@ function createQueueStore(options) {
         duration: Number(item.duration) || 0,
         thumbnailUrl: typeof item.thumbnailUrl === 'string' ? item.thumbnailUrl : '',
         cueAt: Number.isFinite(Number(item.cueAt)) && Number(item.cueAt) >= 0 ? Number(item.cueAt) : 0,
+        cueEndAt: Number.isFinite(Number(item.cueEndAt)) && Number(item.cueEndAt) > 0 ? Number(item.cueEndAt) : 0,
       };
       entries.push(entry);
       added.push({ index: entries.length - 1, id: entry.id, src: entry.src, addedAt: entry.addedAt });

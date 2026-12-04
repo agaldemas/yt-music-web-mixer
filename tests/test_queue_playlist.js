@@ -49,12 +49,13 @@ function ok(v, m) { if (!v) throw new Error(m); pass++; }
 
   // SoundCloud cohabite avec YouTube dans la même file, et le titre fourni
   // par le client à l'ajout est conservé (pas de cache disque côté serveur).
-  store.add([{ id: '123456789', src: 'sc', title: 'Daft Punk — Around the World', uploader: 'Daft Punk', duration: 429, cueAt: 37 }]);
+  store.add([{ id: '123456789', src: 'sc', title: 'Daft Punk — Around the World', uploader: 'Daft Punk', duration: 429, cueAt: 37, cueEndAt: 90 }]);
   const scRow = store.list().slice(-1)[0];
   ok(scRow.src === 'sc', 'entrée SoundCloud acceptée');
   ok(scRow.title === 'Daft Punk — Around the World', 'titre client conservé');
   ok(scRow.duration === 429, 'durée client conservée');
   ok(scRow.cueAt === 37, 'cue client conservé');
+  ok(scRow.cueEndAt === 90, 'cue de fin conservé');
 
   // Persistance : le fichier survit et se relit à l'identique.
   await new Promise((r) => setTimeout(r, 120));
@@ -64,6 +65,7 @@ function ok(v, m) { if (!v) throw new Error(m); pass++; }
   ok(reloaded.list().length === 60, 'rechargement après redémarrage');
   ok(reloaded.list()[59].src === 'sc', 'ordre conservé au rechargement');
   ok(reloaded.list()[59].cueAt === 37, 'cue conservé au rechargement');
+  ok(reloaded.list()[59].cueEndAt === 90, 'cue de fin conservé au rechargement');
 
   // Vidage complet.
   const cleared = reloaded.clear();

@@ -29,6 +29,9 @@ const HTML = `
     <div class="modal-content">
       <header class="modal-header">
         <h2 id="queue-title">♫ File d'attente</h2>
+        <button id="queue-save-json" class="queue-file-btn">⬇ JSON</button>
+        <button id="queue-load-json" class="queue-file-btn">⬆ JSON</button>
+        <input id="queue-load-input" type="file" hidden />
         <span id="queue-totals"></span>
         <button class="modal-close" data-close-modal="queue">✕</button>
       </header>
@@ -81,7 +84,7 @@ async function waitFor(predicate, label) {
 (async function () {
   // --- File de 3 entrées, mutée par les DELETE -------------------------
   let entries = [
-    makeEntry(0, { cached: true, status: 'cached', title: 'Alpha', uploader: 'Chaîne A', duration: 200, cueAt: 42 }),
+    makeEntry(0, { cached: true, status: 'cached', title: 'Alpha', uploader: 'Chaîne A', duration: 200, cueAt: 42, cueEndAt: 150 }),
     makeEntry(1, { status: 'downloading', progress: { percent: 37 }, title: 'Beta', uploader: 'Chaîne B' }),
     makeEntry(2, { src: 'sc', duration: 0, thumbnailUrl: '', title: 'Gamma', uploader: 'Chaîne C', cueAt: 0 }),
   ];
@@ -140,7 +143,7 @@ async function waitFor(predicate, label) {
   ok(first.querySelector('.queue-title').textContent === 'Alpha', 'titre de la ligne 1');
   ok(first.querySelector('.queue-artist').textContent === 'Chaîne A', 'artiste de la ligne 1');
   ok(first.querySelector('.queue-duration').textContent === '3:20', 'durée de la ligne 1');
-  ok(first.querySelector('.queue-cue').textContent === '0:42', 'cue de la ligne 1');
+  ok(first.querySelector('.queue-cue').textContent === '0:42 → 2:30', 'extrait début → fin de la ligne 1');
   ok(first.querySelector('.queue-status').textContent === 'MP3', 'état cache de la ligne 1');
   ok(rows[1].querySelector('.queue-status').textContent === '⬇ 37 %', 'progression affichée pour un téléchargement');
   ok(rows[2].querySelector('.queue-thumb').textContent === '♪', 'repli ♪ sans vignette');
@@ -183,6 +186,45 @@ async function waitFor(predicate, label) {
   ok(win.QueuePanel.count() === 2, 'take(0) retire la tête');
   ok(win.QueuePanel.top().title === 'Gamma', 'la tête suivante remonte');
   ok(calls.del[calls.del.length - 1] === 0, 'DELETE /api/queue/0 émis');
+
+  // --- Sauvegarde JSON (téléchargement navigateur) -----------------------
+  const downloads = [];
+  win.URL.createObjectURL = () => 'blob:playlist';
+  win.URL.revokeObjectURL = () => {};
+  win.HTMLAnchorElement.prototype.click = function () {
+    downloads.push({ href: this.href, name: this.download });
+  };
+  ok(win.QueuePanel.saveJson() === true, 'saveJson déclenche un téléchargement');
+  ok(downloads.length === 1, 'un seul lien <a download>');
+  ok(/^playlist-\d{4}-\d{2}-\d{2}-\d{4}\.json$/.test(downloads[0].name), 'nom de fichier daté');
+  ok(downloads[0].href === 'blob:playlist', 'Blob exporté via URL.createObjectURL');
+
+  const dump = win.QueuePanel.serialize();
+  ok(dump.format === 'ytwm-playlist' && dump.version === 1, 'format et version du JSON');
+  ok(dump.items.length === 2, 'une entrée par morceau');
+  ok(dump.items.every((it) => it.index === undefined && it.cached === undefined && it.status === undefined),
+    'aucun champ d’état serveur dans le fichier');
+
+  // --- Chargement JSON (ajoute à la playlist) ----------------------------
+  const postsBefore = calls.post.length;
+  const payload = JSON.stringify({ format: 'ytwm-playlist', version: 1, items: [
+    { id: 'AAAAAAAAAAA', src: 'yt', title: 'Import 1', duration: 100, cueAt: 10, cueEndAt: 60 },
+    { id: 'trop-court', src: 'yt', title: 'Invalide' },
+    { id: '987654321', src: 'sc', title: 'Import SC', cueAt: 0 },
+  ] });
+  await win.QueuePanel.importJson(payload);
+  ok(calls.post.length === postsBefore + 1, 'import → un seul POST groupé');
+  const posted = calls.post[calls.post.length - 1].body.items;
+  ok(posted.length === 2, 'entrées invalides ignorées');
+  ok(posted[0].cueEndAt === 60, 'cue de fin importé');
+  ok(posted[1].src === 'sc' && posted[1].id === '987654321', 'source SoundCloud reconnue');
+  ok(win.QueuePanel.count() === 4, 'playlist complétée après import');
+  const imp = win.QueuePanel.serialize().items.find((it) => it.id === 'AAAAAAAAAAA');
+  ok(imp && imp.cueAt === 10 && imp.cueEndAt === 60, 'serialize conserve début et fin');
+
+  const postsInvalid = calls.post.length;
+  const res = await win.QueuePanel.importJson('{ pas du json');
+  ok(res === null && calls.post.length === postsInvalid, 'JSON illisible ignoré sans requête');
 
   // --- File vide ---------------------------------------------------------
   entries = [];

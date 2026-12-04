@@ -56,6 +56,18 @@
           <button type="button" class="msg-cue-btn" data-cue-step="5">+5 s</button>
           <button type="button" class="msg-cue-btn" data-cue-start="1">Début</button>
         </div>
+
+        <label for="msg-cue-end" class="modal-label">Point de fin</label>
+        <input id="msg-cue-end" class="modal-input msg-cue-slider" type="range" min="0" max="100" step="1" value="0" />
+        <div class="msg-cue-readout">
+          <strong id="msg-cue-end-value">0:00</strong>
+          <span id="msg-cue-end-hint" class="msg-cue-duration">fin du morceau</span>
+        </div>
+        <div class="msg-cue-actions">
+          <button type="button" class="msg-cue-btn" data-cue-end-step="-5">−5 s</button>
+          <button type="button" class="msg-cue-btn" data-cue-end-step="5">+5 s</button>
+          <button type="button" class="msg-cue-btn" data-cue-end-fin="1">Fin</button>
+        </div>
         <p class="modal-hint">
           La piste arrivera <strong>en pause</strong> à cette position : l'utilisateur
           appuie sur play quand il veut.
@@ -75,6 +87,9 @@
     <div class="modal-content" role="document">
       <header class="modal-header">
         <h2 id="queue-title">♫ Playlist</h2>
+        <button id="queue-save-json" class="queue-file-btn" type="button" title="Sauvegarder la playlist en JSON">⬇ JSON</button>
+        <button id="queue-load-json" class="queue-file-btn" type="button" title="Charger une playlist JSON (ajoute à la liste)">⬆ JSON</button>
+        <input id="queue-load-input" type="file" accept=".json,application/json" hidden />
         <span id="queue-totals" class="queue-totals"></span>
         <button class="modal-close" type="button" data-close-modal="queue" aria-label="Fermer la playlist">✕</button>
       </header>

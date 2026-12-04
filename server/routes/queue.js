@@ -41,6 +41,8 @@ function normalizeItem(raw) {
     duration: Number(raw.duration) || 0,
     thumbnailUrl: typeof raw.thumbnailUrl === 'string' ? raw.thumbnailUrl.slice(0, 500) : '',
     cueAt: Number.isFinite(Number(raw.cueAt)) && Number(raw.cueAt) >= 0 ? Number(raw.cueAt) : 0,
+    // Fin programmée de l'extrait (0 = jusqu'à la fin du morceau).
+    cueEndAt: Number.isFinite(Number(raw.cueEndAt)) && Number(raw.cueEndAt) > 0 ? Number(raw.cueEndAt) : 0,
   };
   if (src === 'yt' && RE_VIDEOID.test(id)) return Object.assign({ id, src }, extra);
   if (src === 'sc' && RE_SOUND_CLOUD_ID.test(id)) return Object.assign({ id, src }, extra);
@@ -79,6 +81,7 @@ function describe(entry) {
     uploader: meta.uploader || entry.uploader || '',
     duration: Number(meta.duration) || entry.duration || 0,
     cueAt: Number(entry.cueAt) || 0,
+    cueEndAt: Number(entry.cueEndAt) || 0,
     thumbnailUrl: meta.thumbnailUrl || entry.thumbnailUrl
       || (entry.src === 'yt' ? 'https://i.ytimg.com/vi/' + entry.id + '/hqdefault.jpg' : ''),
     views: Number(meta.views) || 0,
