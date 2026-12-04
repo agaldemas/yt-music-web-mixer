@@ -175,7 +175,7 @@ Nouveau module dédié à la récupération et gestion des URLs de flux audio Pi
 
 ### 1.2 — Relais CDN → extraction fichier + cache disque (FIXÉ [x])
 
-> 📌 **Refonte 2026-08-18 (suite)** — le relais CDN googlevideo (`relayOnce` qui fetchait l'URL amont en streaming) a été **abandonné** au profit d'une extraction fichier via `yt-dlp -x` + ffmpeg. Le relais CDN était trop fragile (verrouillage 403 sur Range ouvert, blocage à ~960 Ko, signatures à résoudre côté serveur). L'ancienne version est sauvegardée dans `server/server-yt-dlp.js`.
+> 📌 **Refonte 2026-08-18 (suite)** — le relais CDN googlevideo (`relayOnce` qui fetchait l'URL amont en streaming) a été **abandonné** au profit d'une extraction fichier via `yt-dlp -x` + ffmpeg. Le relais CDN était trop fragile (verrouillage 403 sur Range ouvert, blocage à ~960 Ko, signatures à résoudre côté serveur). L'ancienne version a été supprimée du dépôt le 2026-12-01 (fichier orphelin, jamais `require`, identique octet pour octet à `server/server.js@41d7121`) ; l'historique git la conserve si besoin.
 
 **Principe de la nouvelle approche (FICHIER-CACHÉ) :**
 - Au 1er `GET /api/audio/:id` pour une vidéo, le serveur lance `yt-dlp -x --audio-format mp3 --audio-quality 5 -o cache/audio/<id>.%(ext)s <watchUrl>`.

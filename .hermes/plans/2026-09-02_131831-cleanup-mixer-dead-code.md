@@ -147,7 +147,8 @@ peuvent rester si elles servent en interne ; seuls les exports disparaissent.
 
 ## Hors périmètre (décidé)
 
-- `server/server-yt-dlp.js` : conservé tel quel (premier jet youtube-only).
+- `server/server-yt-dlp.js` : supprimé le 2026-12-01 (orphelin, jamais `require`, copie de
+  `server.js@41d7121`) ; l'historique git le conserve.
 - Exports test-only (`YTMixer.getMode/isPipedMode/isAutoXf/syncBtoA/CONST`,
   `PipedStreams.selectBestAudio/buildCorsSafeUrl/clearCache/formatFrenchDate`,
   `AudioPlayer._audioEventToState`) : conservés — consommés par tests/test_mixer.js
