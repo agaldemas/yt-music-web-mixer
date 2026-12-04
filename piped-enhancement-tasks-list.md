@@ -1286,6 +1286,7 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 31 | 23 | Séquenceur responsive, alignement de la grille et de la batterie | 🟡 Interface | ✅ |
 | 32 | 24 | yt-dlp système rapide, commun à YouTube et SoundCloud | 🟡 Compatibilité d’extraction | ✅ |
 | 33 | 25 | Mise en cache automatique du MP3 dans tous les modes + pourcentage dans « Save local » | 🟡 Extraction / file partagée | ✅ |
+| 34 | 26 | Playlist persistante : popup, dépilement depuis les decks, ajout « + ajout » | 🟢 Interface + champ serveur optionnel | ✅ |
 
 ---
 
@@ -1335,6 +1336,60 @@ Au prochain lancement normal, `start.sh` et `start.bat` choisissent le yt-dlp lo
 - ⚠️ En mode SoundCloud, une piste *preview-only* est refusée par `extract` (§ source SoundCloud) : le bouton doit revenir à l’état désactivé, pas rester bloqué sur `⬇ …`.
 
 **Vérification réelle (2026-12-04).** `npm run check:syntax` 84/84 et `npm test` 21/21 après le découpage du serveur (`server/routes/audio.js`). SoundCloud, extraction complète avec un `yt-dlp` factice : `POST /api/prepare` → `202`, puis `5 → 14 → 37 → 59 → 84 → 95 %` (téléchargement) et `97 %` (encodage), fichier servi identique au cache, second `prepare` → `200 {ready:true}`. YouTube avec le vrai `yt-dlp 2026.08.18` : `prepare` `202`, progression jusqu’à `ready`, MP3 de 4,5 Mo servi en `200` octet pour octet en 21 s, cache nettoyé ensuite. Chromium, chaîne réelle (serveur neuf + vrai `yt-dlp`) sur un morceau non caché : `⬇ …` pendant les métadonnées, puis `⬇ MP3…` avec la classe `is-converting`, puis `💾 Save local` actif ; avec une progression simulée, `⬇ 38 %` porte l’animation `save-dl-blink` et `aria-busy="true"`. Sur un morceau déjà en cache, le bouton s’active immédiatement sans extraction. Page chargée sans erreur console.
+
+---
+
+## 26. Playlist de la file d'attente (popup, dépilement, ajout)
+
+**Constat.** `GET /api/queue` (commit `1679d1f`) renvoie déjà, pour chaque entrée, la position, l'identifiant, la source (`yt`/`sc`), le titre, l'uploader, la durée, la vignette, l'état de cache et la progression. Rien ne l'affichait côté client, et la seule gestion de liste visible était le bouton « Passer » de `.deck-msg-bar`, qui retirait la tête de la file de messages.
+
+**Décision UI (état final).**
+
+- Le bouton « Passer » est remplacé à droite de chaque barre de voie par un bouton **icône ☰ + badge** qui ouvre une **popup unique** partagée par A et B.
+- Un libellé **PLAYLIST** précède la tête de liste, à gauche.
+- La barre est alimentée par la **playlist persistée** (`GET /api/queue`), donc visible **au chargement de la page** même sans message en mémoire ; la tête des messages ne sert plus que de repli si la playlist est vide.
+- Toute la fenêtre, **y compris celle qui a envoyé**, voit la tête et le badge se mettre à jour ; cliquer la tête charge la piste en pause au cue puis **la retire de la playlist** (dépilement).
+- La popup liste vignette, titre, artiste, durée, cue, état de cache et poubelle. Aucun texte quand il n'y a rien à afficher (playlist vide ou serveur absent).
+- Le bouton d'envoi des voies devient **« + ajout »** (sans icône) et alimente à la fois la file de messages et la playlist.
+
+### 26.1 Serveur — `cueAt` optionnel sur la file
+
+- [x] `server/queue-store.js` : `cueAt` (nombre fini ≥ 0, défaut `0`) accepté à `load()` et `add()`, conservé dans `entries`.
+- [x] `server/routes/queue.js` : `normalizeItem` lit `raw.cueAt` (défaut `0`), `describe()` renvoie `cueAt`.
+- [x] `tests/test_queue_playlist.js` : entrée ajoutée avec `cueAt: 37` relue après rechargement ; `0` par défaut sinon.
+
+### 26.2 Client — popup, rendu et dépilement (`js/queue-panel.js`)
+
+- [x] `index.html` : bouton `.deck-queue-btn` (icône ☰ + `.deck-queue-badge`) à la place de « Passer » dans les barres A et B ; libellé `.deck-msg-label` « Playlist » à gauche de `.deck-msg-btn` ; popup `#queue-modal` (`.modal` réutilisé, largeur 760 px, corps max 62 vh) ; script `js/queue-panel.js` avant `js/app.js`.
+- [x] `window.QueuePanel = { init, open, close, refresh, add, top, take, isOpen, count }`.
+  - `refresh()` : `GET /api/queue` ; rafraîchissements **coalescés** (`pendingRefresh`) pour qu'un DELETE déclenché pendant le polling ne soit jamais perdu.
+  - `open()` : rendu des lignes, puis rafraîchissement toutes les 3 s tant que la popup est ouverte (progression de cache), arrêté à la fermeture.
+  - `add(item)` : `POST /api/queue?duplicates=1` puis relecture immédiate.
+  - `top()` / `take(index)` : tête de playlist et dépilement (DELETE + relecture ; les index se décalent).
+  - Ligne : index, vignette 16:9 (repli `♪`), titre, artiste (`uploader`, repli `—`), durée, **cue**, état (`MP3` / `⬇ 42 %` / `—`), poubelle. Rendu par `textContent`/`createElement`, jamais `innerHTML`.
+  - Fermeture : ✕, backdrop, Échap. **Aucun texte d'erreur ni d'état vide** : corps vide et en-tête vide quand il n'y a rien.
+- [x] `js/app.js` : `initQueuePanel()` câblé après `initDeckMessages()` ; `messageBarsRender` redessine les barres à chaque changement de compte ; la barre affiche la tête de playlist (titre, durée, cue) sinon la tête de message ; le clic dépile (chargement en pause au cue + `take`) et consomme le message miroir s'il existe.
+- [x] `css/styles.css` : `.deck-msg-label`, `.deck-queue-btn`/`.deck-queue-icon`/`.deck-queue-badge`, popup `.queue-modal`, grille `.queue-row`, poubelle rouge au survol, empilement des métadonnées sous 720 px.
+- [x] Aucune mention « file » dans l'UI : titre de popup « ♫ Playlist », libellés « Voir la playlist », « Ouvrir la playlist », « Retirer de la playlist ».
+
+### 26.3 Envoi depuis les decks — « + ajout »
+
+- [x] `index.html` : les boutons `.deck-msg-send` des voies A et B affichent **« + ajout »** (icône 📨 retirée), avec le survol « Ajouter la piste en cours à la playlist, au point de cue actuel ».
+- [x] `js/app.js` : après `DM.send(...)`, construction de l'entrée (`queueItemFromMessage`, identifiant SoundCloud extrait de l'URL) puis `QueuePanel.add(...)` ; un échec playlist ne défait pas le message.
+- [x] `DM.start({ onChange })` relit la file sur chaque événement SSE : le badge et la barre de la fenêtre émettrice suivent immédiatement.
+
+### 26.4 Validation
+
+- [x] `tests/test_queue_panel.js` (jsdom, `LocalAPI` factice) : rendu complet (vignette, titre, artiste, durée, cue, état), retrait + décalage d'index, `top()`/`take(0)`, ajout `add()` (POST `duplicates=1` puis relecture), popup vide sans texte, serveur absent sans erreur, Échap, badge. Enregistré dans `tests/run-all.js`.
+- [x] `npm run check:syntax` (88/88) et `npm test` (23/23).
+- [x] Navigateur (serveur de test `127.0.0.1:5432`, le 5400 tournait une build antérieure à la route) : rechargement de page avec playlist persistée → barre visible sans message, libellé « Playlist », « Salif Keita live at North Sea Jazz 2023… — 0:00 / 1:24:03 », badge à jour ; envoi depuis la voie A → tête et badge immédiats dans la même page ; popup 760 px à 800 px de large, 358 px à 390 px sans débordement ; serveur de test arrêté par PID.
+- ⚠️ Le serveur 5400 doit être relancé pour exposer `GET /api/queue`.
+
+### Hors v1
+
+- Ajouter à la playlist depuis un résultat de recherche (hors « + ajout » du deck).
+- Réordonner les entrées, sélection multiple + suppression groupée, « Vider la playlist ».
+- Lancer une entrée de la popup dans un deck (le dépilement passe par le bouton de tête).
 
 ---
 

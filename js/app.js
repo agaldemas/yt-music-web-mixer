@@ -1777,6 +1777,8 @@
   // Le serveur tient une file FIFO : seul le plus ancien message est prenable
   // (cf. server/messages.js). Le clic charge la piste EN PAUSE au cue imposé,
   // consomme le message, et la tête suivante devient active partout.
+  var messageBarsRender = null;
+
   function initDeckMessages() {
     var DM = window.DeckMessages;
     if (!DM || !DM.isEnabled()) return;
@@ -1788,40 +1790,77 @@
       var titleEl = bar.querySelector('.deck-msg-title');
       var cueEl = bar.querySelector('.deck-msg-cue');
       var countEl = bar.querySelector('.deck-msg-count');
-      var skipEl = bar.querySelector('.deck-msg-skip');
+      var queueEl = bar.querySelector('.deck-queue-btn');
 
-      // L'auteur ne voit pas son propre message.
-      var mine = !!(head && head.from && head.from.clientId === DM.clientId);
-      if (!head || mine) {
+      // La playlist persistée fait foi au chargement : sa tête s'affiche même
+      // sans message en mémoire. À défaut, la tête de file des messages reste
+      // l'affichage de secours (compatibilité).
+      var top = window.QueuePanel && typeof window.QueuePanel.top === 'function'
+        ? window.QueuePanel.top()
+        : null;
+      if (!top && !head) {
         bar.hidden = true;
         return;
       }
       bar.hidden = false;
       btn.hidden = false;
       btn.disabled = false;
-      titleEl.textContent = head.track && head.track.title ? head.track.title : '(piste)';
-      var cueTxt = formatTime(head.cueAt || 0);
-      var dur = head.track && Number(head.track.duration) > 0 ? ' / ' + formatTime(head.track.duration) : '';
-      cueEl.textContent = cueTxt + dur;
-      btn.title = 'Charger dans la voie ' + deck + ', en pause à ' + cueTxt;
-      if (skipEl) skipEl.hidden = false;
-      var others = Math.max(0, (pending || 0) - 1);
-      countEl.hidden = others <= 0;
-      countEl.textContent = '+' + others;
+      if (top) {
+        var tcue = Number(top.cueAt) || 0;
+        titleEl.textContent = top.title || '(piste)';
+        cueEl.textContent = formatTime(tcue)
+          + (Number(top.duration) > 0 ? ' / ' + formatTime(top.duration) : '');
+        btn.title = 'Charger dans la voie ' + deck + ', en pause à ' + formatTime(tcue)
+          + ' — retire la piste de la playlist';
+        countEl.hidden = true;
+      } else {
+        titleEl.textContent = head.track && head.track.title ? head.track.title : '(piste)';
+        var cueTxt = formatTime(head.cueAt || 0);
+        var dur = head.track && Number(head.track.duration) > 0 ? ' / ' + formatTime(head.track.duration) : '';
+        cueEl.textContent = cueTxt + dur;
+        btn.title = 'Charger dans la voie ' + deck + ', en pause à ' + cueTxt;
+        var others = Math.max(0, (pending || 0) - 1);
+        countEl.hidden = others <= 0;
+        countEl.textContent = '+' + others;
+      }
+      if (queueEl) {
+        queueEl.hidden = false;
+        var n = window.QueuePanel ? window.QueuePanel.count() : 0;
+        queueEl.title = n > 0 ? 'Voir la playlist (' + n + ')' : 'Voir la playlist';
+      }
     }
 
     function renderAll(head, pending) {
       renderBar('A', head, pending);
       renderBar('B', head, pending);
     }
+    messageBarsRender = function () { renderAll(DM.head(), DM.pending()); };
 
     ['A', 'B'].forEach(function (deck) {
       var bar = document.querySelector('.deck-msg-bar[data-deck="' + deck + '"]');
       if (!bar) return;
       var btn = bar.querySelector('.deck-msg-btn');
-      var skipEl = bar.querySelector('.deck-msg-skip');
 
       btn.addEventListener('click', function () {
+        var QP = window.QueuePanel;
+        var top = QP && typeof QP.top === 'function' ? QP.top() : null;
+        if (top) {
+          // Dépiler la playlist : charger la tête dans cette voie, en pause au
+          // cue, puis la retirer de la file (l'entrée suivante remonte).
+          btn.setAttribute('aria-busy', 'true');
+          btn.disabled = true;
+          applyMessageToDeck(deck, queueTopToMessage(top));
+          var settle = function () { btn.removeAttribute('aria-busy'); };
+          if (typeof QP.take === 'function') QP.take(top.index).then(settle, settle);
+          else settle();
+          // Un message miroir du même envoi traîne encore : on le consomme.
+          var mirror = DM.head();
+          if (mirror && mirror.track && mirror.track.id === top.id) {
+            DM.claim(mirror.id, deck).catch(function () { /* déjà pris ailleurs */ });
+          }
+          return;
+        }
+
         var head = DM.head();
         if (!head) return;
         btn.setAttribute('aria-busy', 'true');
@@ -1842,21 +1881,29 @@
           }
         });
       });
-
-      if (skipEl) skipEl.addEventListener('click', function () {
-        var head = DM.head();
-        if (!head) return;
-        DM.expire(head.id).then(function (res) {
-          renderAll(res.next, DM.pending());
-        }).catch(function () {
-          DM.refresh().then(function () { renderAll(DM.head(), DM.pending()); });
-        });
-      });
     });
 
     DM.start({
-      onChange: renderAll,
+      onChange: function (head, pending) {
+        renderAll(head, pending);
+        // Toute fenêtre reçoit l'événement d'envoi : la file de la playlist a
+        // pu changer, on relit pour mettre le badge à jour sans attendre.
+        if (window.QueuePanel && typeof window.QueuePanel.refresh === 'function') {
+          window.QueuePanel.refresh();
+        }
+      },
       onError: function () { /* SSE retente seul */ },
+    });
+  }
+
+  // Popup partagée de la file d'attente (A et B ouvrent la même).
+  function initQueuePanel() {
+    var QP = window.QueuePanel;
+    if (!QP) return;
+    QP.init({
+      onCountChange: function () {
+        if (messageBarsRender) messageBarsRender();
+      },
     });
   }
 
@@ -1867,6 +1914,45 @@
     if (!btn) return;
     var hasTrack = !!(state.videoIds[deck] || state.localFiles[deck]);
     btn.disabled = !hasTrack;
+  }
+
+  // Message → entrée de playlist (/api/queue). Le cue est celui du slider de
+  // la modale, pas la position courante du deck. SoundCloud n'expose que son
+  // identifiant numérique dans l'URL de la piste.
+  function queueItemFromMessage(info, track, cueAt) {
+    if (!track || !track.id) return null;
+    var src = track.provider === 'soundcloud' ? 'sc' : 'yt';
+    var id = String(track.id || '');
+    if (src === 'sc') {
+      var m = (id + ' ' + (track.url || '')).match(/(\d{6,})/);
+      id = m ? m[1] : '';
+    }
+    if (!id) return null;
+    var thumb = (info && info.thumbnailUrl) || '';
+    if (!thumb && src === 'yt') thumb = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
+    return {
+      id: id,
+      src: src,
+      title: (info && info.title) || track.title || '',
+      uploader: (info && info.uploader) || '',
+      duration: Number(track.duration) || 0,
+      thumbnailUrl: thumb,
+      cueAt: Math.max(0, Number(cueAt) || 0),
+    };
+  }
+
+  // Entrée de playlist → message chargeable (miroir du chemin d'envoi).
+  function queueTopToMessage(item) {
+    return {
+      track: {
+        provider: item.src === 'sc' ? 'soundcloud' : 'youtube',
+        id: item.id,
+        url: '',
+        title: item.title || '',
+        duration: Number(item.duration) || null,
+      },
+      cueAt: Number(item.cueAt) || 0,
+    };
   }
 
   // Charge la piste d'un message dans un deck, EN PAUSE, positionnée au cue.
@@ -2006,7 +2092,16 @@
         return;
       }
       confirmBtn.disabled = true;
-      DM.send({ track: track, cueAt: currentCue() }).then(function () {
+      var cueAt = currentCue();
+      DM.send({ track: track, cueAt: cueAt }).then(function () {
+        // Le deck d'origine doit voir la file bouger : la piste envoyée entre
+        // aussi dans la playlist, puis on relit immédiatement la file.
+        var queueItem = queueItemFromMessage(info, track, cueAt);
+        if (queueItem && window.QueuePanel && typeof window.QueuePanel.add === 'function') {
+          window.QueuePanel.add(queueItem).catch(function () {
+            /* le message est déjà parti : une file indisponible ne le défait pas */
+          });
+        }
         confirmBtn.disabled = false;
         closeModal();
       }).catch(function (err) {
@@ -2543,6 +2638,7 @@
     wireSearch('A');
     wireSearch('B');
     initDeckMessages();
+    initQueuePanel();
     wireMessageSendButtons();
     initSettingsModal();
     initStepControls();

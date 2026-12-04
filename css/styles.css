@@ -2004,6 +2004,14 @@ body.mode-iframe .deck-scratch { display: none; }
   background: #151922;
 }
 .deck-msg-bar[hidden] { display: none; }
+.deck-msg-label {
+  flex: 0 0 auto;
+  color: #9ca3af;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
 .deck-msg-btn {
   display: flex;
   align-items: baseline;
@@ -2049,19 +2057,152 @@ body.mode-iframe .deck-scratch { display: none; }
   text-align: center;
 }
 .deck-msg-count[hidden] { display: none; }
-.deck-msg-skip {
+.deck-queue-btn {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-height: 32px;
   padding: 0 10px;
   background: transparent;
-  color: #6b7280;
+  color: #cbd5e1;
   border: 1px solid #2e3444;
   border-radius: 6px;
   font-size: 0.75rem;
   cursor: pointer;
 }
-.deck-msg-skip[hidden] { display: none; }
-.deck-msg-skip:hover { color: #fca5a5; border-color: #7f1d1d; }
+.deck-queue-btn[hidden] { display: none; }
+.deck-queue-btn:hover { background: #1f2430; color: #e7e7ea; }
+.deck-queue-icon { font-size: 0.95rem; line-height: 1; }
+.deck-queue-badge {
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #2e3444;
+  color: #cbd5e1;
+  font-size: 0.7rem;
+  text-align: center;
+}
+
+/* ===== Popup file d'attente ===== */
+.queue-modal .modal-content { max-width: 760px; }
+.queue-totals {
+  margin-left: auto;
+  margin-right: 10px;
+  color: #9ca3af;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+.queue-body {
+  padding: 8px 12px 14px;
+  max-height: 62vh;
+  overflow-y: auto;
+}
+.queue-list { display: flex; flex-direction: column; }
+.queue-row {
+  display: grid;
+  grid-template-columns: 26px 96px minmax(0, 1fr) 54px 58px 72px 36px;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 4px;
+  border-bottom: 1px solid #232733;
+}
+.queue-row:last-child { border-bottom: 0; }
+.queue-index {
+  color: #6b7280;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.queue-thumb-wrap { display: block; line-height: 0; }
+.queue-thumb {
+  width: 96px;
+  height: 54px;
+  object-fit: cover;
+  border-radius: 4px;
+  background: #0f1115;
+  display: block;
+}
+.queue-thumb-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #4b5563;
+  font-size: 1.3rem;
+}
+.queue-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.queue-title {
+  color: #e7e7ea;
+  font-size: 0.86rem;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.queue-artist {
+  color: #9ca3af;
+  font-size: 0.76rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.queue-duration,
+.queue-cue,
+.queue-status {
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.queue-duration { color: #9ca3af; text-align: right; }
+.queue-cue { color: #93c5fd; text-align: right; }
+.queue-status { text-align: right; }
+.queue-status.is-cached { color: #4ade80; }
+.queue-status.is-downloading { color: #fb923c; }
+.queue-status.is-queued { color: #6b7280; }
+.queue-del {
+  background: transparent;
+  color: #6b7280;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 5px 6px;
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.queue-del:hover {
+  color: #fca5a5;
+  border-color: #7f1d1d;
+  background: #2a1414;
+}
+.queue-del:disabled { opacity: 0.5; cursor: default; }
+.queue-empty {
+  margin: 0;
+  padding: 28px 12px;
+  color: #9ca3af;
+  text-align: center;
+  font-size: 0.9rem;
+}
+
+@media (max-width: 720px) {
+  .queue-row {
+    grid-template-columns: 20px 64px minmax(0, 1fr) 32px;
+    align-items: start;
+  }
+  .queue-thumb, .queue-thumb-wrap { width: 64px; }
+  .queue-thumb { height: 36px; }
+  .queue-index, .queue-thumb-wrap { grid-row: 1 / span 3; }
+  .queue-main { grid-row: 1; }
+  .queue-duration, .queue-cue, .queue-status {
+    grid-column: 3;
+    text-align: left;
+  }
+  .queue-del { grid-column: 4; grid-row: 1 / span 3; }
+}
 
 /* Bandeau « prêt au cue » (réutilise .deck-error) */
 .deck-error-cue {

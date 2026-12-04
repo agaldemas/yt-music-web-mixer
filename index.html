@@ -70,6 +70,18 @@
     </div>
   </div>
 
+  <div id="queue-modal" class="modal queue-modal" hidden role="dialog" aria-modal="true" aria-labelledby="queue-title">
+    <div class="modal-backdrop" data-close-modal="queue"></div>
+    <div class="modal-content" role="document">
+      <header class="modal-header">
+        <h2 id="queue-title">♫ Playlist</h2>
+        <span id="queue-totals" class="queue-totals"></span>
+        <button class="modal-close" type="button" data-close-modal="queue" aria-label="Fermer la playlist">✕</button>
+      </header>
+      <div id="queue-body" class="queue-body" aria-live="polite"></div>
+    </div>
+  </div>
+
   <div id="settings-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="modal-backdrop" data-close-modal="settings"></div>
     <div class="modal-content" role="document">
@@ -210,12 +222,16 @@
       </div>
 
       <div class="deck-msg-bar" data-deck="A" hidden>
+        <span class="deck-msg-label">Playlist</span>
         <button class="deck-msg-btn" type="button" data-deck="A" hidden>
           <span class="deck-msg-title"></span>
           <span class="deck-msg-cue"></span>
         </button>
         <span class="deck-msg-count" data-deck="A" hidden></span>
-        <button class="deck-msg-skip" type="button" data-deck="A" title="Passer ce message" hidden>Passer</button>
+        <button class="deck-queue-btn" type="button" data-deck="A" title="Voir la playlist" aria-label="Ouvrir la playlist" hidden>
+          <span class="deck-queue-icon" aria-hidden="true">☰</span>
+          <span class="deck-queue-badge">0</span>
+        </button>
       </div>
 
       <div class="deck-results" data-deck="A" aria-live="polite">
@@ -235,7 +251,7 @@
       <div class="deck-local-row">
         <button id="deck-load-local-a" class="deck-local-btn" type="button" title="Ouvrir un fichier audio local (MP3, WAV, M4A…)">📁 Load local</button>
         <button id="deck-save-local-a" class="deck-local-btn" type="button" title="Sauvegarder le morceau en cours sur le disque" disabled>💾 Save local</button>
-        <button class="deck-local-btn deck-msg-send" type="button" data-deck="A" title="Envoyer la piste en cours aux autres fenêtres, au point de cue actuel" disabled>📨 Envoyer</button>
+        <button class="deck-local-btn deck-msg-send" type="button" data-deck="A" title="Ajouter la piste en cours à la playlist, au point de cue actuel" disabled>+ ajout</button>
       </div>
 
       <div class="deck-player">
@@ -360,12 +376,16 @@
       </div>
 
       <div class="deck-msg-bar" data-deck="B" hidden>
+        <span class="deck-msg-label">Playlist</span>
         <button class="deck-msg-btn" type="button" data-deck="B" hidden>
           <span class="deck-msg-title"></span>
           <span class="deck-msg-cue"></span>
         </button>
         <span class="deck-msg-count" data-deck="B" hidden></span>
-        <button class="deck-msg-skip" type="button" data-deck="B" title="Passer ce message" hidden>Passer</button>
+        <button class="deck-queue-btn" type="button" data-deck="B" title="Voir la playlist" aria-label="Ouvrir la playlist" hidden>
+          <span class="deck-queue-icon" aria-hidden="true">☰</span>
+          <span class="deck-queue-badge">0</span>
+        </button>
       </div>
 
       <div class="deck-results" data-deck="B" aria-live="polite">
@@ -385,7 +405,7 @@
       <div class="deck-local-row">
         <button id="deck-load-local-b" class="deck-local-btn" type="button" title="Ouvrir un fichier audio local (MP3, WAV, M4A…)">📁 Load local</button>
         <button id="deck-save-local-b" class="deck-local-btn" type="button" title="Sauvegarder le morceau en cours sur le disque" disabled>💾 Save local</button>
-        <button class="deck-local-btn deck-msg-send" type="button" data-deck="B" title="Envoyer la piste en cours aux autres fenêtres, au point de cue actuel" disabled>📨 Envoyer</button>
+        <button class="deck-local-btn deck-msg-send" type="button" data-deck="B" title="Ajouter la piste en cours à la playlist, au point de cue actuel" disabled>+ ajout</button>
       </div>
 
       <div class="deck-player">
@@ -541,6 +561,7 @@
   <script src="js/config.js"></script>
   <script src="js/local-api.js"></script>
   <script src="js/deck-messages.js"></script>
+  <script src="js/queue-panel.js"></script>
   <script src="js/youtube.js"></script>
   <script src="js/soundcloud.js"></script>
   <script src="js/search.js"></script>
