@@ -15,7 +15,7 @@ const { createApp } = require('../server/server');
     let r = await fetch(base + '/api/health');
     if (!r.ok) throw new Error('health');
     const health = await r.json();
-    if (health.host !== '127.0.0.1') throw new Error('host');
+    if (health.host !== (process.env.HOST || '0.0.0.0')) throw new Error('host');
     r = await fetch(base + '/package-lock.json');
     if (r.status !== 404) throw new Error('package exposé');
     r = await fetch(base + '/cache/meta/x.json');
@@ -57,10 +57,17 @@ const { createApp } = require('../server/server');
     r = await fetch(base + '/api/ready');
     if (r.status !== 503) throw new Error('readiness attendue');
     const hostStatus = await new Promise((resolve, reject) => {
-      const req = http.request({ hostname: '127.0.0.1', port, path: '/', headers: { Host: 'evil.example' } }, res => { res.resume(); resolve(res.statusCode); });
+      const req = http.request({ hostname: '127.0.0.1', port, path: '/', headers: { Host: '192.168.1.21:5400' } }, res => { res.resume(); resolve(res.statusCode); });
       req.on('error', reject); req.end();
     });
-    if (hostStatus !== 421) throw new Error('Host non local accepté: ' + hostStatus);
+    if (hostStatus !== 200) throw new Error('Host LAN refusé: ' + hostStatus);
+
+    // Filtre réseau privé : unitaire + bout-en-bout (le pair vient de 127.0.0.1).
+    const { isPrivateAddress } = require('../server/server');
+    const priv = ['127.0.0.1', '::1', '::ffff:127.0.0.1', '192.168.1.21', '10.0.0.5', '172.16.4.9', '172.31.255.254', '169.254.3.4', 'fe80::1%en0', 'fd12:3456::1', 'fc00::9'];
+    const pub = ['8.8.8.8', '172.32.0.1', '11.0.0.1', '192.169.0.1', '2001:4860:4860::8888', '::ffff:8.8.8.8', '', 'garbage'];
+    for (const ip of priv) if (!isPrivateAddress(ip)) throw new Error('IP privée refusée à tort: ' + ip);
+    for (const ip of pub) if (isPrivateAddress(ip)) throw new Error('IP publique acceptée à tort: ' + ip);
     console.log('Server factory: isolation, sécurité et readiness passées.');
   } finally {
     await new Promise(resolve => server.close(resolve));
