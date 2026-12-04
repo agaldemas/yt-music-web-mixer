@@ -330,7 +330,7 @@ Double-cliquez sur `index.html` pour l'ouvrir en `file://`. Les lecteurs YouTube
 
 ### 3. (Recommandé) Démarrer le serveur Express local
 
-Le serveur Express est la manière recommandée d'utiliser l'application. Il écoute uniquement sur `127.0.0.1`, sert une liste blanche d'assets et protège les routes d'extraction par un jeton de session en mémoire. Installez Node.js 22.12+ ou 24 LTS, `yt-dlp` et `ffmpeg`, puis lancez :
+Le serveur Express est la manière recommandée d'utiliser l'application. Il écoute sur `0.0.0.0` (accessible depuis le réseau local), refuse toute requête dont l'adresse source n'est pas privée, sert une liste blanche d'assets et protège les routes d'extraction par un jeton de session en mémoire. Installez Node.js 22.12+ ou 24 LTS, `yt-dlp` et `ffmpeg`, puis lancez :
 
 ```bash
 npm install
@@ -365,7 +365,7 @@ Démarrez le serveur et ouvrez le navigateur en une seule commande :
 - macOS / Linux / WSL : `./start.sh`
 - Windows : double-cliquez sur `start.bat` (ou lancez-le dans un terminal)
 
-Les scripts démarrent le serveur Express local et ouvrent automatiquement <http://127.0.0.1:5400>.
+Les scripts démarrent le serveur Express local et ouvrent automatiquement <http://127.0.0.1:5400> ; la bannière affiche aussi l'URL réseau à ouvrir depuis un téléphone du même réseau.
 
 ### 4. Créer et configurer une clé API YouTube Data (optionnel)
 
@@ -409,7 +409,7 @@ yt-music-web-mixer/
 ├── README.md            # ce fichier
 ├── index.html           # structure : header, zone A | B, barre de mixage
 ├── server/
-│   ├── server.js        # factory Express + démarrage loopback, routes et extraction
+│   ├── server.js        # factory Express + démarrage réseau local, routes et extraction
 │   ├── task-queue.js    # file d’extraction bornée
 │   └── cache-manager.js # quota et éviction du cache audio
 ├── css/
@@ -508,7 +508,7 @@ Merci à **[RouterLab.ch](https://routerlab.ch/)** pour l'accès aux différents
 
 ## 🔐 Sécurité, limites et maintenance
 
-- Le serveur écoute uniquement sur `127.0.0.1` et refuse les hôtes non locaux.
+- Le serveur écoute sur `0.0.0.0` pour le réseau local, mais refuse en 403 toute requête dont l'adresse source n'est pas privée (loopback, `10/8`, `172.16/12`, `192.168/16`, lien-local, ULA IPv6).
 - Les routes d’extraction exigent un jeton de session same-origin conservé uniquement en mémoire.
 - Les cookies navigateur sont désactivés par défaut. Pour un usage volontaire : `YTDLP_COOKIES_BROWSER=chrome` (ou autre navigateur supporté).
 - Le cache audio est limité par défaut à **2 Go ou 100 pistes**, avec éviction LRU.

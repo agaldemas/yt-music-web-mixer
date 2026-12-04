@@ -12,6 +12,9 @@ cd "$(dirname "$0")"
 
 PORT="${PORT:-5400}"
 URL="http://127.0.0.1:${PORT}"
+# Écoute sur toutes les interfaces : l'app est joignable depuis un appareil du
+# réseau local (téléphone, tablette). Surchargeable via HOST=...
+export HOST="${HOST:-0.0.0.0}"
 
 # 1) Dépendances : installe express si node_modules est absent.
 if [ ! -d node_modules ]; then

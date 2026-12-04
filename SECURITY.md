@@ -3,10 +3,10 @@
 ## Scope
 
 This document describes the security model of **YT Music Web Mixer**, a
-local-first dual-deck DJ application. The server (`server/server.js`) is
-intentionally bound to `127.0.0.1` and is **not** designed to be exposed
-on a public network. Threat modeling below assumes a single trusted
-operator on the loopback interface.
+local-first dual-deck DJ application. The server (`server/server.js`)
+listens on all interfaces (`0.0.0.0`) so the household LAN works, but
+`restrictToPrivateNetwork` drops every request from a non-private source
+address. It is **not** designed to be exposed to the public Internet.
 
 The CSP and related headers are enforced by the `securityHeaders`
 middleware in `server/server.js` and apply to every
@@ -168,12 +168,23 @@ Beyond CSP, the `securityHeaders` middleware also sets:
 
 ## Local-host enforcement
 
-A `validateLocalHost` middleware runs **before** any other handler. It
-rejects every request whose `Host` header is not one of `localhost`,
-`127.0.0.1`, or `[::1]`, returning HTTP 421 (Misdirected Request).
-This prevents DNS rebinding attacks where a malicious website tricks
-the browser into sending requests to the local server under an
-attacker-controlled hostname.
+The old `validateLocalHost` middleware (HTTP 421 for any `Host` other than
+`localhost`, `127.0.0.1`, `[::1]`) is removed: a request from a phone to
+`http://<mac-lan-ip>:5400` legitimately carries a non-localhost `Host`.
+
+It is replaced by `restrictToPrivateNetwork`, which runs **before** any
+other handler and rejects with HTTP 403 any request whose **source
+address** (`req.socket.remoteAddress`) is not loopback, RFC1918
+(`10/8`, `172.16/12`, `192.168/16`), IPv4 link-local (`169.254/16`),
+IPv6 link-local (`fe80::/10`) or IPv6 ULA (`fc00::/7`). IPv4-mapped IPv6
+peers (`::ffff:a.b.c.d`) and zone-suffixed link-local addresses are
+normalised before matching. DNS rebinding is covered as a side effect:
+a rebinding request still originates from a LAN peer, but it can no
+longer reach the API without `X-Local-Token`, and the token bootstrap
+(`/api/session`) is same-origin only.
+
+This keeps the appliance usable from any device on the household LAN
+without exposing it to a routed/WAN source.
 
 ## Local token (`X-Local-Token`)
 
@@ -184,7 +195,7 @@ secret is held in process memory and rotated on every server restart.
 
 The frontend obtains the token from `GET /api/session` and attaches it
 to subsequent API calls. This is **defense in depth** — it does not
-replace network isolation (the server is loopback-only), but it raises
+replace network isolation (the server is private-LAN-only), but it raises
 the cost of attacking a misconfigured deployment.
 
 ## Scope discipline
@@ -194,12 +205,16 @@ general-purpose web server. The frontend allowlist (`app.get(...)`) is
 explicit and small. There is no `express.static(ROOT)` — every served
 file is enumerated in the source.
 
+The default listen address is `0.0.0.0`, overridable with `HOST`. Reachability
+is then bounded by `restrictToPrivateNetwork`, not by the bind address, so a
+trusted LAN device works out of the box. Keep router port forwarding disabled:
+the filter covers accidentally reachable addresses, not an intentional
+exposure, and a proxy that terminates connections locally would appear as
+loopback to the server.
+
 Forbidden in this codebase:
 
 - No hardcoded API keys, cookies, or third-party credentials.
-- No `0.0.0.0` binding. The default is `127.0.0.1`. Setting `HOST` to
-  anything else requires explicit operator action and is documented as
-  unsafe.
 - No persistent storage of user data outside `localStorage` on the
   client. The disk cache only holds extracted audio and metadata
   associated with YouTube video IDs.

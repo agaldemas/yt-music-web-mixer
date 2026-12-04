@@ -121,7 +121,8 @@ yt-music-web-mixer/
 
 ## 🔒 Local Backend Security Invariants
 
-- Bind strictly to loopback (`127.0.0.1`); do not expose on `0.0.0.0`.
+- Listen on `0.0.0.0` by default (`HOST`, exported by `start.sh` / `start.bat`) so a phone or tablet on the same LAN can open the app. Access is bounded by `restrictToPrivateNetwork`, the first middleware in `createApp()`: any peer outside loopback, `10/8`, `172.16/12`, `192.168/16`, `169.254/16`, `fe80::/10`, `fc00::/7` gets HTTP 403 `private-network-only`. Never expose this to the public Internet, and keep router port forwarding off.
+- The old `validateLocalHost` / HTTP 421 filter is gone on purpose: a LAN request legitimately carries the Mac's IP as `Host`. Do not reintroduce a hostname check — the source-address filter plus `X-Local-Token` are the two layers.
 - Use explicit static allowlist; never use `express.static(ROOT)`.
 - No wildcard CORS on `/api`; keep `X-Local-Token` in memory only.
 - `createApp()` must remain importable without starting the server; `startServer()` handles startup.

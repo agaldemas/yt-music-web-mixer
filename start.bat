@@ -10,6 +10,9 @@ setlocal
 
 set PORT=5400
 set URL=http://127.0.0.1:%PORT%
+REM Ecoute sur toutes les interfaces : app joignable depuis un appareil du
+REM reseau local (telephone, tablette). Surchargeable via HOST=...
+if not defined HOST set "HOST=0.0.0.0"
 
 REM 1) Dependances : installe express si node_modules est absent.
 if not exist node_modules (

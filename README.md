@@ -364,7 +364,7 @@ Start the server and open the browser in a single command:
 - macOS / Linux / WSL: `./start.sh`
 - Windows: double-click `start.bat` (or run it in a terminal)
 
-The scripts start the loopback-only Express server and open <http://127.0.0.1:5400> automatically.
+The scripts start the local Express server and open <http://127.0.0.1:5400> automatically; the printed banner also lists the LAN URL you can open from a phone on the same network.
 
 ### 4. Configure the YouTube Data API key (optional)
 
@@ -500,7 +500,7 @@ Thanks to **[RouterLab.ch](https://routerlab.ch/)** for providing access to the 
 
 ## 🔐 Security, limits, and maintenance
 
-- The server listens only on `127.0.0.1` and rejects non-local Host headers.
+- The server listens on `0.0.0.0` for LAN use, but drops any request whose source address is not private (loopback, `10/8`, `172.16/12`, `192.168/16`, link-local, IPv6 ULA) with HTTP 403.
 - Extraction routes require a same-origin session token kept only in memory.
 - Browser-cookie access is disabled by default. Opt in explicitly with `YTDLP_COOKIES_BROWSER=chrome` (or another supported browser).
 - The audio cache defaults to **2 GB or 100 tracks**, with LRU eviction.
