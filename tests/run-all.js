@@ -23,6 +23,7 @@ const TESTS = [
   'test_search_panel.js',
   'test_now_playing.js',
   'test_local_save.js',
+  'test_loop_export.js',
 ];
 let failed = 0;
 for (const file of TESTS) {
