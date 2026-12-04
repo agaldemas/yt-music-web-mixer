@@ -62,6 +62,7 @@ const registerMessages = require('./routes/messages');
 const registerYoutube = require('./routes/youtube');
 const registerSoundcloud = require('./routes/soundcloud');
 const registerAudio = require('./routes/audio');
+const registerQueue = require('./routes/queue');
 const registerStatic = require('./routes/static');
 
 const { PORT, HOST, YTDLP_BIN, YTDLP_VERSION_TIMEOUT_MS, FFMPEG_TIMEOUT_MS, YTDLP_COOKIES_BROWSER, limits, caps } = config;
@@ -95,6 +96,7 @@ function createApp() {
   registerYoutube(app, ctx);
   registerSoundcloud(app, ctx);
   registerAudio(app, ctx);
+  registerQueue(app, ctx);
 
   // Le routeur statique porte la liste blanche ET le 404 final : il est
   // monté en dernier, sinon il avalerait les routes API.

@@ -70,7 +70,8 @@ const DESC_TIMEOUT_MS = 25000;
 const PREFETCH_ENABLED = process.env.PREFETCH_ENABLED !== '0';
 const PREFETCH_RPM = Math.min(60, Math.max(1, Math.floor(Number(process.env.PREFETCH_MAX_PER_MIN) || 5)));
 const PREFETCH_GAP_MS = Math.ceil(60000 / PREFETCH_RPM);
-const PREFETCH_BATCH_MAX = 20;
+// Plafond de travail en cours, PAS une limite de lot : un POST /api/prefetch
+// accepte n'importe quelle taille, le surplus est simplement chauffé plus tard.
 const PREFETCH_MAX_QUEUE = 40;
 
 // Réglages modifiables à chaud (POST /api/config).
@@ -98,7 +99,7 @@ module.exports = {
   YTDLP_COOKIES_BROWSER,
   META_OK_TTL_MS, META_ERR_TTL_MS, META_TIMEOUT_MS,
   DESC_OK_TTL_MS, DESC_ERR_TTL_MS, DESC_TIMEOUT_MS,
-  PREFETCH_ENABLED, PREFETCH_RPM, PREFETCH_GAP_MS, PREFETCH_BATCH_MAX, PREFETCH_MAX_QUEUE,
+  PREFETCH_ENABLED, PREFETCH_RPM, PREFETCH_GAP_MS, PREFETCH_MAX_QUEUE,
   limits,
   caps,
 };

@@ -1,0 +1,169 @@
+/* server/routes/queue.js — Playlist : lister, ajouter, retirer, vider
+ *
+ * La file n'a AUCUNE limite d'usage (voir queue-store.js). Ces routes ne
+ * téléchargent rien : elles décrivent l'intention de lecture et laissent le
+ * client décider quand extraire (`POST /api/prepare/:id`).
+ *
+ * GET /api/queue répond avec tout ce qu'une page de gestion a besoin
+ * d'afficher — position, identité, métadonnées, état du cache — sans jamais
+ * déclencher d'appel réseau bloquant : les métadonnées viennent du cache
+ * disque, et les morceaux qui n'y sont pas encore sont chauffés en tâche de
+ * fond (préchargement existant, cadencé) puis apparaissent résolus à la
+ * requête suivante.
+ */
+
+'use strict';
+
+const express = require('express');
+const path = require('path');
+const { ROOT, RE_VIDEOID } = require('../config');
+const { RE_SOUND_CLOUD_ID } = require('../soundcloud');
+const { hasCached, cachePathFor } = require('../extract');
+const { readMetaCache } = require('../youtube-meta');
+const { schedulePrefetch } = require('../prefetch');
+const progress = require('../progress');
+const { createQueueStore, MAX_ENTRIES } = require('../queue-store');
+
+function normalizeItem(raw) {
+  if (typeof raw === 'string') {
+    if (RE_VIDEOID.test(raw)) return { id: raw, src: 'yt' };
+    if (RE_SOUND_CLOUD_ID.test(raw)) return { id: raw, src: 'sc' };
+    return null;
+  }
+  if (!raw || typeof raw !== 'object') return null;
+  const src = raw.src === undefined ? 'yt' : raw.src;
+  const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+  // Métadonnées optionnelles : le client les connaît déjà après une recherche
+  // (surtout pour SoundCloud, sans cache disque côté serveur).
+  const extra = {
+    title: typeof raw.title === 'string' ? raw.title.slice(0, 300) : '',
+    uploader: typeof raw.uploader === 'string' ? raw.uploader.slice(0, 200) : '',
+    duration: Number(raw.duration) || 0,
+    thumbnailUrl: typeof raw.thumbnailUrl === 'string' ? raw.thumbnailUrl.slice(0, 500) : '',
+  };
+  if (src === 'yt' && RE_VIDEOID.test(id)) return Object.assign({ id, src }, extra);
+  if (src === 'sc' && RE_SOUND_CLOUD_ID.test(id)) return Object.assign({ id, src }, extra);
+  return null;
+}
+
+// Une entrée de playlist peut arriver en lot (`ids`), à l'unité (`id`) ou
+// sous forme d'objets ({id, src}), mélangeant YouTube et SoundCloud.
+function parseItems(body) {
+  const items = [];
+  const invalid = [];
+  const push = (raw) => {
+    const item = normalizeItem(raw);
+    if (item) items.push(item);
+    else invalid.push(typeof raw === 'string' ? raw : String(raw && raw.id));
+  };
+  if (Array.isArray(body.ids)) body.ids.forEach(push);
+  if (Array.isArray(body.items)) body.items.forEach(push);
+  if (body.id !== undefined) push({ id: body.id, src: body.src });
+  return { items, invalid };
+}
+
+function describe(entry) {
+  const key = entry.src === 'sc' ? 'sc.' + entry.id : entry.id;
+  // Cache disque d'abord (frais, enrichi), puis ce que le client avait fourni
+  // à l'ajout : la page de gestion n'affiche jamais une ligne vide.
+  const meta = entry.src === 'yt' ? (readMetaCache(entry.id) || {}) : {};
+  const state = progress.getProgress(key);
+  const cached = hasCached(key);
+  return {
+    index: entry.index,
+    id: entry.id,
+    src: entry.src,
+    addedAt: entry.addedAt,
+    title: meta.title || entry.title || '',
+    uploader: meta.uploader || entry.uploader || '',
+    duration: Number(meta.duration) || entry.duration || 0,
+    thumbnailUrl: meta.thumbnailUrl || entry.thumbnailUrl
+      || (entry.src === 'yt' ? 'https://i.ytimg.com/vi/' + entry.id + '/hqdefault.jpg' : ''),
+    views: Number(meta.views) || 0,
+    uploadDate: meta.uploadDate || '',
+    // `resolved` faux : métadonnées pas encore en cache, le préchargement
+    // les récupère en arrière-plan — la page les verra à la requête suivante.
+    resolved: !!(meta.title || entry.title),
+    cached,
+    ready: cached,
+    status: cached ? 'cached' : (state ? 'downloading' : 'queued'),
+    progress: state || null,
+    file: cached ? path.basename(cachePathFor(key)) : '',
+  };
+}
+
+module.exports = function register(app, ctx) {
+  const store = ctx.queueStore || createQueueStore({ file: path.join(ROOT, 'cache', 'queue.json') });
+  ctx.queueStore = store;
+
+  // --- GET /api/queue ---
+  app.get('/api/queue', (req, res) => {
+    const rows = store.list().map(describe);
+
+    // Chauffe silencieuse des métadonnées manquantes (YouTube uniquement :
+    // le préchargement existant ne connaît que yt-dlp/YouTube).
+    const missing = rows.filter((row) => !row.resolved && row.src === 'yt').map((row) => row.id);
+    if (missing.length) schedulePrefetch(missing);
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      count: rows.length,
+      maxEntries: MAX_ENTRIES,
+      totals: {
+        durationSec: rows.reduce((sum, row) => sum + row.duration, 0),
+        cached: rows.filter((row) => row.cached).length,
+        downloading: rows.filter((row) => row.status === 'downloading').length,
+        unresolved: rows.filter((row) => !row.resolved).length,
+      },
+      items: rows,
+    });
+  });
+
+  // --- POST /api/queue ---
+  // Pas de limite : { ids: [...] } pour un lot, { id, src } pour un seul,
+  // { items: [{id, src}] } pour un mélange. `?duplicates=1` autorise les
+  // doublons (un morceau peut être joué deux fois dans une setlist).
+  app.post('/api/queue', express.json({ limit: '256kb' }), (req, res) => {
+    const body = req.body;
+    if (!body || typeof body !== 'object') return res.status(400).json({ error: 'Corps JSON attendu.' });
+
+    const { items, invalid } = parseItems(body);
+    if (!items.length) {
+      return res.status(400).json({
+        error: 'Aucun identifiant valide (' + (invalid.length ? 'reçus : ' + invalid.length + ' invalides' : 'lot vide') + ').',
+        invalid,
+      });
+    }
+
+    const result = store.add(items, { allowDuplicates: req.query.duplicates === '1' });
+    // Métadonnées des nouveaux venus : même chauffe que ci-dessus.
+    const pendingIds = result.items.filter((item) => item.src === 'yt').map((item) => item.id);
+    if (pendingIds.length) schedulePrefetch(pendingIds);
+
+    res.status(result.added ? 201 : 200).json(Object.assign({ ok: true }, result, {
+      duplicatesAllowed: req.query.duplicates === '1',
+      invalid,
+    }));
+  });
+
+  // --- DELETE /api/queue/:index ---
+  // L'index est la position affichée (0 = tête de liste).
+  app.delete('/api/queue/:index', (req, res) => {
+    const index = Number(req.params.index);
+    if (!Number.isInteger(index) || index < 0) {
+      return res.status(400).json({ error: 'Index invalide : entier positif attendu.' });
+    }
+    try {
+      const result = store.removeAt(index);
+      res.json(Object.assign({ ok: true }, result));
+    } catch (err) {
+      res.status(err.status || 400).json({ ok: false, error: err.message, code: err.code || 'invalid' });
+    }
+  });
+
+  // --- DELETE /api/queue ---
+  app.delete('/api/queue', (req, res) => {
+    res.json(Object.assign({ ok: true }, store.clear()));
+  });
+};

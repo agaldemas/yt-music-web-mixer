@@ -1,0 +1,79 @@
+'use strict';
+// File de lecture persistante : aucune limite de taille, ordre stable,
+// retrait par index, survie au redémarrage.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { createQueueStore } = require('../server/queue-store');
+let pass = 0;
+function ok(v, m) { if (!v) throw new Error(m); pass++; }
+
+(async function () {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ytwm-queue-'));
+  const file = path.join(dir, 'queue.json');
+  const store = createQueueStore({ file });
+
+  ok(store.list().length === 0, 'file neuve vide');
+
+  // 60 éléments : bien au-delà de l'ancienne limite de 20.
+  const many = Array.from({ length: 60 }, (_, i) => ({ id: 'vid' + String(i).padStart(8, '0'), src: 'yt' }));
+  const added = store.add(many);
+  ok(added.added === 60, 'ajout de 60 sans limite');
+  ok(added.count === 60, 'compte après ajout');
+  ok(store.list().length === 60, 'liste complète');
+
+  // Ordre et index = position affichée.
+  const rows = store.list();
+  ok(rows[0].id === 'vid00000000' && rows[0].index === 0, 'tête de liste');
+  ok(rows[59].id === 'vid00000059' && rows[59].index === 59, 'queue de liste');
+
+  // Doublons refusés par défaut, acceptés sur demande.
+  const dup = store.add([{ id: 'vid00000005', src: 'yt' }]);
+  ok(dup.added === 0 && dup.skipped[0].reason === 'duplicate', 'doublon refusé');
+  const dupAllowed = store.add([{ id: 'vid00000005', src: 'yt' }], { allowDuplicates: true });
+  ok(dupAllowed.added === 1 && store.list().length === 61, 'doublon accepté sur demande');
+  store.removeAt(60);
+
+  // Retrait par index : les suivants remontent d'un cran.
+  const removed = store.removeAt(0);
+  ok(removed.removed.id === 'vid00000000', 'élément retiré');
+  ok(removed.count === 59, 'compte après retrait');
+  ok(store.list()[0].id === 'vid00000001', 'index recalculés après retrait');
+  ok(store.find('vid00000000', 'yt') === -1, 'retiré introuvable');
+
+  // Index hors bornes : 404, pas de plantage.
+  let code = null;
+  try { store.removeAt(999); } catch (e) { code = e.code || e.status; }
+  ok(code === 'no-such-index', 'index hors bornes rejeté');
+
+  // SoundCloud cohabite avec YouTube dans la même file, et le titre fourni
+  // par le client à l'ajout est conservé (pas de cache disque côté serveur).
+  store.add([{ id: '123456789', src: 'sc', title: 'Daft Punk — Around the World', uploader: 'Daft Punk', duration: 429 }]);
+  const scRow = store.list().slice(-1)[0];
+  ok(scRow.src === 'sc', 'entrée SoundCloud acceptée');
+  ok(scRow.title === 'Daft Punk — Around the World', 'titre client conservé');
+  ok(scRow.duration === 429, 'durée client conservée');
+
+  // Persistance : le fichier survit et se relit à l'identique.
+  await new Promise((r) => setTimeout(r, 120));
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  ok(Array.isArray(raw.entries) && raw.entries.length === 60, 'fichier écrit sur disque');
+  const reloaded = createQueueStore({ file });
+  ok(reloaded.list().length === 60, 'rechargement après redémarrage');
+  ok(reloaded.list()[59].src === 'sc', 'ordre conservé au rechargement');
+
+  // Vidage complet.
+  const cleared = reloaded.clear();
+  ok(cleared.count === 0 && reloaded.list().length === 0, 'file vidée');
+  await new Promise((r) => setTimeout(r, 120)); // laisse l'écriture atomique finir
+  let corruptOk = false;
+  fs.writeFileSync(file, '{ pas du json');
+  try {
+    const broken = createQueueStore({ file });
+    corruptOk = broken.list().length === 0;
+  } catch (_) { corruptOk = false; }
+  ok(corruptOk, 'fichier corrompu → file vide, pas d\'erreur');
+
+  fs.rmSync(dir, { recursive: true, force: true });
+  console.log(`File de lecture : ${pass} assertions passées.`);
+})().catch((e) => { console.error(e); process.exit(1); });

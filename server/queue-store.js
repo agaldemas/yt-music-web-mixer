@@ -1,0 +1,141 @@
+/* server/queue-store.js — File de lecture persistante (playlist)
+ *
+ * Liste ORDONNÉE de morceaux à jouer/préparer, sans limite de taille : elle
+ * sert de playlist dans l'app. Distincte de `extractQueue` (file de travail
+ * éphémère, bornée) et de `prefetchQueue` (chauffe de métadonnées) — ici on
+ * ne traite rien, on retient une intention, et l'ordre compte.
+ *
+ * Persistée dans ./cache/queue.json (hors de cache/audio, donc jamais
+ * élaguée par le cacheManager) : un redémarrage du serveur ne perd pas la
+ * playlist. Écriture atomique (tmp + rename) et sérialisée, sinon deux POST
+ * simultanés peuvent s'entrelacer et corrompre le fichier.
+ *
+ * L'index est la POSITION dans la liste, pas un identifiant stable : il
+ * décale dès qu'on retire un élément, ce qui est exactement ce qu'attend une
+ * page de gestion qui affiche les lignes dans l'ordre.
+ */
+
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+const MAX_ENTRIES = 5000; // garde-fou mémoire, pas une limite d'usage
+
+function createQueueStore(options) {
+  const opts = options || {};
+  const file = opts.file;
+  let entries = [];
+  let writeChain = Promise.resolve();
+  let loaded = false;
+
+  function load() {
+    if (loaded) return;
+    loaded = true;
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const rows = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.entries) ? raw.entries : []);
+      entries = rows
+        .filter((row) => row && typeof row.id === 'string' && (row.src === 'yt' || row.src === 'sc'))
+        .slice(0, MAX_ENTRIES)
+        .map((row) => ({
+          id: row.id,
+          src: row.src,
+          addedAt: Number(row.addedAt) || Date.now(),
+          // Métadonnées fournies par le client à l'ajout : SoundCloud n'a pas
+          // de cache disque côté serveur, et un titre déjà connu du client
+          // n'a aucune raison d'être redemandé au réseau.
+          title: typeof row.title === 'string' ? row.title : '',
+          uploader: typeof row.uploader === 'string' ? row.uploader : '',
+          duration: Number(row.duration) || 0,
+          thumbnailUrl: typeof row.thumbnailUrl === 'string' ? row.thumbnailUrl : '',
+        }));
+    } catch (_) {
+      // Fichier absent ou illisible : on repart d'une playlist vide, jamais
+      // d'une erreur au démarrage — une playlist corrompue ne doit pas
+      // empêcher le mixer de démarrer.
+      entries = [];
+    }
+  }
+
+  // Sérialisation : une écriture ne commence qu'après la précédente, et un
+  // échec disque ne laisse jamais le tmp derrière lui.
+  function persist() {
+    const snapshot = JSON.stringify({ version: 1, entries }, null, 2);
+    writeChain = writeChain.then(async () => {
+      const tmp = file + '.' + process.pid + '.tmp';
+      try {
+        await fs.promises.writeFile(tmp, snapshot, 'utf8');
+        await fs.promises.rename(tmp, file);
+      } catch (err) {
+        try { await fs.promises.unlink(tmp); } catch (_) {}
+        console.warn('[queue] écriture impossible : ' + (err.message || err));
+      }
+    });
+    return writeChain;
+  }
+
+  function list() {
+    load();
+    return entries.map((entry, index) => Object.assign({ index }, entry));
+  }
+
+  function find(id, src) {
+    load();
+    return entries.findIndex((entry) => entry.id === id && entry.src === src);
+  }
+
+  // `items` : [{id, src}] déjà validés. Dédupliqué par défaut : une playlist
+  // de DJ n'a pas à contenir deux fois le même morceau par accident de clic.
+  function add(items, options2) {
+    load();
+    const allowDuplicates = !!(options2 && options2.allowDuplicates);
+    const added = [];
+    const skipped = [];
+    for (const item of items || []) {
+      if (entries.length >= MAX_ENTRIES) { skipped.push({ id: item.id, src: item.src, reason: 'full' }); continue; }
+      if (!allowDuplicates && find(item.id, item.src) !== -1) {
+        skipped.push({ id: item.id, src: item.src, reason: 'duplicate' });
+        continue;
+      }
+      const entry = {
+        id: item.id,
+        src: item.src,
+        addedAt: Date.now(),
+        title: typeof item.title === 'string' ? item.title : '',
+        uploader: typeof item.uploader === 'string' ? item.uploader : '',
+        duration: Number(item.duration) || 0,
+        thumbnailUrl: typeof item.thumbnailUrl === 'string' ? item.thumbnailUrl : '',
+      };
+      entries.push(entry);
+      added.push({ index: entries.length - 1, id: entry.id, src: entry.src, addedAt: entry.addedAt });
+    }
+    if (added.length) void persist();
+    return { added: added.length, skipped, items: added, count: entries.length };
+  }
+
+  function removeAt(index) {
+    load();
+    if (!Number.isInteger(index) || index < 0 || index >= entries.length) {
+      const err = new Error('Index hors de la file.');
+      err.status = 404;
+      err.code = 'no-such-index';
+      throw err;
+    }
+    const [removed] = entries.splice(index, 1);
+    void persist();
+    return { removed: Object.assign({ index }, removed), count: entries.length };
+  }
+
+  function clear() {
+    load();
+    const count = entries.length;
+    entries = [];
+    void persist();
+    return { removed: count, count: 0 };
+  }
+
+  return { list, add, removeAt, clear, find, path: file };
+}
+
+module.exports = { createQueueStore, MAX_ENTRIES };

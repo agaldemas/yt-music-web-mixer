@@ -35,11 +35,15 @@ const { createApp } = require('../server/server');
     });
     assert.equal((await post(ids, {})).status, 403);
     assert.equal((await post(['invalid/id'])).status, 400);
-    assert.equal((await post(Array(21).fill(ids[0]))).status, 400);
     const accepted = await post([ids[0], ids[0], ids[1]]);
     assert.equal(accepted.status, 202);
     assert.deepEqual(await accepted.json(), { queued: 2 });
     assert.deepEqual(await (await post(ids)).json(), { queued: 0 });
+    // Plus de plafond de lot (ex-20) : un lot plus gros est accepté, et ne
+    // rajoute rien ici puisque tout est déjà chauffé ou en cours.
+    const big = await post(Array(21).fill(ids[0]));
+    assert.equal(big.status, 202);
+    assert.deepEqual(await big.json(), { queued: 0 });
 
     const deadline = Date.now() + 5000;
     while ((await (await fetch(base + '/api/health')).json()).prefetch.running) {

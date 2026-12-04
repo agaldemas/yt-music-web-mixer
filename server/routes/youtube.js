@@ -8,7 +8,7 @@
 'use strict';
 
 const express = require('express');
-const { RE_VIDEOID, PREFETCH_BATCH_MAX, caps } = require('../config');
+const { RE_VIDEOID, caps } = require('../config');
 const { fetchMeta, readMetaCache, fetchMetaEnriched } = require('../youtube-meta');
 const { fetchVideoDescription } = require('../youtube-description');
 const { schedulePrefetch } = require('../prefetch');
@@ -108,12 +108,15 @@ module.exports = function register(app) {
   // --- POST /api/prefetch ---
   // Prépare en tâche de fond les métadonnées des résultats d'une recherche.
   // Réponse immédiate (202) : le client ne bloque jamais dessus.
-  app.post('/api/prefetch', express.json({ limit: '8kb' }), (req, res) => {
+  // Pas de limite de lot : une playlist peut en poster des centaines. Le
+  // débit réel est borné en aval par PREFETCH_MAX_QUEUE et PREFETCH_RPM, qui
+  // throttlent le travail sans jamais refuser l'entrée.
+  app.post('/api/prefetch', express.json({ limit: '256kb' }), (req, res) => {
     const body = req.body || {};
     const ids = body.ids;
-    if (!Array.isArray(ids) || !ids.length || ids.length > PREFETCH_BATCH_MAX
+    if (!Array.isArray(ids) || !ids.length
       || ids.some(id => typeof id !== 'string' || !RE_VIDEOID.test(id))) {
-      return res.status(400).json({ error: 'Lot invalide : 1 à 20 identifiants vidéo attendus.' });
+      return res.status(400).json({ error: 'Lot invalide : identifiants vidéo YouTube attendus.' });
     }
     res.status(202).json({ queued: schedulePrefetch(ids) });
   });
