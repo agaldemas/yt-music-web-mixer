@@ -4,7 +4,7 @@
  *   - le cache disque (pas de ré-extraction d'un MP3 déjà présent)
  *   - la déduplication en vol (double-clic, decks A+B)
  *   - la file bornée (`extractQueue`) et le timeout long
- *   - la progression en direct (`extractProgress`, exposée par /api/progress)
+ *   - la progression en direct (`progress.js`, exposée par /api/progress)
  *   - l'enrichissement post-extraction (pochette APIC + commentaire popup)
  *
  * Stratégie cookies : 1er essai AVEC cookies navigateur (contourne
@@ -20,6 +20,7 @@ const { CACHE_DIR, YTDLP_BIN, YTDLP_COOKIES_BROWSER, RE_ANTIBOT, RE_COOKIES_ERR,
 const { fmtBytes, extOf, hasMetaStamp, embedThumbnail } = require('./media');
 const { fetchMetaEnriched, embedPopupMeta } = require('./youtube-meta');
 const { extractQueue, cacheManager } = require('./queues');
+const progress = require('./progress');
 
 // Chemin du MP3 en cache pour un videoId.
 function cachePathFor(videoId) { return path.join(CACHE_DIR, videoId + '.mp3'); }
@@ -35,11 +36,10 @@ function hasCached(videoId) {
 // Dédup : évite 2 `yt-dlp -x` pour le même videoId (double-clic, decks A+B).
 const extracting = new Map();
 
-// Progression en direct des extractions en cours : videoId -> { percent, stage, updatedAt }
-const extractProgress = new Map();
-
+// Progression en direct des extractions en cours (Map partagée, voir progress.js).
+// Insertion : videoId -> { percent, stage, label, updatedAt }
 function getExtractProgress(videoId) {
-  return extractProgress.get(videoId) || null;
+  return progress.getProgress(videoId);
 }
 
 // Après extraction réussie : embarque la pochette si MP3, puis résout.
@@ -69,6 +69,9 @@ function extractAudio(videoId) {
   let pending = extracting.get(videoId);
   if (!pending) {
     console.log('[extract] ▶ début extraction ' + videoId);
+    // Entrée de progression posée AVANT la file : l'attente et la phase
+    // métadonnées (~10 s) ne doivent pas ressembler à un échec côté client.
+    progress.setProgress(videoId, { percent: 0, stage: 'start', label: '⏳ Préparation…' });
     pending = extractQueue.add(async () => {
       if (!caps.ffmpeg || !caps.ytdlp) {
         const e = new Error('Extraction audio indisponible : yt-dlp et ffmpeg sont requis.');
@@ -100,7 +103,12 @@ function extractAudio(videoId) {
     // (≥ 15) tue le processus, alors que les handlers /api/audio avaient
     // pourtant catché l'erreur. Le .catch() consomme la copie sans changer
     // `pending` (l'erreur reste propagée aux handlers API).
-    pending.finally(() => extracting.delete(videoId)).catch(() => {});
+    pending.finally(() => {
+      // Filet de sécurité : que l'échec vienne des métadonnées, de la file ou
+      // de yt-dlp, aucune entrée de progression ne doit rester orpheline.
+      progress.clearProgress(videoId);
+      extracting.delete(videoId);
+    }).catch(() => {});
     extracting.set(videoId, pending);
   }
   return pending;
@@ -129,7 +137,7 @@ function runExtract(videoId, withCookies) {
       args.splice(args.indexOf('-x') + 1, 0, '--cookies-from-browser', YTDLP_COOKIES_BROWSER);
     }
 
-    extractProgress.set(videoId, { percent: 0, stage: 'start', updatedAt: Date.now() });
+    progress.setProgress(videoId, { percent: 0, stage: 'start', label: '⏳ Préparation…' });
 
     const proc = spawn(YTDLP_BIN, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
@@ -139,7 +147,7 @@ function runExtract(videoId, withCookies) {
       try { proc.kill('SIGKILL'); } catch (_) {}
       const e = new Error('Délai d\'extraction dépassé (' + Math.round(limits.ytdlpBinTimeoutMs / 1000) + 's).');
       e.code = 'extract-timeout';
-      extractProgress.delete(videoId);
+      progress.clearProgress(videoId);
       reject(e);
     }, limits.ytdlpBinTimeoutMs);
 
@@ -152,10 +160,10 @@ function runExtract(videoId, withCookies) {
         if (m) {
           const pct = parseFloat(m[1]);
           if (!isNaN(pct)) {
-            extractProgress.set(videoId, { percent: Math.min(99, Math.round(pct)), stage: 'download', label: '⏳ Téléchargement… ' + Math.round(pct) + '%', updatedAt: Date.now() });
+            progress.setProgress(videoId, { percent: Math.min(99, Math.round(pct)), stage: 'download', label: '⏳ Téléchargement… ' + Math.round(pct) + '%' });
           }
         } else if (/\[ExtractAudio\]|\[ffmpeg\]/i.test(line)) {
-          extractProgress.set(videoId, { percent: 99, stage: 'convert', label: '⏳ Encodage MP3…', updatedAt: Date.now() });
+          progress.setProgress(videoId, { percent: 99, stage: 'convert', label: '⏳ Encodage MP3…' });
         }
       }
     };
@@ -169,13 +177,13 @@ function runExtract(videoId, withCookies) {
 
     proc.on('error', (err) => {
       clearTimeout(timer);
-      extractProgress.delete(videoId);
+      progress.clearProgress(videoId);
       reject(err);
     });
 
     proc.on('close', (code) => {
       clearTimeout(timer);
-      extractProgress.delete(videoId);
+      progress.clearProgress(videoId);
       const combined = String(stderr || '') + '\n' + String(stdout || '');
 
       if (RE_ANTIBOT.test(combined)) {

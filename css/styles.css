@@ -1103,6 +1103,41 @@ body.mode-iframe [id^="deck-load-local-"] { display: none; }
   background: #1a1d25;
   border-color: #2a2e3a;
 }
+/* Mise en cache automatique : flèche vers le bas clignotante + pourcentage. */
+.deck-local-btn.is-downloading {
+  opacity: 1;                    /* le pourcentage doit rester lisible */
+  border-color: #3b82f6;
+  color: #93c5fd;
+  font-variant-numeric: tabular-nums;
+}
+.deck-local-btn.is-downloading:hover {
+  background: #1a1d25;
+  border-color: #3b82f6;
+}
+/* Phase d'encodage : même emplacement, teinte ambre (plus de pourcentage). */
+.deck-local-btn.is-downloading.is-converting {
+  border-color: #f59e0b;
+  color: #fcd34d;
+}
+.deck-local-btn.is-downloading.is-converting:hover {
+  border-color: #f59e0b;
+}
+.deck-local-btn.is-downloading.is-converting .save-dl-arrow {
+  color: #fbbf24;
+}
+.save-dl-arrow {
+  display: inline-block;
+  color: #60a5fa;
+  animation: save-dl-blink 1s steps(2, jump-none) infinite;
+}
+@keyframes save-dl-blink {
+  0%   { opacity: 1; transform: translateY(0); }
+  50%  { opacity: .25; transform: translateY(1px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .save-dl-arrow { animation: none; }
+}
 
 /* ===== Barre de transport par voie (play/pause + seek + temps) ===== */
 .deck-transport {

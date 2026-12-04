@@ -1285,6 +1285,7 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 30 | 8.1 | Forme d’onde du séquenceur réutilisée dans le transport DJ | 🟢 Interface | ✅ |
 | 31 | 23 | Séquenceur responsive, alignement de la grille et de la batterie | 🟡 Interface | ✅ |
 | 32 | 24 | yt-dlp système rapide, commun à YouTube et SoundCloud | 🟡 Compatibilité d’extraction | ✅ |
+| 33 | 25 | Mise en cache automatique du MP3 dans tous les modes + pourcentage dans « Save local » | 🟡 Extraction / file partagée | ✅ |
 
 ---
 
@@ -1306,6 +1307,34 @@ Le mixer utilise déjà le `yt-dlp` du `PATH` pour les deux sources (`server/ser
 - [x] `npm run check:syntax`, `npm test` (19/19) et lancement macOS vérifiés. Les scripts Windows ont été relus, pas exécutés sur ce Mac.
 
 Au prochain lancement normal, `start.sh` et `start.bat` choisissent le yt-dlp local de pipx s’il est présent. Un `YTDLP_BIN` explicite reste prioritaire ; sinon, à défaut de pipx, le serveur utilise le `PATH`. Pour revenir au binaire du `PATH`, définir `YTDLP_BIN=yt-dlp`. Ni pagination, ni processus permanent, ni changement au séquenceur.
+
+---
+
+## 25. Mise en cache automatique du MP3 dans tous les modes + avancement dans « Save local » [x]
+
+**Constat (état avant cette section).** Le MP3 n’est mis en cache que lorsque la voie passe par `/api/audio/:id`, c’est-à-dire en mode DJ. En mode YouTube (IFrame) et SoundCloud (widget), le son vient du lecteur distant : aucun appel à `/api/audio`, donc aucun MP3 en cache. `HEAD /api/download-ready/:id` répond alors `204` indéfiniment et « Save local » reste désactivé — impossible de sauver un morceau chargé dans ces deux modes. La progression d’extraction (`/api/progress/:id`) n’existe que pour YouTube et n’est interrogée que par le lecteur DJ.
+
+**Comportement attendu.** Dès qu’un morceau distant (YouTube ou SoundCloud) est chargé dans une voie, quel que soit le mode, le serveur le met en cache en tâche de fond, une seule fois. Pendant ce téléchargement, le bouton « Save local » de la voie affiche une flèche vers le bas clignotante suivie du pourcentage (`⬇ 42 %`) et reste inactif ; à 100 % il redevient « 💾 Save local », actif.
+
+- [x] **1 — Progression partagée YouTube + SoundCloud.** Extraire la `Map` de progression d’`extract.js` dans `server/progress.js` (`setProgress`, `getProgress`, `clearProgress`), clé = identifiant de cache (`<videoId>` pour YouTube, `sc.<id>` pour SoundCloud). `extract.js` garde son export `getExtractProgress` (alias) pour ne rien casser côté `server.js`.
+- [x] **2 — Pourcentage réel côté SoundCloud.** `soundcloud.extract(id, file, onProgress)` reçoit un callback optionnel (no-op par défaut). L’extraction passe de `execFile` à `spawn` avec `--progress --newline` pour parser `[download] X%` comme le fait déjà YouTube (§1.2), plus deux jalons (`Analyse…` puis `Encodage MP3…`). Sans callback, comportement identique à aujourd’hui.
+- [x] **3 — Route de préparation.** `POST /api/prepare/:id?src=yt|sc` : `200 {ready:true, percent:100}` si le MP3 est en cache, sinon démarre (ou rejoint) `extractRequestedAudio` sans servir le fichier et répond `202 {ready:false}`. Déduplication via `extracting`, erreurs loguées uniquement (le client suit la progression). `GET /api/progress/:id?src=yt|sc` accepte désormais un identifiant SoundCloud numérique et renvoie `ready`, ce qui évite un `HEAD` parallèle. Les deux routes vivent dans `server/routes/audio.js` (découpage du serveur du même jour) avec `server/progress.js` comme état partagé.
+- [x] **4 — Déclenchement depuis le client, tous modes.** `js/local-save.js` : quand le `HEAD download-ready` répond `204` pour le morceau courant et que `updateNowPlaying` a fourni son `id`, appeler `POST /api/prepare` une seule fois par piste, puis interroger `/api/progress/:id?src=` toutes les 400 ms. Arrêt du polling dès que le fichier est prêt, après 10 réponses vides consécutives (~4 s : attente de file ou échec) ou au changement de piste. Côté serveur, l’entrée de progression est posée **avant** la file et la phase métadonnées (~10 s), sinon le client conclut à un échec alors que l’extraction est simplement en attente. Le morceau local (`sourceKind === 'local'`) et l’absence de serveur local restent hors périmètre.
+- [x] **5 — Bouton « Save local ».**
+  - Téléchargement : `⬇ 42 %` avec la flèche clignotante (`.save-dl-arrow`, `@keyframes` d’opacité) et bouton désactivé ; `⬇ …` tant que ni pourcentage ni phase ne sont connus.
+  - Conversion MP3 : même emplacement, `⬇ MP3…` en teinte ambre (`.is-converting`), libellé serveur dans le `title` (`⏳ Encodage MP3…`). ffmpeg ne fournit pas de pourcentage fiable : la phase remplace le chiffre au lieu d’afficher un faux 99 %.
+  - Prêt : `💾 Save local`, actif (comportement actuel inchangé).
+  - Échec : retour à `💾 Save local` désactivé + `title` explicite ; le rafraîchissement périodique de 5 s retentera plus tard.
+  - `Save loop` (§10.3) partage la même disponibilité et reste désactivé pendant le téléchargement.
+- [x] **6 — Vérifier.** `npm run check:syntax`, `npm test` (dont `test_local_save.js` : un MP3 absent ne relance pas d’extraction au simple affichage du bandeau, et une préparation explicite fait passer le bouton en pourcentage puis en actif). En navigateur : charger un morceau YouTube puis SoundCloud en mode IFrame/widget, voir le pourcentage défiler dans le bouton, le MP3 apparaître dans `cache/audio/`, puis « Save local » produire le même fichier octet pour octet.
+
+**Écueils.**
+- ⚠️ Ne pas relancer `yt-dlp` à chaque tick de polling : le démarrage est dédupliqué côté serveur (`extracting`) et côté client (un seul `POST` par piste).
+- ⚠️ Ne pas déclencher la préparation depuis le simple rafraîchissement périodique du bouton (sans `info`) : les tests et le démarrage à froid ne doivent pas lancer d’extraction sur un identifiant inconnu.
+- ⚠️ Le téléchargement automatique consomme de la bande passante et du disque même si l’utilisateur ne sauvegarde pas : le cache reste borné par `cacheManager.prune`, comme en DJ.
+- ⚠️ En mode SoundCloud, une piste *preview-only* est refusée par `extract` (§ source SoundCloud) : le bouton doit revenir à l’état désactivé, pas rester bloqué sur `⬇ …`.
+
+**Vérification réelle (2026-12-04).** `npm run check:syntax` 84/84 et `npm test` 21/21 après le découpage du serveur (`server/routes/audio.js`). SoundCloud, extraction complète avec un `yt-dlp` factice : `POST /api/prepare` → `202`, puis `5 → 14 → 37 → 59 → 84 → 95 %` (téléchargement) et `97 %` (encodage), fichier servi identique au cache, second `prepare` → `200 {ready:true}`. YouTube avec le vrai `yt-dlp 2026.08.18` : `prepare` `202`, progression jusqu’à `ready`, MP3 de 4,5 Mo servi en `200` octet pour octet en 21 s, cache nettoyé ensuite. Chromium, chaîne réelle (serveur neuf + vrai `yt-dlp`) sur un morceau non caché : `⬇ …` pendant les métadonnées, puis `⬇ MP3…` avec la classe `is-converting`, puis `💾 Save local` actif ; avec une progression simulée, `⬇ 38 %` porte l’animation `save-dl-blink` et `aria-busy="true"`. Sur un morceau déjà en cache, le bouton s’active immédiatement sans extraction. Page chargée sans erreur console.
 
 ---
 

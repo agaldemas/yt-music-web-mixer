@@ -8,6 +8,13 @@
   var checks = {};
   var saving = new Set();
 
+  // Mise en cache automatique : déclenchée dès qu'un morceau distant est
+  // chargé (tous modes), pour que « Save local » devienne actif sans avoir à
+  // passer par le mode DJ. La progression s'affiche dans le bouton.
+  var PREPARE_POLL_MS = 400;
+  var PREPARE_EMPTY_POLLS = 10;     // 10 réponses vides d'affilée (~4 s) = abandon
+  var PREPARE_RETRY_MS = 60000;     // cooldown avant de retenter un échec
+
   function saveButton(deck) {
     return document.getElementById('deck-save-local-' + deck.toLowerCase());
   }
@@ -31,11 +38,116 @@
     if (!btn) return;
     var check = checks[deck];
     var busy = saving.has(deck);
+    var downloading = !!(check && check.prepared && !check.ready);
+    if (downloading) {
+      // Deux phases distinctes dans le même bouton : le pourcentage pendant le
+      // téléchargement, puis « MP3… » pendant l'encodage ffmpeg (pas de
+      // pourcentage fiable disponible à ce stade).
+      var converting = check.stage === 'convert';
+      var pct = converting ? 'MP3…'
+        : (typeof check.percent === 'number' && check.percent > 0 ? Math.round(check.percent) + ' %' : '…');
+      btn.innerHTML = '<span class="save-dl-arrow" aria-hidden="true">⬇</span> ' + pct;
+      btn.classList.add('is-downloading');
+      btn.classList.toggle('is-converting', converting);
+      btn.setAttribute('aria-busy', 'true');
+      btn.disabled = true;
+      btn.title = check.label || (converting ? 'Encodage MP3…' : 'Mise en cache du MP3… ' + pct);
+      return;
+    }
+    btn.classList.remove('is-downloading');
+    btn.classList.remove('is-converting');
+    btn.removeAttribute('aria-busy');
+    if (btn.innerHTML !== '💾 Save local') btn.textContent = '💾 Save local';
     btn.disabled = busy || !check || !check.ready;
     btn.title = busy ? 'Sauvegarde en cours…'
       : !check ? 'Aucune piste distante chargée'
       : check.ready ? 'Sauvegarder le MP3 en cache'
       : 'MP3 pas encore disponible dans le cache local';
+  }
+
+  // Interroge /api/progress jusqu'à ce que le MP3 soit prêt (ou abandonne).
+  function pollPrepare(deck, check) {
+    if (check.pollTimer) return;
+    check.polls = 0;
+    function stop() {
+      if (check.pollTimer) { clearTimeout(check.pollTimer); check.pollTimer = null; }
+    }
+    function giveUp() {
+      stop();
+      check.prepared = false;
+      check.percent = null;
+      check.label = '';
+      check.nextTry = Date.now() + PREPARE_RETRY_MS;
+      renderSaveButton(deck);
+      renderLoopSaveButton(deck);
+    }
+    function tick() {
+      check.pollTimer = null;
+      if (check !== checks[deck] || check.ready
+        || currentVideoId(deck) !== check.id || currentSource(deck) !== check.src) return;
+      window.LocalAPI.fetch(route('progress', check.id, check.src), { cache: 'no-store' })
+        .then(function (res) { return res.ok ? res.json() : null; })
+        .then(function (data) {
+          if (check !== checks[deck]) return;
+          if (data && data.ready) {
+            stop();
+            check.ready = true;
+            check.prepared = false;
+            check.percent = 100;
+            renderSaveButton(deck);
+            renderLoopSaveButton(deck);
+            return;
+          }
+          if (data && data.progress) {
+            check.polls = 0;
+            if (typeof data.progress.percent === 'number') check.percent = data.progress.percent;
+            check.stage = data.progress.stage || check.stage;
+            check.label = data.progress.label || '';
+            renderSaveButton(deck);
+          } else {
+            check.polls += 1;
+          }
+          if (check.polls >= PREPARE_EMPTY_POLLS) { giveUp(); return; }
+          check.pollTimer = setTimeout(tick, PREPARE_POLL_MS);
+        })
+        .catch(function () {
+          if (check !== checks[deck]) return;
+          check.polls += 1;
+          if (check.polls >= PREPARE_EMPTY_POLLS) { giveUp(); return; }
+          check.pollTimer = setTimeout(tick, PREPARE_POLL_MS * 2);
+        });
+    }
+    check.pollTimer = setTimeout(tick, PREPARE_POLL_MS);
+  }
+
+  // Demande au serveur de mettre le MP3 en cache (idempotent, dédupliqué
+  // côté serveur par la Map `extracting`).
+  function startPrepare(deck, check) {
+    if (!check || check.prepared || check.ready) return;
+    if (check.nextTry && Date.now() < check.nextTry) return;
+    check.prepared = true;
+    check.percent = null;
+    check.label = 'Préparation…';
+    renderSaveButton(deck);
+    window.LocalAPI.fetch(route('prepare', check.id, check.src), { method: 'POST', cache: 'no-store' })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (data) {
+        if (check !== checks[deck]) return;
+        if (data && data.ready) {
+          check.ready = true;
+          check.prepared = false;
+          renderSaveButton(deck);
+          renderLoopSaveButton(deck);
+          return;
+        }
+        pollPrepare(deck, check);
+      })
+      .catch(function () {
+        if (check !== checks[deck]) return;
+        check.prepared = false;
+        check.nextTry = Date.now() + PREPARE_RETRY_MS;
+        renderSaveButton(deck);
+      });
   }
 
   function updateSaveButtonState(deck, info, retry) {
@@ -45,10 +157,17 @@
     var check = checks[deck];
     if (!id || !check || check.id !== id || check.src !== src) {
       if (check && check.controller) check.controller.abort();
+      if (check && check.pollTimer) { clearTimeout(check.pollTimer); check.pollTimer = null; }
       check = checks[deck] = id ? { id: id, src: src, ready: false, controller: null } : null;
     }
-    if (check && info && info.id === id) check.info = info;
+    if (check && info && info.id === id) {
+      check.info = info;
+      // Un morceau distant réellement chargé doit finir en cache, quel que
+      // soit le mode de lecture (DJ, IFrame YouTube, widget SoundCloud).
+      check.wantCache = true;
+    }
     renderSaveButton(deck);
+    if (check && !check.ready && check.wantCache) startPrepare(deck, check);
     if (!check || check.ready || check.controller || (check.checked && !retry)) return;
     check.checked = true;
 

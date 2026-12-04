@@ -2,7 +2,7 @@
 
 const fs = require('fs').promises;
 const path = require('path');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const { promisify } = require('util');
 const run = promisify(execFile);
 const ID = /^\d{1,20}$/;
@@ -114,6 +114,16 @@ function createSoundCloud({ queue, bin, maxDuration, extractionTimeout, searchBi
     return ids.filter(id => cachedAvailability(id) === 'preview-only');
   }
 
+  // Une même classification d'échec pour execFile et pour spawn.
+  function classifyFailure({ code, stderr, killed }) {
+    if (code === 'ENOENT') return failure('no-yt-dlp', 'yt-dlp est nécessaire pour SoundCloud.');
+    if (killed) return failure('extract-timeout', 'Délai SoundCloud dépassé.');
+    if (/HTTP Error 429|too many requests/i.test(stderr)) return failure('rate-limited', 'SoundCloud limite les requêtes. Réessayez plus tard.');
+    if (/HTTP Error 404|not available|unavailable|not found|private track|geo.restricted/i.test(stderr)) return failure('notfound', 'Piste SoundCloud indisponible.');
+    if (/ffmpeg not found/i.test(stderr)) return failure('no-ffmpeg', 'ffmpeg est nécessaire pour la lecture DJ.');
+    return failure('extract', 'La requête SoundCloud a échoué.');
+  }
+
   async function ytDlp(args, timeout = LOOKUP_TIMEOUT, executable = bin) {
     try {
       const { stdout } = await run(executable, ['--ignore-config', '--no-plugin-dirs', '--no-warnings', '--no-playlist', ...args], {
@@ -121,14 +131,51 @@ function createSoundCloud({ queue, bin, maxDuration, extractionTimeout, searchBi
       });
       return stdout;
     } catch (err) {
-      if (err.code === 'ENOENT') throw failure('no-yt-dlp', 'yt-dlp est nécessaire pour SoundCloud.');
-      if (err.killed) throw failure('extract-timeout', 'Délai SoundCloud dépassé.');
-      if (/HTTP Error 429|too many requests/i.test(err.stderr)) throw failure('rate-limited', 'SoundCloud limite les requêtes. Réessayez plus tard.');
-      if (/HTTP Error 404|not available|unavailable|not found|private track|geo.restricted/i.test(err.stderr)) throw failure('notfound', 'Piste SoundCloud indisponible.');
-      if (/ffmpeg not found/i.test(err.stderr)) throw failure('no-ffmpeg', 'ffmpeg est nécessaire pour la lecture DJ.');
-      throw failure('extract', 'La requête SoundCloud a échoué.');
+      throw classifyFailure({ code: err.code, stderr: err.stderr || '', killed: err.killed });
     }
   }
+
+  // Comme ytDlp, mais en flux : permet de remonter `[download] X%` à l'appelant.
+  // Même liste d'arguments d'entrée (`--ignore-config` … `--no-playlist`).
+  function ytDlpProgress(args, timeout, onProgress) {
+    return new Promise((resolve, reject) => {
+      const proc = spawn(bin, ['--ignore-config', '--no-plugin-dirs', '--no-warnings', '--no-playlist', ...args],
+        { stdio: ['ignore', 'pipe', 'pipe'] });
+      let stderr = '';
+      let timer = setTimeout(() => {
+        try { proc.kill('SIGKILL'); } catch (_) {}
+        // `proc.on('close')` porte le rejet (killed → extract-timeout).
+      }, timeout);
+
+      const parse = (chunk) => {
+        const text = chunk.toString();
+        stderr += text;
+        if (stderr.length > 256 * 1024) stderr = stderr.slice(-256 * 1024);
+        for (const line of text.split(/[\r\n]+/)) {
+          const m = line.match(/\[download\]\s+([\d.]+)%/);
+          if (m) {
+            const pct = parseFloat(m[1]);
+            if (Number.isFinite(pct)) {
+              const mapped = Math.min(95, Math.round(5 + pct * 0.9));
+              onProgress({ percent: mapped, stage: 'download', label: '⏳ Téléchargement… ' + Math.round(pct) + '%' });
+            }
+          } else if (/\[ExtractAudio\]|\[ffmpeg\]/i.test(line)) {
+            onProgress({ percent: 97, stage: 'convert', label: '⏳ Encodage MP3…' });
+          }
+        }
+      };
+
+      proc.stdout.on('data', parse);
+      proc.stderr.on('data', parse);
+      proc.on('error', (err) => { clearTimeout(timer); reject(classifyFailure({ code: err.code, stderr })); });
+      proc.on('close', (code, signal) => {
+        clearTimeout(timer);
+        if (code === 0) return resolve();
+        reject(classifyFailure({ code, stderr, killed: !!signal || code === null }));
+      });
+    });
+  }
+
 
   async function readTrack(url) {
     const row = JSON.parse(await ytDlp(['-J', '--skip-download', '--', url]));
@@ -189,7 +236,10 @@ function createSoundCloud({ queue, bin, maxDuration, extractionTimeout, searchBi
   }
 
   // Appelé depuis la file partagée ; ne pas remettre les métadonnées en file.
-  async function extract(id, file) {
+  // `onProgress` (optionnel) reçoit { percent, stage, label } pendant le travail.
+  async function extract(id, file, onProgress) {
+    const report = typeof onProgress === 'function' ? onProgress : () => {};
+    report({ percent: 0, stage: 'start', label: '⏳ Analyse SoundCloud…' });
     const url = trackUrl(id);
     const { track, row } = await readTrack(url);
     if (track.id !== id) throw failure('notfound', 'Piste SoundCloud introuvable.');
@@ -204,8 +254,11 @@ function createSoundCloud({ queue, bin, maxDuration, extractionTimeout, searchBi
     const dir = await fs.mkdtemp(path.join(path.dirname(file), '.sc-'));
     const output = path.join(dir, 'track.mp3');
     try {
-      await ytDlp(['-f', 'bestaudio[format_id!*=preview][format_note!*=?preview]', '-x', '--audio-format', 'mp3',
-        '--audio-quality', '5', '-o', path.join(dir, 'track.%(ext)s'), '--', url], extractionTimeout());
+      report({ percent: 5, stage: 'download', label: '⏳ Téléchargement… 0%' });
+      await ytDlpProgress(['-f', 'bestaudio[format_id!*=preview][format_note!*=?preview]', '-x', '--audio-format', 'mp3',
+        '--audio-quality', '5', '--progress', '--newline',
+        '-o', path.join(dir, 'track.%(ext)s'), '--', url], extractionTimeout(), report);
+      report({ percent: 97, stage: 'convert', label: '⏳ Vérification du MP3…' });
       let duration;
       try {
         const { stdout } = await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', output], {

@@ -102,6 +102,47 @@ const { createApp } = require('../server/server');
     win.state.sourceKind.A = 'youtube';
     await win.LocalSave.updateSaveButtonState('A');
     assert.equal(btn.disabled, true, 'Même ID, autre source : la disponibilité SC n’est pas réutilisée');
+
+    // --- Mise en cache automatique (tous modes) : flèche ⬇ + pourcentage ---
+    const autoId = 'AutoPrepare1';
+    win.state.videoIds.A = autoId;
+    win.state.sourceKind.A = 'youtube';
+    let prepareCalls = 0;
+    let progressCalls = 0;
+    const realFetch = win.LocalAPI.fetch;
+    win.LocalAPI.fetch = (url, options) => {
+      if (url.startsWith('/api/prepare/')) {
+        prepareCalls++;
+        return Promise.resolve({ ok: true, status: 202, json: async () => ({ ready: false }) });
+      }
+      if (url.startsWith('/api/progress/')) {
+        progressCalls++;
+        return Promise.resolve({ ok: true, status: 200, json: async () => {
+          if (progressCalls === 1) return { ready: false, progress: { percent: 42, stage: 'download', label: '⏳ Téléchargement… 46%' } };
+          if (progressCalls === 2) return { ready: false, progress: { percent: 99, stage: 'convert', label: '⏳ Encodage MP3…' } };
+          return { ready: true, progress: null };
+        } });
+      }
+      return realFetch(url, options);
+    };
+    await win.LocalSave.updateSaveButtonState('A', { id: autoId, title: 'Auto' });
+    assert.equal(prepareCalls, 1, 'La préparation démarre dès qu’un morceau distant est chargé');
+    await new Promise(resolve => setTimeout(resolve, 550));
+    assert.equal(prepareCalls, 1, 'Un seul POST par piste, quel que soit le nombre de rafraîchissements');
+    assert.match(btn.innerHTML, /save-dl-arrow/, 'Flèche de téléchargement dans le bouton');
+    assert.match(btn.textContent, /42 %/, 'Pourcentage d’avancement affiché dans le bouton');
+    assert.equal(btn.classList.contains('is-converting'), false);
+    assert.equal(btn.disabled, true, 'Save reste inactif pendant la mise en cache');
+    assert.equal(btn.getAttribute('aria-busy'), 'true');
+    await new Promise(resolve => setTimeout(resolve, 450));
+    assert.match(btn.textContent, /MP3/, 'La phase d’encodage MP3 s’affiche au même endroit');
+    assert.equal(btn.classList.contains('is-converting'), true, 'Teinte dédiée à la conversion');
+    assert.equal(btn.title, '⏳ Encodage MP3…');
+    await new Promise(resolve => setTimeout(resolve, 600));
+    assert.equal(btn.textContent, '💾 Save local', 'Le bouton retrouve son libellé une fois le MP3 prêt');
+    assert.equal(btn.disabled, false, 'Save devient actif sans passer par le mode DJ');
+    assert.equal(btn.getAttribute('aria-busy'), null);
+    win.LocalAPI.fetch = realFetch;
     console.log('Save local : cache seul, téléchargement et disponibilité YouTube/SoundCloud vérifiés.');
   } finally {
     dom.window.close();
