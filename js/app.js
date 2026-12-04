@@ -31,6 +31,9 @@
     backendMode: { A: 'iframe', B: 'iframe' }, // 'piped' | 'iframe'
     sourceKind: { A: 'youtube', B: 'youtube' }, // 'youtube' | 'local'
     pendingVideoId: { A: '', B: '' },
+    // Cue imposé par un message DJ : appliqué UNE fois au premier canplay,
+    // puis remis à null (jamais rejoué sur un autre morceau).
+    pendingCue: { A: null, B: null },
     ready: { A: false, B: false },
     muted: { A: false, B: false },
     videoIds: { A: '', B: '' },
@@ -75,6 +78,33 @@
   function clearDeckError(deck) {
     const el = document.querySelector('.deck-error[data-deck="' + deck + '"]');
     if (!el) return;
+    el.textContent = '';
+    el.hidden = true;
+  }
+
+  // Bandeau « prêt au cue » : la piste est chargée en pause à une position
+  // imposée par un message DJ. Il disparaît au premier play.
+  var cueBannerTimers = { A: null, B: null };
+
+  function showCueReadyBanner(deck, cueAt) {
+    var el = document.querySelector('.deck-error[data-deck="' + deck + '"]');
+    if (!el) return;
+    el.textContent = 'Prêt à ' + formatTime(cueAt) + ' — appuyer sur play';
+    el.hidden = false;
+    el.classList.add('deck-error-cue');
+    if (cueBannerTimers[deck]) clearTimeout(cueBannerTimers[deck]);
+    // Filet de sécurité : ne pas laisser le bandeau indéfiniment si l'utilisateur
+    // ne lance jamais la lecture.
+    cueBannerTimers[deck] = setTimeout(function () {
+      clearCueReadyBanner(deck);
+    }, 120000);
+  }
+
+  function clearCueReadyBanner(deck) {
+    if (cueBannerTimers[deck]) { clearTimeout(cueBannerTimers[deck]); cueBannerTimers[deck] = null; }
+    var el = document.querySelector('.deck-error[data-deck="' + deck + '"]');
+    if (!el || !el.classList.contains('deck-error-cue')) return;
+    el.classList.remove('deck-error-cue');
     el.textContent = '';
     el.hidden = true;
   }
@@ -390,6 +420,7 @@
   }
 
   function updateNowPlaying(deck) {
+    syncMessageSendButton(deck);
     if (!DeckTransport) return;
     var videoId = state.videoIds[deck];
     var player = state.players[deck];
@@ -777,6 +808,16 @@
         restoreDeckDj(deck);
         // (Re)branche le visualiseur de la voie sur son nouvel AnalyserNode.
         attachDeckVisualizer(deck);
+        // Cue imposé par un message DJ : appliqué une seule fois, et seulement
+        // si la piste courante est toujours celle du message.
+        if (state.pendingCue[deck] && player) {
+          var pc = state.pendingCue[deck];
+          if (pc.videoId === state.videoIds[deck] && pc.source === state.sourceKind[deck]) {
+            state.pendingCue[deck] = null;
+            if (typeof player.seekTo === 'function') player.seekTo(pc.cueAt);
+            showCueReadyBanner(deck, pc.cueAt);
+          }
+        }
         // Reprise one-shot après bascule : restaurer position + lecture, une
         // seule fois (pendingRestore est immédiatement consommé).
         if (pendingRestore) {
@@ -798,6 +839,8 @@
         // On force toujours la mise à jour (même si l'état n'a pas changé)
         // pour resynchroniser l'icône après un échec de play() optimiste.
         if (DeckTransport) DeckTransport.onStateChange(deck, evt && evt.data);
+        // Lecture démarrée : le bandeau « prêt au cue » a rempli son rôle.
+        if (evt && evt.data === STATE.PLAYING) clearCueReadyBanner(deck);
         if (!usePiped && evt && [STATE.CUED, STATE.PLAYING, STATE.PAUSED].includes(evt.data)) {
           updateNowPlaying(deck);
         }
@@ -1000,8 +1043,16 @@
   // ===== Sélection depuis recherche =====
 
   // Appelé par search.js quand l'utilisateur choisit un résultat
-  function onSearchSelect(deck, videoId, info) {
+  function onSearchSelect(deck, videoId, info, cueOpts) {
     const source = info?.provider === 'soundcloud' ? 'soundcloud' : 'youtube';
+    // Mode « message DJ » : la piste se charge en PAUSE, positionnée au cue.
+    // L'utilisateur lance la lecture lui-même.
+    const cueAt = cueOpts && Number.isFinite(Number(cueOpts.cueAt)) ? Math.max(0, Number(cueOpts.cueAt)) : null;
+    if (cueAt !== null) {
+      state.pendingCue[deck] = { videoId: videoId || '', source: source, cueAt: cueAt };
+    } else {
+      state.pendingCue[deck] = null;
+    }
     rememberTrack(deck, captureDeck(deck));
     modeMemory.replacements[deck] = false;
     state.videoIds[deck] = videoId || '';
@@ -1010,6 +1061,7 @@
     state.videoInfo[deck] = info ? Object.assign({ id: videoId }, info) : null;
     if (DeckTransport) DeckTransport.clearDownloadStatus(deck);
     updateNowPlaying(deck);
+    syncMessageSendButton(deck);
     if (source === 'youtube') persistVideoId(deck, videoId);
 
     // Marque le résultat comme "en cours" dans la grille (si elle est affichée)
@@ -1031,10 +1083,21 @@
     // le mécanisme prévu par audio-player (_pendingPlayRequested). En mode
     // IFrame, loadVideoById joue nativement.
     state.backendMode[deck] = state.playerType[deck] = (state.backendMode[deck] || state.playerType[deck]);
-    if (player && state.backendMode[deck] === 'piped' && '_pendingPlayRequested' in player) {
+    if (cueAt !== null) {
+      // Chargement SANS lecture : cueVideoById ne joue pas, et on désarme le
+      // drapeau d'autoplay que loadVideoById consommerait.
+      if (player && '_pendingPlayRequested' in player) player._pendingPlayRequested = false;
+      if (player && typeof player.cueVideoById === 'function') {
+        player.cueVideoById(state.resolvedMode === 'soundcloud' ? info?.url || videoId : videoId, source);
+      } else {
+        player.loadVideoById(state.resolvedMode === 'soundcloud' ? info?.url || videoId : videoId, source);
+      }
+    } else if (player && state.backendMode[deck] === 'piped' && '_pendingPlayRequested' in player) {
       player._pendingPlayRequested = true;
     }
-    player.loadVideoById(state.resolvedMode === 'soundcloud' ? info?.url || videoId : videoId, source);
+    if (cueAt === null) {
+      player.loadVideoById(state.resolvedMode === 'soundcloud' ? info?.url || videoId : videoId, source);
+    }
 
     // Réinitialise la détection BPM de la voie : le morceau change, les
     // beats accumulés ne sont plus pertinents. On repart en 'detecting'.
@@ -1709,6 +1772,251 @@
     } catch (e) { /* ignore */ }
   }
 
+  // ===== Messages DJ inter-fenêtres (réception) =====
+  //
+  // Le serveur tient une file FIFO : seul le plus ancien message est prenable
+  // (cf. server/messages.js). Le clic charge la piste EN PAUSE au cue imposé,
+  // consomme le message, et la tête suivante devient active partout.
+  function initDeckMessages() {
+    var DM = window.DeckMessages;
+    if (!DM || !DM.isEnabled()) return;
+
+    function renderBar(deck, head, pending) {
+      var bar = document.querySelector('.deck-msg-bar[data-deck="' + deck + '"]');
+      if (!bar) return;
+      var btn = bar.querySelector('.deck-msg-btn');
+      var titleEl = bar.querySelector('.deck-msg-title');
+      var cueEl = bar.querySelector('.deck-msg-cue');
+      var countEl = bar.querySelector('.deck-msg-count');
+      var skipEl = bar.querySelector('.deck-msg-skip');
+
+      // L'auteur ne voit pas son propre message.
+      var mine = !!(head && head.from && head.from.clientId === DM.clientId);
+      if (!head || mine) {
+        bar.hidden = true;
+        return;
+      }
+      bar.hidden = false;
+      btn.hidden = false;
+      btn.disabled = false;
+      titleEl.textContent = head.track && head.track.title ? head.track.title : '(piste)';
+      var cueTxt = formatTime(head.cueAt || 0);
+      var dur = head.track && Number(head.track.duration) > 0 ? ' / ' + formatTime(head.track.duration) : '';
+      cueEl.textContent = cueTxt + dur;
+      btn.title = 'Charger dans la voie ' + deck + ', en pause à ' + cueTxt;
+      if (skipEl) skipEl.hidden = false;
+      var others = Math.max(0, (pending || 0) - 1);
+      countEl.hidden = others <= 0;
+      countEl.textContent = '+' + others;
+    }
+
+    function renderAll(head, pending) {
+      renderBar('A', head, pending);
+      renderBar('B', head, pending);
+    }
+
+    ['A', 'B'].forEach(function (deck) {
+      var bar = document.querySelector('.deck-msg-bar[data-deck="' + deck + '"]');
+      if (!bar) return;
+      var btn = bar.querySelector('.deck-msg-btn');
+      var skipEl = bar.querySelector('.deck-msg-skip');
+
+      btn.addEventListener('click', function () {
+        var head = DM.head();
+        if (!head) return;
+        btn.setAttribute('aria-busy', 'true');
+        btn.disabled = true;
+        DM.claim(head.id, deck).then(function (res) {
+          btn.removeAttribute('aria-busy');
+          applyMessageToDeck(deck, head);
+          renderAll(res.next, DM.pending());
+        }).catch(function (err) {
+          btn.removeAttribute('aria-busy');
+          btn.disabled = false;
+          // File déjà avancée : on se resynchronise sans rien charger.
+          if (err && err.status === 409) {
+            DM.refresh().then(function () { renderAll(DM.head(), DM.pending()); });
+            if (err.code === 'taken') showDeckError(deck, 'Message déjà pris par une autre fenêtre.');
+          } else {
+            showDeckError(deck, 'Message indisponible.');
+          }
+        });
+      });
+
+      if (skipEl) skipEl.addEventListener('click', function () {
+        var head = DM.head();
+        if (!head) return;
+        DM.expire(head.id).then(function (res) {
+          renderAll(res.next, DM.pending());
+        }).catch(function () {
+          DM.refresh().then(function () { renderAll(DM.head(), DM.pending()); });
+        });
+      });
+    });
+
+    DM.start({
+      onChange: renderAll,
+      onError: function () { /* SSE retente seul */ },
+    });
+  }
+
+  // Active le bouton « Envoyer » d'un deck dès qu'une piste exploitable y est
+  // chargée (le message ne transporte qu'une référence, pas l'audio).
+  function syncMessageSendButton(deck) {
+    var btn = document.querySelector('.deck-msg-send[data-deck="' + deck + '"]');
+    if (!btn) return;
+    var hasTrack = !!(state.videoIds[deck] || state.localFiles[deck]);
+    btn.disabled = !hasTrack;
+  }
+
+  // Charge la piste d'un message dans un deck, EN PAUSE, positionnée au cue.
+  function applyMessageToDeck(deck, message) {
+    var track = message && message.track;
+    if (!track || !track.id) return;
+    var info = {
+      provider: track.provider,
+      title: track.title,
+      url: track.url,
+      duration: track.duration,
+    };
+    var id = track.provider === 'soundcloud' ? (track.url || track.id) : track.id;
+    onSearchSelect(deck, id, info, { cueAt: message.cueAt });
+    clearCueReadyBanner(deck);
+  }
+
+  // ===== Messages DJ — envoi depuis un deck =====
+  var msgSendDeck = null;
+
+  function wireMessageSendButtons() {
+    var DM = window.DeckMessages;
+    var modal = document.getElementById('msg-send-modal');
+    if (!modal) return;
+
+    var trackEl = document.getElementById('msg-send-track');
+    var slider = document.getElementById('msg-cue-slider');
+    var valueEl = document.getElementById('msg-cue-value');
+    var durEl = document.getElementById('msg-cue-duration');
+    var statusEl = document.getElementById('msg-send-status');
+    var confirmBtn = document.getElementById('msg-send-confirm');
+    var durLabel = '';
+
+    function currentCue() {
+      return Math.max(0, Number(slider.value) || 0);
+    }
+    function syncReadout() {
+      valueEl.textContent = formatTime(currentCue());
+      durEl.textContent = durLabel;
+    }
+
+    // Ouvre/réouvre la modale avec une durée exploitable. Appelée une fois avec
+    // la durée locale (souvent 0 en Piped quand l'audio n'est pas décodé), puis
+    // une seconde fois avec la durée renvoyée par le backend.
+    function openSendModalWith(deck, durationSec, currentSec) {
+      var dur = Math.max(1, Math.round(Number(durationSec) || 0));
+      slider.max = String(dur);
+      durLabel = dur > 1 ? '/ ' + formatTime(dur) : '';
+      slider.value = String(currentSec > 3 ? Math.min(dur - 1, Math.round(currentSec)) : 0);
+      syncReadout();
+      statusEl.hidden = true;
+      modal.hidden = false;
+    }
+
+    function closeModal() {
+      modal.hidden = true;
+      msgSendDeck = null;
+      statusEl.hidden = true;
+      statusEl.textContent = '';
+    }
+    modal.querySelectorAll('[data-close-modal="msg-send"]').forEach(function (el) {
+      el.addEventListener('click', closeModal);
+    });
+
+    ['A', 'B'].forEach(function (deck) {
+      var btn = document.querySelector('.deck-msg-send[data-deck="' + deck + '"]');
+      if (!btn) return;
+      btn.addEventListener('click', function () {
+        if (!DM || !DM.isEnabled()) {
+          showDeckError(deck, 'Messagerie indisponible : serveur local requis.');
+          return;
+        }
+        var info = state.videoInfo[deck];
+        if (!state.videoIds[deck] && !state.localFiles[deck]) {
+          showDeckError(deck, 'Chargez d’abord une piste dans cette voie.');
+          return;
+        }
+        msgSendDeck = deck;
+        var player = state.players[deck];
+        var dur = 0;
+        if (player && typeof player.getDuration === 'function') dur = Number(player.getDuration()) || 0;
+        if (!dur && info && Number(info.duration) > 0) dur = Number(info.duration);
+        var pos = 0;
+        if (player && typeof player.getCurrentTime === 'function') pos = Number(player.getCurrentTime()) || 0;
+        trackEl.textContent = (info && info.title ? info.title : 'Piste en cours de la voie ' + deck);
+        openSendModalWith(deck, dur, pos);
+
+        // Durée inconnue (fichier pas encore décodé, ou piste chargée par URL
+        // collée sans métadonnées) : on la demande au backend plutôt que
+        // d'afficher un slider inutilisable. `/api/video-info` ne la fournit
+        // pas — `/api/meta` oui.
+        if (dur <= 0 && state.videoIds[deck] && (!info || info.provider !== 'soundcloud')
+            && window.LocalAPI && window.LocalAPI.available()) {
+          window.LocalAPI.fetch('/api/meta/' + encodeURIComponent(state.videoIds[deck]))
+            .then(function (res) { return res.ok ? res.json() : null; })
+            .then(function (data) {
+              var fetched = data && Number(data.duration);
+              if (msgSendDeck === deck && fetched > 0) openSendModalWith(deck, fetched, pos);
+            })
+            .catch(function () { /* slider reste au pas 1 s */ });
+        }
+      });
+    });
+
+    slider.addEventListener('input', syncReadout);
+    modal.querySelectorAll('[data-cue-step]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        var step = Number(el.dataset.cueStep) || 0;
+        slider.value = String(Math.min(Number(slider.max), Math.max(0, currentCue() + step)));
+        syncReadout();
+      });
+    });
+    modal.querySelectorAll('[data-cue-start]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        slider.value = '0';
+        syncReadout();
+      });
+    });
+
+    confirmBtn.addEventListener('click', function () {
+      if (!msgSendDeck || !DM) return;
+      var info = state.videoInfo[msgSendDeck] && state.videoInfo[msgSendDeck];
+      // Piste chargée par URL collée : `videoInfo` reste null, mais le bandeau
+      // « en cours » affiche déjà le titre — c'est la source de repli.
+      var npTitleEl = document.querySelector('.deck-nowplaying[data-deck="' + msgSendDeck + '"] .np-title');
+      var fallbackTitle = npTitleEl && npTitleEl.textContent !== '—' ? npTitleEl.textContent.trim() : '';
+      var track = {
+        provider: info && info.provider === 'soundcloud' ? 'soundcloud' : 'youtube',
+        id: state.videoIds[msgSendDeck] || '',
+        url: (info && info.url) || '',
+        title: (info && info.title) || fallbackTitle || 'Piste ' + msgSendDeck,
+        duration: Number(slider.max) || null,
+      };
+      if (!track.id) {
+        statusEl.textContent = 'Piste sans identifiant exploitable.';
+        statusEl.hidden = false;
+        return;
+      }
+      confirmBtn.disabled = true;
+      DM.send({ track: track, cueAt: currentCue() }).then(function () {
+        confirmBtn.disabled = false;
+        closeModal();
+      }).catch(function (err) {
+        confirmBtn.disabled = false;
+        statusEl.textContent = (err && err.message) ? err.message : 'Envoi impossible.';
+        statusEl.hidden = false;
+      });
+    });
+  }
+
   // ===== Modal Paramètres (clé API) =====
 
   function initSettingsModal() {
@@ -2234,6 +2542,8 @@
     wireDeckCueLoop('B');
     wireSearch('A');
     wireSearch('B');
+    initDeckMessages();
+    wireMessageSendButtons();
     initSettingsModal();
     initStepControls();
     initAutoXf();

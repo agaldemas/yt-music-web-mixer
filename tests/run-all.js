@@ -24,6 +24,7 @@ const TESTS = [
   'test_now_playing.js',
   'test_local_save.js',
   'test_loop_export.js',
+  'test_messages.js',
 ];
 let failed = 0;
 for (const file of TESTS) {

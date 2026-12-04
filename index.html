@@ -35,6 +35,41 @@
   </div>
 
   <!-- Modal Paramètres (clé API YouTube) -->
+  <div id="msg-send-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="msg-send-title">
+    <div class="modal-backdrop" data-close-modal="msg-send"></div>
+    <div class="modal-content" role="document">
+      <header class="modal-header">
+        <h2 id="msg-send-title">📨 Envoyer la piste</h2>
+        <button class="modal-close" type="button" data-close-modal="msg-send" aria-label="Fermer">✕</button>
+      </header>
+
+      <section class="modal-section">
+        <p class="modal-hint" id="msg-send-track">—</p>
+        <label for="msg-cue-slider" class="modal-label">Point de départ</label>
+        <input id="msg-cue-slider" class="modal-input msg-cue-slider" type="range" min="0" max="100" step="1" value="0" />
+        <div class="msg-cue-readout">
+          <strong id="msg-cue-value">0:00</strong>
+          <span id="msg-cue-duration" class="msg-cue-duration"></span>
+        </div>
+        <div class="msg-cue-actions">
+          <button type="button" class="msg-cue-btn" data-cue-step="-5">−5 s</button>
+          <button type="button" class="msg-cue-btn" data-cue-step="5">+5 s</button>
+          <button type="button" class="msg-cue-btn" data-cue-start="1">Début</button>
+        </div>
+        <p class="modal-hint">
+          La piste arrivera <strong>en pause</strong> à cette position : l'utilisateur
+          appuie sur play quand il veut.
+        </p>
+        <p class="modal-hint" id="msg-send-status" role="status" hidden></p>
+      </section>
+
+      <footer class="modal-footer">
+        <button id="msg-send-cancel" class="modal-btn" type="button" data-close-modal="msg-send">Annuler</button>
+        <button id="msg-send-confirm" class="modal-btn modal-btn-primary" type="button">Envoyer</button>
+      </footer>
+    </div>
+  </div>
+
   <div id="settings-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="modal-backdrop" data-close-modal="settings"></div>
     <div class="modal-content" role="document">
@@ -174,6 +209,15 @@
         <button class="search-mode-btn" type="button" data-deck="A" aria-pressed="false" hidden>⚪ YouTube API</button>
       </div>
 
+      <div class="deck-msg-bar" data-deck="A" hidden>
+        <button class="deck-msg-btn" type="button" data-deck="A" hidden>
+          <span class="deck-msg-title"></span>
+          <span class="deck-msg-cue"></span>
+        </button>
+        <span class="deck-msg-count" data-deck="A" hidden></span>
+        <button class="deck-msg-skip" type="button" data-deck="A" title="Passer ce message" hidden>Passer</button>
+      </div>
+
       <div class="deck-results" data-deck="A" aria-live="polite">
         <!-- Résultats de recherche injectés ici -->
       </div>
@@ -191,6 +235,7 @@
       <div class="deck-local-row">
         <button id="deck-load-local-a" class="deck-local-btn" type="button" title="Ouvrir un fichier audio local (MP3, WAV, M4A…)">📁 Load local</button>
         <button id="deck-save-local-a" class="deck-local-btn" type="button" title="Sauvegarder le morceau en cours sur le disque" disabled>💾 Save local</button>
+        <button class="deck-local-btn deck-msg-send" type="button" data-deck="A" title="Envoyer la piste en cours aux autres fenêtres, au point de cue actuel" disabled>📨 Envoyer</button>
       </div>
 
       <div class="deck-player">
@@ -314,6 +359,15 @@
         <button class="search-mode-btn" type="button" data-deck="B" aria-pressed="false" hidden>⚪ YouTube API</button>
       </div>
 
+      <div class="deck-msg-bar" data-deck="B" hidden>
+        <button class="deck-msg-btn" type="button" data-deck="B" hidden>
+          <span class="deck-msg-title"></span>
+          <span class="deck-msg-cue"></span>
+        </button>
+        <span class="deck-msg-count" data-deck="B" hidden></span>
+        <button class="deck-msg-skip" type="button" data-deck="B" title="Passer ce message" hidden>Passer</button>
+      </div>
+
       <div class="deck-results" data-deck="B" aria-live="polite">
         <!-- Résultats de recherche injectés ici -->
       </div>
@@ -331,6 +385,7 @@
       <div class="deck-local-row">
         <button id="deck-load-local-b" class="deck-local-btn" type="button" title="Ouvrir un fichier audio local (MP3, WAV, M4A…)">📁 Load local</button>
         <button id="deck-save-local-b" class="deck-local-btn" type="button" title="Sauvegarder le morceau en cours sur le disque" disabled>💾 Save local</button>
+        <button class="deck-local-btn deck-msg-send" type="button" data-deck="B" title="Envoyer la piste en cours aux autres fenêtres, au point de cue actuel" disabled>📨 Envoyer</button>
       </div>
 
       <div class="deck-player">
@@ -485,6 +540,7 @@
   <!-- Scripts (classiques pour compat file://) -->
   <script src="js/config.js"></script>
   <script src="js/local-api.js"></script>
+  <script src="js/deck-messages.js"></script>
   <script src="js/youtube.js"></script>
   <script src="js/soundcloud.js"></script>
   <script src="js/search.js"></script>
