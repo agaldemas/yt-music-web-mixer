@@ -79,6 +79,10 @@ const limits = {
   maxTrackDurationSec: Math.max(60, Number(process.env.MAX_TRACK_DURATION_SEC) || 14400), // 4 h
   ytdlpBinTimeoutMs: Math.max(10000, Number(process.env.YTDLP_BIN_TIMEOUT_MS) || 600000), // 10 min
   scratchMaxDurationSec: Math.max(60, Number(process.env.SCRATCH_MAX_DURATION_SEC) || 600), // 10 min
+  // Dossier musique servi en lecture seule (GET /api/library/file). Vide =
+  // détection automatique parmi les volumes montés (playlist.json, puis
+  // présence d'audio) — voir server/library.js.
+  musicRoot: process.env.MUSIC_ROOT || '',
 };
 
 // Disponibilité réelle des binaires : null = pas encore sondé, puis

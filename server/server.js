@@ -63,6 +63,7 @@ const registerYoutube = require('./routes/youtube');
 const registerSoundcloud = require('./routes/soundcloud');
 const registerAudio = require('./routes/audio');
 const registerQueue = require('./routes/queue');
+const registerLibrary = require('./routes/library');
 const registerStatic = require('./routes/static');
 
 const { PORT, HOST, YTDLP_BIN, YTDLP_VERSION_TIMEOUT_MS, FFMPEG_TIMEOUT_MS, YTDLP_COOKIES_BROWSER, limits, caps } = config;
@@ -84,7 +85,7 @@ function createApp() {
 
   // Messages DJ : store et flux SSE propres à CETTE application, pour que
   // deux instances créées dans les tests ne partagent pas la même file.
-  const ctx = { msgStore: createMessageStore(), msgStreams: new Set() };
+  const ctx = { msgStore: createMessageStore(), msgStreams: new Set(), settings: { musicRoot: limits.musicRoot || '' } };
 
   app.use(restrictToPrivateNetwork);
   app.use('/api', requireLocalToken);
@@ -97,6 +98,7 @@ function createApp() {
   registerSoundcloud(app, ctx);
   registerAudio(app, ctx);
   registerQueue(app, ctx);
+  registerLibrary(app, ctx);
 
   // Le routeur statique porte la liste blanche ET le 404 final : il est
   // monté en dernier, sinon il avalerait les routes API.

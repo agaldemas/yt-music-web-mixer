@@ -22,6 +22,53 @@ const path = require('path');
 
 const MAX_ENTRIES = 5000; // garde-fou mémoire, pas une limite d'usage
 
+// Sources acceptées dans une playlist : YouTube, SoundCloud, fichier local.
+// Un `src` inconnu fait rejeter la ligne (et non vider toute la liste).
+const SRC_KINDS = ['yt', 'sc', 'local'];
+
+// Chemin relatif au dossier de la playlist : jamais absolu, jamais remontant.
+// Renvoie '' si le chemin est suspect, l'appelant décide alors de rejeter.
+function normalizePath(raw) {
+  const p = typeof raw === 'string' ? raw.trim() : '';
+  if (!p || p.length > 500) return '';
+  if (p.startsWith('/') || p.startsWith('\\') || p.includes('..')) return '';
+  if (/[\u0000-\u001f]/.test(p)) return '';
+  return p;
+}
+
+// Champs communs à `load()` et `add()`, pour qu'un fichier relu après
+// redémarrage soit identique à ce que la session courante vient d'écrire.
+function pickFields(row) {
+  const src = SRC_KINDS.includes(row.src) ? row.src : 'yt';
+  const path = normalizePath(row.path);
+  const id = src === 'local'
+    ? (path || '')
+    : (typeof row.id === 'string' ? row.id.trim() : '');
+  if (!id) return null;
+  if (src === 'local' && !path) return null;
+  return {
+    id: id,
+    src: src,
+    addedAt: Number(row.addedAt) || Date.now(),
+    // Métadonnées fournies par le client à l'ajout : SoundCloud n'a pas
+    // de cache disque côté serveur, et un titre déjà connu du client
+    // n'a aucune raison d'être redemandé au réseau.
+    title: typeof row.title === 'string' ? row.title : '',
+    uploader: typeof row.uploader === 'string' ? row.uploader : '',
+    duration: Number(row.duration) || 0,
+    thumbnailUrl: typeof row.thumbnailUrl === 'string' ? row.thumbnailUrl : '',
+    // Provenance enregistrée pour toutes les sources : chemin relatif dans
+    // le dossier de la playlist, lien web d'origine, taille du fichier local.
+    path: path,
+    url: typeof row.url === 'string' ? row.url.slice(0, 500) : '',
+    size: Number(row.size) > 0 ? Number(row.size) : 0,
+    // Position de départ souhaitée dans le morceau (entrée de playlist).
+    // Absente des anciens fichiers : 0:00, jamais une ligne cassée.
+    cueAt: Number.isFinite(Number(row.cueAt)) && Number(row.cueAt) >= 0 ? Number(row.cueAt) : 0,
+    cueEndAt: Number.isFinite(Number(row.cueEndAt)) && Number(row.cueEndAt) > 0 ? Number(row.cueEndAt) : 0,
+  };
+}
+
 function createQueueStore(options) {
   const opts = options || {};
   const file = opts.file;
@@ -36,24 +83,9 @@ function createQueueStore(options) {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
       const rows = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.entries) ? raw.entries : []);
       entries = rows
-        .filter((row) => row && typeof row.id === 'string' && (row.src === 'yt' || row.src === 'sc'))
-        .slice(0, MAX_ENTRIES)
-        .map((row) => ({
-          id: row.id,
-          src: row.src,
-          addedAt: Number(row.addedAt) || Date.now(),
-          // Métadonnées fournies par le client à l'ajout : SoundCloud n'a pas
-          // de cache disque côté serveur, et un titre déjà connu du client
-          // n'a aucune raison d'être redemandé au réseau.
-          title: typeof row.title === 'string' ? row.title : '',
-          uploader: typeof row.uploader === 'string' ? row.uploader : '',
-          duration: Number(row.duration) || 0,
-          thumbnailUrl: typeof row.thumbnailUrl === 'string' ? row.thumbnailUrl : '',
-          // Position de départ souhaitée dans le morceau (entrée de playlist).
-          // Absente des anciens fichiers : 0:00, jamais une ligne cassée.
-          cueAt: Number.isFinite(Number(row.cueAt)) && Number(row.cueAt) >= 0 ? Number(row.cueAt) : 0,
-          cueEndAt: Number.isFinite(Number(row.cueEndAt)) && Number(row.cueEndAt) > 0 ? Number(row.cueEndAt) : 0,
-        }));
+        .map(pickFields)
+        .filter(Boolean)
+        .slice(0, MAX_ENTRIES);
     } catch (_) {
       // Fichier absent ou illisible : on repart d'une playlist vide, jamais
       // d'une erreur au démarrage — une playlist corrompue ne doit pas
@@ -98,21 +130,12 @@ function createQueueStore(options) {
     const skipped = [];
     for (const item of items || []) {
       if (entries.length >= MAX_ENTRIES) { skipped.push({ id: item.id, src: item.src, reason: 'full' }); continue; }
-      if (!allowDuplicates && find(item.id, item.src) !== -1) {
-        skipped.push({ id: item.id, src: item.src, reason: 'duplicate' });
+      const entry = pickFields(item);
+      if (!entry) { skipped.push({ id: item.id, src: item.src, reason: 'invalid' }); continue; }
+      if (!allowDuplicates && find(entry.id, entry.src) !== -1) {
+        skipped.push({ id: entry.id, src: entry.src, reason: 'duplicate' });
         continue;
       }
-      const entry = {
-        id: item.id,
-        src: item.src,
-        addedAt: Date.now(),
-        title: typeof item.title === 'string' ? item.title : '',
-        uploader: typeof item.uploader === 'string' ? item.uploader : '',
-        duration: Number(item.duration) || 0,
-        thumbnailUrl: typeof item.thumbnailUrl === 'string' ? item.thumbnailUrl : '',
-        cueAt: Number.isFinite(Number(item.cueAt)) && Number(item.cueAt) >= 0 ? Number(item.cueAt) : 0,
-        cueEndAt: Number.isFinite(Number(item.cueEndAt)) && Number(item.cueEndAt) > 0 ? Number(item.cueEndAt) : 0,
-      };
       entries.push(entry);
       added.push({ index: entries.length - 1, id: entry.id, src: entry.src, addedAt: entry.addedAt });
     }

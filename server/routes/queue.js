@@ -40,10 +40,18 @@ function normalizeItem(raw) {
     uploader: typeof raw.uploader === 'string' ? raw.uploader.slice(0, 200) : '',
     duration: Number(raw.duration) || 0,
     thumbnailUrl: typeof raw.thumbnailUrl === 'string' ? raw.thumbnailUrl.slice(0, 500) : '',
+    // Provenance : chemin relatif (fichier local), lien web, taille.
+    url: typeof raw.url === 'string' ? raw.url.slice(0, 500) : '',
     cueAt: Number.isFinite(Number(raw.cueAt)) && Number(raw.cueAt) >= 0 ? Number(raw.cueAt) : 0,
     // Fin programmée de l'extrait (0 = jusqu'à la fin du morceau).
     cueEndAt: Number.isFinite(Number(raw.cueEndAt)) && Number(raw.cueEndAt) > 0 ? Number(raw.cueEndAt) : 0,
   };
+  // MP3 d'un dossier : l'identité est le chemin relatif, validé par le store.
+  if (src === 'local') {
+    const path = typeof raw.path === 'string' ? raw.path.trim() : id;
+    if (!path) return null;
+    return Object.assign({ id: path, src: 'local', path, size: Number(raw.size) > 0 ? Number(raw.size) : 0 }, extra);
+  }
   if (src === 'yt' && RE_VIDEOID.test(id)) return Object.assign({ id, src }, extra);
   if (src === 'sc' && RE_SOUND_CLOUD_ID.test(id)) return Object.assign({ id, src }, extra);
   return null;
@@ -66,20 +74,25 @@ function parseItems(body) {
 }
 
 function describe(entry) {
+  const isLocal = entry.src === 'local';
   const key = entry.src === 'sc' ? 'sc.' + entry.id : entry.id;
   // Cache disque d'abord (frais, enrichi), puis ce que le client avait fourni
   // à l'ajout : la page de gestion n'affiche jamais une ligne vide.
   const meta = entry.src === 'yt' ? (readMetaCache(entry.id) || {}) : {};
-  const state = progress.getProgress(key);
-  const cached = hasCached(key);
+  const state = isLocal ? null : progress.getProgress(key);
+  const cached = isLocal ? false : hasCached(key);
   return {
     index: entry.index,
     id: entry.id,
     src: entry.src,
     addedAt: entry.addedAt,
-    title: meta.title || entry.title || '',
+    title: meta.title || entry.title || (isLocal ? path.basename(entry.path) : ''),
     uploader: meta.uploader || entry.uploader || '',
     duration: Number(meta.duration) || entry.duration || 0,
+    // Provenance de chaque morceau, quelle que soit son origine.
+    path: entry.path || '',
+    url: entry.url || '',
+    size: entry.size || 0,
     cueAt: Number(entry.cueAt) || 0,
     cueEndAt: Number(entry.cueEndAt) || 0,
     thumbnailUrl: meta.thumbnailUrl || entry.thumbnailUrl
@@ -88,12 +101,12 @@ function describe(entry) {
     uploadDate: meta.uploadDate || '',
     // `resolved` faux : métadonnées pas encore en cache, le préchargement
     // les récupère en arrière-plan — la page les verra à la requête suivante.
-    resolved: !!(meta.title || entry.title),
+    resolved: isLocal ? true : !!(meta.title || entry.title),
     cached,
-    ready: cached,
-    status: cached ? 'cached' : (state ? 'downloading' : 'queued'),
+    ready: isLocal || cached,
+    status: isLocal ? 'local' : (cached ? 'cached' : (state ? 'downloading' : 'queued')),
     progress: state || null,
-    file: cached ? path.basename(cachePathFor(key)) : '',
+    file: isLocal ? entry.path : (cached ? path.basename(cachePathFor(key)) : ''),
   };
 }
 

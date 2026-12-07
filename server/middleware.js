@@ -47,10 +47,11 @@ function restrictToPrivateNetwork(req, res, next) {
 
 // Backend same-origin, protégé par un jeton de session gardé en mémoire.
 function requireLocalToken(req, res, next) {
-  // Le flux SSE ne peut pas porter d'en-tête (contrainte EventSource) :
-  // il se protège lui-même via ?t=<jeton>, comparé dans sa route.
+  // Le flux SSE ne peut pas porter d'en-tête (contrainte EventSource) : il se
+  // protège lui-même via ?t=<jeton>, comparé dans sa route. Idem pour
+  // /api/library/file, chargé par un élément <audio>.
   if (req.path === '/health' || req.path === '/ready' || req.path === '/session'
-      || req.path === '/msg/events') return next();
+      || req.path === '/msg/events' || req.path === '/library/file') return next();
   if (req.get('X-Local-Token') !== LOCAL_TOKEN) {
     return res.status(403).json({ error: 'Accès local non autorisé.', code: 'local-auth-required' });
   }

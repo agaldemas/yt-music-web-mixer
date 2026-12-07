@@ -55,6 +55,7 @@ module.exports = function register(app) {
       maxTrackDurationSec: limits.maxTrackDurationSec,
       ytdlpBinTimeoutMs: limits.ytdlpBinTimeoutMs,
       scratchMaxDurationSec: limits.scratchMaxDurationSec,
+      musicRoot: limits.musicRoot || '',
       cookiesBrowser: YTDLP_COOKIES_BROWSER,
     });
   });
@@ -70,11 +71,17 @@ module.exports = function register(app) {
     if (typeof body.scratchMaxDurationSec === 'number') {
       limits.scratchMaxDurationSec = Math.max(60, Math.min(7200, body.scratchMaxDurationSec));
     }
+    // Dossier musique (lecture seule). Chaîne vide = retour à la détection
+    // automatique parmi les volumes montés (voir server/library.js).
+    if (typeof body.musicRoot === 'string') {
+      limits.musicRoot = body.musicRoot.trim().slice(0, 500);
+    }
     res.json({
       ok: true,
       maxTrackDurationSec: limits.maxTrackDurationSec,
       ytdlpBinTimeoutMs: limits.ytdlpBinTimeoutMs,
       scratchMaxDurationSec: limits.scratchMaxDurationSec,
+      musicRoot: limits.musicRoot || '',
     });
   });
 };
