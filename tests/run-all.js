@@ -29,6 +29,7 @@ const TESTS = [
   'test_queue_panel.js',
   'test_folder_library.js',
   'test_library.js',
+  'test_playlist_mix.js',
 ];
 let failed = 0;
 for (const file of TESTS) {

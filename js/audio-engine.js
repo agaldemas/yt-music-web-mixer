@@ -370,6 +370,44 @@
     if (chains.B) applyDeckGain('B', deckGainFromP(crossfadeP, 'B'));
   }
 
+  // Crossfade programmé sur `seconds` (mix automatique de la playlist) :
+  // courbe equal-power échantillonnée, écrite directement dans les deux
+  // deckGain. À utiliser AU LIEU de applyCrossfade pendant un fondu : un
+  // setTargetAtTime en cours serait écrasé par la courbe, et inversement.
+  function rampCrossfade(toP, seconds) {
+    const target = Math.max(0, Math.min(1, Number(toP) || 0));
+    const dur = Number(seconds);
+    if (!ctx || !(dur > 0)) {
+      applyCrossfade(target);
+      return target;
+    }
+    const from = crossfadeP;
+    const POINTS = 64;
+    const now = ctx.currentTime;
+    ['A', 'B'].forEach(function (deckId) {
+      const chain = chains[deckId];
+      if (!chain) return;
+      const param = chain.deckGain.gain;
+      const curve = new Float32Array(POINTS);
+      for (let i = 0; i < POINTS; i += 1) {
+        const p = from + (target - from) * (i / (POINTS - 1));
+        curve[i] = deckGainFromP(p, deckId);
+      }
+      try { param.cancelScheduledValues(now); } catch (_) { /* ignore */ }
+      // Ancre la valeur de départ : sans ça un setTargetAtTime lancé plus tôt
+      // reste planifié et la courbe qui suit produit une discontinuité.
+      try { param.setValueAtTime(curve[0], now); } catch (_) { /* ignore */ }
+      try {
+        param.setValueCurveAtTime(curve, now, dur);
+      } catch (_) {
+        // Repli sans courbe : rampe linéaire vers le gain d'arrivée.
+        try { param.linearRampToValueAtTime(curve[curve.length - 1], now + dur); } catch (_) { /* ignore */ }
+      }
+    });
+    crossfadeP = target;
+    return target;
+  }
+
   // ===== Master volume =====
 
   // Applique le volume master v ∈ [0..100]. Multiplicatif (gain = v/100).
@@ -1260,6 +1298,7 @@ function makeDistortionCurve(amount) {
     createDeckChain: createDeckChain,
     destroyDeckChain: destroyDeckChain,
     applyCrossfade: applyCrossfade,
+    rampCrossfade: rampCrossfade,
     applyMasterVolume: applyMasterVolume,
     setEQ: setEQ,
     setDeckTrim: setDeckTrim,

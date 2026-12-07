@@ -110,6 +110,25 @@
     return autoXf;
   }
 
+  // Positionne le crossfader par programme (mix automatique de la playlist).
+  // `opts.apply === false` : met à jour la valeur et l'affichage SANS toucher
+  // aux gains — indispensable quand une courbe est déjà planifiée dans le
+  // graphe, sinon applyVolumes() l'écraserait par un setTargetAtTime.
+  function setCrossfade(p, opts) {
+    var v = Math.max(0, Math.min(100, Math.round(Number(p) || 0)));
+    stopStepping();
+    crossfade = v;
+    appliedCrossfade = v;
+    var xf = document.getElementById('crossfade');
+    if (xf && String(xf.value) !== String(v)) xf.value = String(v);
+    var valA = document.getElementById('xf-value-a');
+    var valB = document.getElementById('xf-value-b');
+    if (valA) valA.textContent = 100 - v;
+    if (valB) valB.textContent = v;
+    if (!(opts && opts.apply === false)) applyVolumes();
+    return v;
+  }
+
   // Lance le crossfade progressif de appliedCrossfade vers crossfade par paliers.
   //
   // Règles d'application de la cible du slider :
@@ -310,6 +329,7 @@
     setStepOptions: setStepOptions,
     setAutoXf: setAutoXf,
     isAutoXf: isAutoXf,
+    setCrossfade: setCrossfade,
     setMode: setMode,
     getMode: getMode,
     isPipedMode: isPipedMode,

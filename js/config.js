@@ -31,6 +31,8 @@ window.YT_CONFIG = {
     VOICEOVER_EFFECT: 'voiceoverEffect',
     VOICEOVER_PITCH: 'voiceoverPitch',
     VOICEOVER_DISTORTION: 'voiceoverDistortion',
+    // Mix automatique de la playlist : durée du crossfade en secondes.
+    PLAYLIST_MIX_FADE_SEC: 'playlistMixFadeSec',
   },
   // Vidéos de test chargées au démarrage (cue, sans lecture auto)
   TEST_VIDEO_A: 'lfmxnzJAbl8',
@@ -49,6 +51,12 @@ window.YT_CONFIG = {
   // cible par paliers (stepPercent / stepIntervalMs) au lieu d'un saut
   // instantané. Applicable dans les deux modes (Piped + IFrame).
   AUTO_XF_DEFAULT: false,
+  // Mix automatique de la playlist (tâche 28) : durée du fondu enchaîné entre
+  // deux morceaux, en secondes. Bornes volontairement étroites : en dessous de
+  // 1 s c'est un saut, au-delà de 15 s le mix n'enchaîne plus.
+  PLAYLIST_MIX_FADE_SEC_DEFAULT: 4,
+  PLAYLIST_MIX_FADE_SEC_MIN: 1,
+  PLAYLIST_MIX_FADE_SEC_MAX: 15,
   // Timeout de chargement de l'API IFrame (ms)
   API_LOAD_TIMEOUT_MS: 10000,
   // Pitch / tempo (phase 7) : plage du slider en % autour de 0.

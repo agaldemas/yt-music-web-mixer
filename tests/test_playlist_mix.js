@@ -1,0 +1,352 @@
+// tests/test_playlist_mix.js — Mix autonome de la playlist (js/playlist-mix.js).
+//
+// Vérifie la machine à états sans navigateur ni audio réel : snapshot figé,
+// alternance A → B → A, fondu déclenché à `fin − fadeSec`, préchargement de la
+// piste suivante, entrée cassée sautée, interruption par changement de piste,
+// arrêt qui annule la courbe.
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.resolve(__dirname, '..');
+let failures = 0;
+function ok(cond, label) {
+  if (cond) { console.log('OK   : ' + label); return; }
+  failures += 1;
+  console.log('FAIL : ' + label);
+}
+
+const realSetTimeout = setTimeout;
+const sleep = (ms) => new Promise((r) => realSetTimeout(r, ms));
+
+function makePlayer() {
+  return {
+    cur: 0,
+    dur: 0,
+    status: 0,
+    playVideo() { this.status = 1; return Promise.resolve(); },
+    pauseVideo() { this.status = 2; },
+    getCurrentTime() { return this.cur; },
+    getDuration() { return this.dur; },
+    getPlayerState() { return this.status; },
+    seekTo(t) { this.cur = t; },
+  };
+}
+
+function setup(order) {
+  const win = {
+    console: console,
+    YT_CONFIG: {
+      STORAGE_KEYS: { PLAYLIST_MIX_FADE_SEC: 'playlistMixFadeSec' },
+      PLAYLIST_MIX_FADE_SEC_DEFAULT: 4,
+      PLAYLIST_MIX_FADE_SEC_MIN: 1,
+      PLAYLIST_MIX_FADE_SEC_MAX: 15,
+    },
+    localStorage: {
+      store: {},
+      getItem(k) { return Object.prototype.hasOwnProperty.call(this.store, k) ? this.store[k] : null; },
+      setItem(k, v) { this.store[k] = String(v); },
+    },
+  };
+  const players = { A: makePlayer(), B: makePlayer() };
+  const durations = {};
+  const calls = { ramp: [], crossfade: [], applied: 0, cue: [], local: [], paused: [] };
+
+  win.state = {
+    players: players,
+    resolvedMode: 'piped',
+    sourceKind: { A: 'youtube', B: 'youtube' },
+    videoIds: { A: '', B: '' },
+    localFiles: { A: null, B: null },
+    stopAt: { A: null, B: null },
+  };
+
+  win.QueuePanel = { items: () => order.map((e) => Object.assign({}, e)) };
+
+  win.YTMixerApp = {
+    switchResolvedMode() { return Promise.resolve(true); },
+    cueTrack(deck, track, cueAt) {
+      calls.cue.push({ deck, id: track.id, cueAt });
+      win.state.sourceKind[deck] = 'youtube';
+      win.state.videoIds[deck] = track.id;
+      win.state.localFiles[deck] = null;
+      const p = players[deck];
+      p.status = 2;
+      p.cur = Number(cueAt) || 0;
+      p.dur = durations[track.id] === undefined ? 200 : durations[track.id];
+      return Promise.resolve(true);
+    },
+    loadLocalFile(deck, file) {
+      calls.local.push({ deck, name: file.name });
+      win.state.sourceKind[deck] = 'local';
+      win.state.videoIds[deck] = '';
+      win.state.localFiles[deck] = file;
+      const p = players[deck];
+      p.status = 1;
+      p.cur = 0;
+      p.dur = 120;
+      return Promise.resolve(true);
+    },
+  };
+
+  win.AudioEngine = {
+    resume() {},
+    isScratchEngaged() { return setup.scratchEngaged || false; },
+    rampCrossfade(to, sec) { calls.ramp.push({ to, sec }); return to; },
+  };
+  win.YTMixer = {
+    setCrossfade(p) { calls.crossfade.push(p); return p; },
+    applyVolumes() { calls.applied += 1; },
+  };
+  win.FolderLibrary = {
+    hasFolder: () => !!setup.folder,
+    resolve: (p) => Promise.resolve(setup.folder ? { name: String(p).split('/').pop(), size: 10 } : null),
+  };
+  win.window = win;
+  // Les délais du fondu sont écrasés : 1 s devient ~5 ms dans les tests.
+  win.setTimeout = (fn, ms) => realSetTimeout(fn, Math.min(ms, 5));
+  win.clearTimeout = (id) => clearTimeout(id);
+  win.setInterval = () => 0;
+  win.clearInterval = () => {};
+
+  const sandbox = {
+    window: win, console: console, Promise: Promise, Object: Object, Number: Number,
+    String: String, Array: Array, Date: Date, Math: Math, JSON: JSON, isNaN: isNaN,
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/playlist-mix.js'), 'utf8'), sandbox);
+
+  return {
+    win,
+    players,
+    calls,
+    durations,
+    Mix: win.PlaylistMix,
+    pause(decks) { (decks || []).forEach((d) => players[d].pauseVideo()); },
+  };
+}
+
+function ytEntry(id, extra) {
+  return Object.assign({
+    id: id, src: 'yt', path: '', url: '', title: 'Piste ' + id,
+    duration: 200, cueAt: 0, cueEndAt: 0,
+  }, extra || {});
+}
+
+(async function () {
+  // --- Démarrage : A joue, B préchargée en pause -------------------------
+  {
+    const order = [ytEntry('AAAAAAAAAAA'), ytEntry('BBBBBBBBBBB'), ytEntry('CCCCCCCCCCC')];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t.Mix.setFadeSec(1);
+
+    const st = await t.Mix.start();
+    ok(st && st.running === true, 'start() lance le mix');
+    ok(st.total === 3 && st.index === 0 && st.deck === 'A', 'première piste sur A');
+    ok(t.players.A.status === 1, 'A joue');
+    ok(t.calls.crossfade[0] === 0, 'crossfader ramené à 0 (A audible)');
+    ok(t.calls.ramp.length === 0, 'aucun fondu au démarrage');
+    ok(t.players.B.status === 2 && t.calls.cue.some((c) => c.deck === 'B' && c.id === 'BBBBBBBBBBB'),
+      'piste suivante préchargée en pause sur B');
+    ok(t.calls.cue[0].cueAt === 0, 'préchargement au cue');
+
+    // --- Fondu A → B -----------------------------------------------------
+    t.players.A.cur = 199.5; // fin - fadeSec
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.calls.ramp.length === 1 && t.calls.ramp[0].to === 1 && t.calls.ramp[0].sec === 1,
+      'rampCrossfade(1, 1 s) au bon moment');
+    ok(t.players.B.status === 1, 'B démarre pendant le fondu');
+    ok(t.calls.crossfade.indexOf(100) !== -1, 'slider crossfade à 100 (B)');
+    ok(t.players.A.status === 2, 'A mise en pause après le fondu');
+    const after = t.Mix.status();
+    ok(after.index === 1 && after.deck === 'B', 'le mix bascule sur B');
+    ok(t.calls.cue.some((c) => c.deck === 'A' && c.id === 'CCCCCCCCCCC'), 'piste d’après préchargée sur A');
+
+    // --- Un seul fondu par transition -----------------------------------
+    const ramps = t.calls.ramp.length;
+    t.players.B.cur = 199.9;
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.calls.ramp.length === ramps + 1, 'fondu suivant déclenché');
+    ok(t.Mix.status().deck === 'A', 'alternance B → A');
+
+    // --- Fin de playlist --------------------------------------------------
+    t.players.A.cur = 200; // fin réelle de la dernière entrée
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.Mix.isRunning() === false, 'dernière piste : arrêt sans fondu vers le vide');
+  }
+
+  // --- Entrée cassée sautée ---------------------------------------------
+  {
+    const order = [ytEntry('DDDDDDDDDDD'), ytEntry('EEEEEEEEEEE')];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 10 });
+    // La première entrée ne charge jamais de durée : elle doit être sautée.
+    t.win.YTMixerApp.cueTrack = function (deck, track, cueAt) {
+      t.win.state.videoIds[deck] = track.id;
+      t.players[deck].status = 2;
+      t.players[deck].dur = track.id === 'DDDDDDDDDDD' ? 0 : 150;
+      t.players[deck].cur = Number(cueAt) || 0;
+      return Promise.resolve(true);
+    };
+    const st = await t.Mix.start();
+    ok(st && st.running === true && st.index === 1, 'entrée sans durée sautée');
+    ok(st.skipped === 1, 'compteur d’entrées ignorées');
+  }
+
+  // --- Interruption par changement de piste ------------------------------
+  {
+    const order = [ytEntry('FFFFFFFFFAA'), ytEntry('FFFFFFFFFBB')];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    await t.Mix.start();
+    t.win.state.videoIds.A = 'ZZZZZZZZZZZ'; // l'utilisateur charge autre chose
+    t.Mix.tick();
+    ok(t.Mix.isRunning() === false, 'changement de piste sur la voie active arrête le mix');
+    ok(t.players.A.status === 2, 'voie active mise en pause');
+  }
+
+  // --- Arrêt manuel ------------------------------------------------------
+  {
+    const order = [ytEntry('GGGGGGGGGGG'), ytEntry('HHHHHHHHHHH')];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    await t.Mix.start();
+    t.players.A.cur = 199.9;
+    t.Mix.tick();
+    const st = t.Mix.stop();
+    await sleep(30);
+    ok(st.running === false && t.Mix.isRunning() === false, 'stop() arrête le mix');
+    ok(t.players.B.status !== 1, 'aucune voie ne continue après l’arrêt');
+  }
+
+  // --- Fichier local prioritaire ----------------------------------------
+  {
+    const order = [
+      { id: 'Sub/01.mp3', src: 'local', path: 'Sub/01.mp3', title: 'Local 1', duration: 0, cueAt: 0, cueEndAt: 0 },
+      { id: 'IIIIIIIIIII', src: 'yt', path: '', title: 'Distant', duration: 100, cueAt: 0, cueEndAt: 0 },
+    ];
+    setup.folder = true;
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    await t.Mix.start();
+    ok(t.calls.local.length >= 1 && t.calls.local[0].name === '01.mp3', 'MP3 du dossier joué en priorité');
+    ok(t.players.A.dur === 120, 'durée lue depuis le fichier local');
+    // Après adoption, la voie attend le nom du fichier pour la garde d'interruption.
+    t.Mix.tick();
+    ok(t.Mix.isRunning() === true, 'le mix continue avec un fichier local');
+    setup.folder = false;
+  }
+
+  // --- Snapshot : la playlist peut changer sans casser le mix -----------
+  {
+    const order = [ytEntry('JJJJJJJJJJJ'), ytEntry('KKKKKKKKKKK')];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    await t.Mix.start();
+    order.length = 0; // la popup se vide
+    t.players.A.cur = 199.9;
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.Mix.status().total === 2, 'snapshot conservé malgré une playlist vidée');
+    ok(t.players.B.status === 1, 'la piste suivante joue quand même');
+  }
+
+  // --- Cue de fin : bornes, seek et enchaînement immédiat ----------------
+  {
+    // Entrée bornée : 200 s de fichier, mais cue de fin à 60 s.
+    const order = [
+      ytEntry('LLLLLLLLLLL', { cueAt: 10, cueEndAt: 60 }),
+      ytEntry('MMMMMMMMMMM'),
+    ];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t.Mix.setFadeSec(4);
+    await t.Mix.start();
+    ok(t.Mix.status().running === true, 'entrée bornée : le mix démarre');
+
+    // Seek en arrière : le mix ne doit pas s'arrêter et ne doit rien déclencher.
+    t.players.A.cur = 20;
+    t.Mix.tick();
+    ok(t.Mix.isRunning() === true && t.calls.ramp.length === 0,
+      'seek en arrière : le mix continue, aucun fondu');
+
+    // Seuil normal : cue de fin 60 s, fondu de 4 s → déclenchement à 56 s.
+    t.players.A.cur = 57;
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.calls.ramp.length === 1 && t.calls.ramp[0].sec === 4,
+      'fondu déclenché à cueEnd − fadeSec, pas à la fin du fichier');
+    ok(t.Mix.status().deck === 'B', 'enchaînement sur l’autre voie');
+  }
+
+  {
+    // Seek au-delà du cue de fin : enchaînement immédiat, sans attendre la fin.
+    const order = [
+      ytEntry('NNNNNNNNNNN', { cueAt: 0, cueEndAt: 40 }),
+      ytEntry('OOOOOOOOOOO'),
+    ];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t.Mix.setFadeSec(4);
+    await t.Mix.start();
+    t.players.A.cur = 120; // bien après le cue de fin
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.calls.ramp.length === 1, 'cue dépassé : bascule immédiate');
+    ok(t.calls.ramp[0].sec > 0 && t.calls.ramp[0].sec <= 0.5,
+      'bascule immédiate mais avec un micro-fondu (pas de clic)');
+    ok(t.Mix.status().deck === 'B' && t.Mix.isRunning() === true,
+      'la suite de la liste continue');
+  }
+
+  {
+    // Fin de piste détectée par le lecteur (state 0) sans que le seuil n'ait
+    // été vu (onglet throttlé) : on enchaîne quand même.
+    const order = [ytEntry('PPPPPPPPPPP'), ytEntry('QQQQQQQQQQQ')];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    await t.Mix.start();
+    t.players.A.cur = 199;
+    t.players.A.status = 0; // ENDED
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.Mix.status().deck === 'B' && t.Mix.isRunning() === true,
+      'piste terminée sans seuil vu : enchaînement automatique');
+  }
+
+  {
+    // Préchargement lent : le mix ne s'arrête plus, il retente puis enchaîne.
+    const order = [ytEntry('RRRRRRRRRRR'), ytEntry('SSSSSSSSSSS')];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 10 });
+    let failPreload = true;
+    const orig = t.win.YTMixerApp.cueTrack;
+    t.win.YTMixerApp.cueTrack = function (deck, track, cueAt) {
+      const ok = orig.call(t.win.YTMixerApp, deck, track, cueAt);
+      if (failPreload && deck === 'B') { t.players.B.dur = 0; failPreload = false; }
+      return ok;
+    };
+    await t.Mix.start();
+    ok(t.Mix.status().running === true && t.players.A.status === 1, 'démarrage malgré une suivante indisponible');
+    // Au seuil de fondu, la voie entrante n'est pas prête : on ne s'arrête pas.
+    t.players.A.cur = 199.9;
+    t.Mix.tick();
+    ok(t.Mix.isRunning() === true, 'suivante non prête : le mix ne s’arrête pas');
+    // Le rechargement de la voie libre aboutit : l’enchaînement reprend.
+    await sleep(60);
+    t.Mix.tick();
+    await sleep(80);
+    ok(t.Mix.isRunning() === true, 'le mix reste vivant après la relance');
+    ok(t.players.B.status === 1 || t.Mix.status().deck === 'B',
+      'enchaînement réalisé dès que la suivante est prête');
+  }
+
+  if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }
+  console.log('Mix de playlist : toutes les assertions passent.');
+})().catch((err) => { console.error(err); process.exit(1); });
