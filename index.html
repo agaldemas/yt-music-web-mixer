@@ -11,6 +11,7 @@
   <header class="app-header">
     <h1>🎵 YT Music Web Mixer</h1>
     <div class="header-actions">
+      <button id="queue-open-btn" class="header-btn" type="button" title="Ouvrir la playlist" aria-haspopup="dialog" aria-controls="queue-modal">♫ Playlist<span id="queue-open-count" class="header-btn-count" hidden></span></button>
       <a href="sequencer.html" class="header-btn" title="Séquenceur de batterie" target="_blank">🥁 Séquenceur</a>
       <div class="player-mode-control">
         <button id="player-mode-btn" class="header-btn player-mode-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="player-mode-menu">YouTube ▾</button>
@@ -87,12 +88,17 @@
     <div class="modal-content" role="document">
       <header class="modal-header">
         <h2 id="queue-title">♫ Playlist</h2>
-        <button id="queue-save-json" class="queue-file-btn" type="button" title="Sauvegarder la playlist en JSON">⬇ JSON</button>
-        <button id="queue-load-json" class="queue-file-btn" type="button" title="Charger une playlist JSON (ajoute à la liste)">⬆ JSON</button>
+        <button id="queue-mix-toggle" class="queue-file-btn queue-mix-btn" type="button" aria-pressed="false" title="Jouer la playlist en alternant A et B, avec un fondu entre chaque morceau" aria-label="Lancer le mix automatique de la playlist">▶ Lancer le mix</button>
+        <button id="queue-folder-link" class="queue-file-btn" type="button" hidden title="Associer le dossier des MP3 (une seule fois, sans toucher à la playlist)" aria-label="Associer le dossier des MP3 à la playlist">📂 Associer le dossier</button>
+        <button id="queue-folder-json" class="queue-file-btn" type="button" title="Créer une playlist depuis un dossier de MP3 et enregistrer playlist.json dedans" aria-label="Créer une playlist depuis un dossier de MP3">📁 Depuis dossier</button>
+        <button id="queue-save-json" class="queue-file-btn" type="button" title="Sauvegarder la playlist en JSON" aria-label="Sauvegarder la playlist en JSON">⬇ Save</button>
+        <button id="queue-load-json" class="queue-file-btn" type="button" title="Charger une playlist JSON (ajoute à la liste)" aria-label="Charger une playlist JSON (ajoute à la liste)">⬆ Load</button>
+        <button id="queue-clear" class="queue-file-btn queue-clear-btn" type="button" title="Vider la playlist en un clic" aria-label="Vider la playlist">🗑 Clear</button>
         <input id="queue-load-input" type="file" accept=".json,application/json" hidden />
         <span id="queue-totals" class="queue-totals"></span>
         <button class="modal-close" type="button" data-close-modal="queue" aria-label="Fermer la playlist">✕</button>
       </header>
+      <div id="queue-mix-status" class="queue-mix-status" aria-live="polite"></div>
       <div id="queue-body" class="queue-body" aria-live="polite"></div>
     </div>
   </div>
@@ -180,6 +186,20 @@
           <div id="xf-step-status" class="modal-status" hidden></div>
         </section>
 
+        <section class="modal-section">
+          <h3 class="modal-subtitle">▶ Mix automatique de la playlist</h3>
+          <p class="modal-hint">
+            Enchaîne les morceaux de la playlist en alternant les voies A et B. La durée
+            ci-dessous est celle du fondu entre deux morceaux, en secondes.
+          </p>
+          <div class="modal-slider-head">
+            <label for="playlist-mix-fade" class="modal-label">Durée du fondu</label>
+            <input id="playlist-mix-fade" class="modal-num-input" type="number" min="1" max="15" step="1" value="4"
+              aria-label="Durée du fondu automatique de la playlist, en secondes" />
+            <span class="modal-slider-unit">s</span>
+          </div>
+        </section>
+
         <footer class="modal-footer">
           <button id="api-key-clear" class="modal-btn modal-btn-secondary" type="button">Supprimer la clé</button>
           <button id="api-key-save" class="modal-btn modal-btn-primary" type="button">Enregistrer</button>
@@ -233,7 +253,8 @@
       </div>
 
       <div class="deck-search-mode">
-        <button class="search-mode-btn" type="button" data-deck="A" aria-pressed="false" hidden>⚪ YouTube API</button>
+        <button class="search-mode-btn" type="button" data-deck="A" aria-pressed="false" hidden>YT ↔ SC</button>
+        <button class="search-piped-btn" type="button" data-deck="A" aria-pressed="false" hidden>⚪ YouTube API</button>
       </div>
 
       <div class="deck-msg-bar" data-deck="A" hidden>
@@ -387,7 +408,8 @@
       </div>
 
       <div class="deck-search-mode">
-        <button class="search-mode-btn" type="button" data-deck="B" aria-pressed="false" hidden>⚪ YouTube API</button>
+        <button class="search-mode-btn" type="button" data-deck="B" aria-pressed="false" hidden>YT ↔ SC</button>
+        <button class="search-piped-btn" type="button" data-deck="B" aria-pressed="false" hidden>⚪ YouTube API</button>
       </div>
 
       <div class="deck-msg-bar" data-deck="B" hidden>
@@ -577,6 +599,9 @@
   <script src="js/local-api.js"></script>
   <script src="js/deck-messages.js"></script>
   <script src="js/queue-panel.js"></script>
+  <script src="js/folder-library.js"></script>
+  <script src="js/music-library.js"></script>
+  <script src="js/playlist-mix.js"></script>
   <script src="js/youtube.js"></script>
   <script src="js/soundcloud.js"></script>
   <script src="js/search.js"></script>

@@ -23,7 +23,7 @@
     pendingRefresh: false,
     listeners: [],
   };
-  var els = { root: null, body: null, totals: null };
+  var els = { root: null, body: null, totals: null, openBtn: null, openCount: null };
 
   function api() { return window.LocalAPI; }
 
@@ -48,6 +48,10 @@
     }
     var badges = document.querySelectorAll('.deck-queue-badge');
     for (var j = 0; j < badges.length; j++) badges[j].textContent = String(state.count);
+    if (els.openCount) {
+      els.openCount.hidden = state.count <= 0;
+      els.openCount.textContent = String(state.count);
+    }
   }
 
   function apply(data) {
@@ -109,6 +113,13 @@
   }
 
   function statusLabel(item) {
+    if (item.src === 'local') {
+      var FL = window.FolderLibrary;
+      var known = !!(FL && typeof FL.hasFolder === 'function' && FL.hasFolder());
+      return known
+        ? { text: 'Dossier', cls: 'is-local' }
+        : { text: 'Dossier', cls: 'is-local is-missing' };
+    }
     if (item.cached) return { text: 'MP3', cls: 'is-cached' };
     var pct = item.progress && Number(item.progress.percent);
     if (Number.isFinite(pct)) return { text: '⬇ ' + Math.round(pct) + ' %', cls: 'is-downloading' };
@@ -119,6 +130,7 @@
   function buildRow(item, position) {
     var row = el('div', 'queue-row');
     row.dataset.index = String(item.index);
+    row.dataset.position = String(position);
 
     row.appendChild(el('span', 'queue-index', String(position + 1)));
 
@@ -140,7 +152,7 @@
 
     var main = el('span', 'queue-main');
     main.appendChild(el('span', 'queue-title', item.title || 'Titre indisponible'));
-    main.appendChild(el('span', 'queue-artist', item.uploader || '—'));
+    main.appendChild(el('span', 'queue-artist', item.uploader || (item.src === 'local' ? (item.path || '') : '—')));
     row.appendChild(main);
 
     row.appendChild(el('span', 'queue-duration', item.duration > 0 ? fmtTime(item.duration) : '—'));
@@ -179,13 +191,57 @@
     }
 
     // Aucune entrée : rien à afficher, pas de texte d'erreur ni d'état vide.
-    if (!state.items.length) return;
+    if (!state.items.length) { renderMixUi(); return; }
 
     var list = el('div', 'queue-list');
     for (var i = 0; i < state.items.length; i++) {
       list.appendChild(buildRow(state.items[i], i));
     }
     els.body.appendChild(list);
+    renderMixUi();
+  }
+
+  // ===== Mix automatique (js/playlist-mix.js) =====
+
+  function mix() { return window.PlaylistMix; }
+
+  // État du mix : un seul bouton marche/arrêt (aria-pressed), deux classes sur
+  // les lignes concernées, une ligne de texte. Aucun bouton par ligne.
+  function renderMixUi() {
+    var M = mix();
+    var st = M && typeof M.status === 'function' ? M.status() : null;
+    var running = !!(st && st.running);
+    if (els.mixToggle) {
+      els.mixToggle.textContent = running ? '■ Arrêter le mix' : '▶ Lancer le mix';
+      els.mixToggle.setAttribute('aria-pressed', running ? 'true' : 'false');
+      els.mixToggle.setAttribute('aria-label', running
+        ? 'Arrêter le mix automatique de la playlist'
+        : 'Lancer le mix automatique de la playlist');
+      els.mixToggle.title = running
+        ? 'Arrêter l’enchaînement automatique de la playlist'
+        : 'Jouer la playlist en alternant A et B, avec un fondu entre chaque morceau';
+      els.mixToggle.disabled = !running && !state.items.length;
+    }
+    // Uniquement quand des MP3 de la liste ne sont pas résolubles : bouton
+    // d'association d'un dossier, à un clic, sans toucher à la playlist.
+    if (els.folderLink) els.folderLink.hidden = !(st && st.folderMissing && !running);
+    if (els.mixStatus) {
+      if (!running) {
+        els.mixStatus.textContent = st && st.hint ? st.hint : '';
+      } else {
+        var line = 'Mix ' + (st.index + 1) + '/' + st.total + ' · ' + st.deck + ' · ' + (st.title || '—');
+        if (st.next) line += ' — suite : ' + st.next;
+        if (st.skipped) line += ' · ' + st.skipped + ' ignoré' + (st.skipped > 1 ? 's' : '');
+        if (st.folderMissing) line += ' · dossier des MP3 non associé (📁 Depuis dossier)';
+        els.mixStatus.textContent = line;
+      }
+    }
+    var rows = els.body ? els.body.querySelectorAll('.queue-row') : [];
+    for (var i = 0; i < rows.length; i++) {
+      var pos = Number(rows[i].dataset.position);
+      rows[i].classList.toggle('is-mixing', running && pos === st.index);
+      rows[i].classList.toggle('is-next', running && pos === st.index + 1);
+    }
   }
 
   // Ajout d'une entrée (bouton « Envoyer ») : doublons autorisés — une même
@@ -236,25 +292,46 @@
   // ===== Sauvegarde / chargement JSON =====
   // Même méthode que la sauvegarde MP3 (§19.4) : Blob + lien <a download>;
   // le navigateur écrit le fichier, l'app ne touche pas au système de fichiers.
-  function serialize() {
+  //
+  // Format v2 : chaque entrée porte sa provenance (`path`, `url`, `size`).
+  // Une playlist v1 (sans ces champs) reste lisible : c'est un sous-ensemble
+  // strict du v2, l'import ne filtre jamais sur `version`.
+  function exportRow(item) {
     return {
-      format: 'ytwm-playlist',
-      version: 1,
-      savedAt: new Date().toISOString(),
-      items: state.items.map(function (item) {
-        return {
-          id: item.id,
-          src: item.src,
-          title: item.title || '',
-          uploader: item.uploader || '',
-          duration: Number(item.duration) || 0,
-          thumbnailUrl: item.thumbnailUrl || '',
-          cueAt: Number(item.cueAt) || 0,
-          cueEndAt: Number(item.cueEndAt) || 0,
-        };
-      }),
+      id: item.id,
+      src: item.src,
+      path: item.path || '',
+      url: item.url || '',
+      size: Number(item.size) || 0,
+      title: item.title || '',
+      uploader: item.uploader || '',
+      duration: Number(item.duration) || 0,
+      thumbnailUrl: item.thumbnailUrl || '',
+      cueAt: Number(item.cueAt) || 0,
+      cueEndAt: Number(item.cueEndAt) || 0,
     };
   }
+
+  function folderLabel() {
+    var FL = window.FolderLibrary;
+    return FL && typeof FL.folderLabel === 'function' ? FL.folderLabel() : '';
+  }
+
+  function buildDoc(items) {
+    var rows = items.map(exportRow);
+    var doc = {
+      format: 'ytwm-playlist',
+      version: 2,
+      savedAt: new Date().toISOString(),
+      items: rows,
+    };
+    var folder = folderLabel();
+    var hasLocal = rows.some(function (r) { return r.src === 'local'; });
+    if (hasLocal && folder) doc.folder = { name: folder };
+    return doc;
+  }
+
+  function serialize() { return buildDoc(state.items); }
 
   function jsonFileName() {
     var d = new Date();
@@ -284,15 +361,41 @@
     return download(JSON.stringify(serialize(), null, 2), jsonFileName());
   }
 
+  // Vide la playlist persistée. Arrête d'abord le mix : sinon l'enchaînement
+  // continuerait sur une liste qui n'existe plus.
+  function clearAll() {
+    if (!available()) return Promise.resolve(false);
+    var M = window.PlaylistMix;
+    if (M && typeof M.isRunning === 'function' && M.isRunning() && typeof M.stop === 'function') M.stop();
+    return api().fetch('/api/queue', { method: 'DELETE' })
+      .then(function (res) { return res.ok; })
+      .then(function (ok) {
+        return refresh().then(function () { return ok; });
+      })
+      .catch(function () { return false; });
+  }
+
   function normalizeImportRow(row) {
     if (!row || typeof row !== 'object') return null;
     var id = typeof row.id === 'string' ? row.id.trim() : '';
-    var src = row.src === 'sc' ? 'sc' : 'yt';
-    if (src === 'yt' && !/^[A-Za-z0-9_-]{11}$/.test(id)) return null;
-    if (src === 'sc' && !/^\d{6,}$/.test(id)) return null;
+    var src = row.src === 'sc' ? 'sc' : (row.src === 'local' ? 'local' : 'yt');
+    var path = typeof row.path === 'string' ? row.path.trim() : '';
+    // Une entrée locale est identifiée par son chemin relatif.
+    if (src === 'local') {
+      if (!path) path = id;
+      if (!path || path.startsWith('/') || path.indexOf('..') !== -1) return null;
+      id = path;
+    } else if (src === 'yt' && !/^[A-Za-z0-9_-]{11}$/.test(id)) {
+      return null;
+    } else if (src === 'sc' && !/^\d{6,}$/.test(id)) {
+      return null;
+    }
     return {
       id: id,
       src: src,
+      path: path,
+      url: typeof row.url === 'string' ? row.url : '',
+      size: Number(row.size) || 0,
       title: typeof row.title === 'string' ? row.title : '',
       uploader: typeof row.uploader === 'string' ? row.uploader : '',
       duration: Number(row.duration) || 0,
@@ -305,6 +408,8 @@
   // Le chargement AJOUTE à la playlist existante (doublons autorisés : une
   // même piste peut être jouée deux fois). Entrées invalides ignorées en
   // silence, aucun message d'erreur dans la popup.
+  // La version du document n'est JAMAIS un filtre : v1, v2, tableau nu et
+  // version future passent par le même chemin (champs inconnus ignorés).
   function importJson(text) {
     if (!available()) return Promise.resolve(null);
     var payload = null;
@@ -328,6 +433,90 @@
       })
       .then(function (data) { return refresh().then(function () { return data; }); })
       .catch(function () { return null; });
+  }
+
+  // ===== Playlist créée depuis un dossier de MP3 =====
+
+  // Titre/artiste : en-tête ID3 seulement (512 Ko), jamais le fichier entier.
+  function readTag(file) {
+    var fallback = { title: String(file.name || '').replace(/\.[^.]+$/, ''), uploader: '' };
+    var slice = file && typeof file.slice === 'function'
+      ? file.slice(0, 512 * 1024)
+      : file;
+    if (!slice || typeof slice.arrayBuffer !== 'function' || typeof window.extractAudioMetadata !== 'function') {
+      return Promise.resolve(fallback);
+    }
+    return Promise.resolve(slice.arrayBuffer())
+      .then(function (buf) {
+        var meta = window.extractAudioMetadata(buf, file.type || 'audio/mpeg', file.name) || {};
+        return { title: meta.title || fallback.title, uploader: meta.artist || '' };
+      })
+      .catch(function () { return fallback; });
+  }
+
+  function localRow(scanned) {
+    return readTag(scanned.file).then(function (tag) {
+      return {
+        id: scanned.path,
+        src: 'local',
+        path: scanned.path,
+        url: '',
+        size: Number(scanned.size) || 0,
+        title: tag.title,
+        uploader: tag.uploader,
+        duration: 0,
+        thumbnailUrl: '',
+        cueAt: 0,
+        cueEndAt: 0,
+      };
+    });
+  }
+
+  // Choisit un dossier, scanne les morceaux, ajoute les entrées à la playlist
+  // et écrit playlist.json DANS ce dossier (repli : téléchargement).
+  function createFromFolder() {
+    var FL = window.FolderLibrary;
+    if (!FL || !available()) return Promise.resolve(null);
+    return FL.pick().then(function (handle) {
+      if (!handle) return null;
+      return FL.scan(handle).then(function (scanned) {
+        if (!scanned.length) return null;
+        var rows = [];
+        return scanned.reduce(function (chain, entry) {
+          return chain.then(function () {
+            return localRow(entry).then(function (row) { rows.push(row); });
+          });
+        }, Promise.resolve()).then(function () {
+          // Sans `duplicates=1` : rescanner le même dossier ne double plus la
+          // playlist (l'id d'une entrée locale est son chemin relatif).
+          return api().fetch('/api/queue', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ items: rows }),
+          });
+        }).then(function (res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.json();
+        }).then(function (data) {
+          return refresh().then(function () {
+            var doc = buildDoc(rows.map(function (row, i) {
+              return Object.assign({ index: i }, row);
+            }));
+            return FL.writePlaylist(JSON.stringify(doc, null, 2), FL.PLAYLIST_FILE)
+              .then(function (result) {
+                if (result !== 'written') {
+                  download(JSON.stringify(doc, null, 2),
+                    String(handle.name || 'playlist').replace(/[^\w.-]+/g, '-') + '-playlist.json');
+                }
+                return data;
+              });
+          });
+        });
+      });
+    }).catch(function (err) {
+      if (window.console) console.warn('queue-panel: dossier ignoré — ' + (err && err.message ? err.message : err));
+      return null;
+    });
   }
 
   function onBodyClick(event) {
@@ -374,7 +563,21 @@
     els.root = document.getElementById('queue-modal');
     els.body = document.getElementById('queue-body');
     els.totals = document.getElementById('queue-totals');
+    els.openBtn = document.getElementById('queue-open-btn');
+    els.openCount = document.getElementById('queue-open-count');
+    els.mixToggle = document.getElementById('queue-mix-toggle');
+    els.folderLink = document.getElementById('queue-folder-link');
+    els.mixStatus = document.getElementById('queue-mix-status');
     state.listeners = [].concat((options && options.onCountChange) || []);
+
+    // Mix automatique : le module ne touche pas au DOM, il publie un statut.
+    if (window.PlaylistMix && typeof window.PlaylistMix.init === 'function') {
+      window.PlaylistMix.init({ onChange: renderMixUi });
+    }
+    // Dossier musique du serveur : présence connue dès l'ouverture.
+    if (window.MusicLibrary && typeof window.MusicLibrary.refresh === 'function') {
+      window.MusicLibrary.refresh().then(renderMixUi, renderMixUi);
+    }
 
     if (els.root) {
       els.root.querySelectorAll('[data-close-modal="queue"]').forEach(function (node) {
@@ -385,7 +588,31 @@
       var saveBtn = document.getElementById('queue-save-json');
       var loadBtn = document.getElementById('queue-load-json');
       var fileInput = document.getElementById('queue-load-input');
+      var folderBtn = document.getElementById('queue-folder-json');
       if (saveBtn) saveBtn.addEventListener('click', function () { saveJson(); });
+      var clearBtn = document.getElementById('queue-clear');
+      if (clearBtn) clearBtn.addEventListener('click', function () { clearAll(); });
+      if (folderBtn) folderBtn.addEventListener('click', function () { createFromFolder(); });
+      if (els.folderLink) {
+        // Association seule : aucun scan, aucune entrée ajoutée, aucune
+        // écriture. Sert uniquement à rendre jouables les MP3 déjà en liste.
+        els.folderLink.addEventListener('click', function () {
+          var FL = window.FolderLibrary;
+          if (!FL || typeof FL.pick !== 'function') return;
+          FL.pick().then(function (handle) {
+            if (!handle) return;
+            renderMixUi();
+            render();
+          });
+        });
+      }
+      if (els.mixToggle) {
+        els.mixToggle.addEventListener('click', function () {
+          var M = window.PlaylistMix;
+          if (!M) return;
+          if (M.isRunning()) M.stop(); else M.start();
+        });
+      }
       if (loadBtn && fileInput) {
         loadBtn.addEventListener('click', function () {
           fileInput.value = '';
@@ -412,6 +639,7 @@
     for (var i = 0; i < buttons.length; i++) {
       buttons[i].addEventListener('click', open);
     }
+    if (els.openBtn) els.openBtn.addEventListener('click', open);
 
     refresh();
   }
@@ -426,7 +654,12 @@
     take: take,
     serialize: serialize,
     saveJson: saveJson,
+    clearAll: clearAll,
     importJson: importJson,
+    createFromFolder: createFromFolder,
+    items: function () {
+      return state.items.map(function (item) { return Object.assign({}, item); });
+    },
     isOpen: isOpen,
     count: function () { return state.count; },
   };

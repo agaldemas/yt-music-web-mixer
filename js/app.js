@@ -938,6 +938,12 @@
   }
 
   async function doSwitchMode(target, options) {
+    // Le mix de playlist ne survit pas à un changement de moteur : les deux
+    // voies sont recréées, la courbe de fondu et les préchargements sautent.
+    if (window.PlaylistMix && typeof window.PlaylistMix.isRunning === 'function'
+      && window.PlaylistMix.isRunning()) {
+      window.PlaylistMix.stop();
+    }
     if (target === 'soundcloud' && (!state.soundCloudAvailable || !window.SCWrapper)) {
       showGlobalError('SoundCloud nécessite le serveur local avec yt-dlp.');
       return false;
@@ -2510,6 +2516,16 @@
     });
   }
 
+  // Durée du fondu du mix de playlist (modal Paramètres, un seul champ).
+  function initPlaylistMixFade() {
+    var input = document.getElementById('playlist-mix-fade');
+    if (!input || !window.PlaylistMix) return;
+    input.value = String(window.PlaylistMix.getFadeSec());
+    input.addEventListener('change', function () {
+      input.value = String(window.PlaylistMix.setFadeSec(input.value));
+    });
+  }
+
   // ===== Voice-Over (micro) =====
 
   // Lit l'état armé/désarmé depuis localStorage.
@@ -2725,6 +2741,7 @@
     initSettingsModal();
     initStepControls();
     initAutoXf();
+    initPlaylistMixFade();
     initVoiceOver();
     wireModeButton();
     wireSettingsModeSelect();
@@ -2826,7 +2843,46 @@
     return result;
   }
 
-  window.YTMixerApp = { applyPitch: applyPitch, loadLocalFile: loadLocalFileOnDeck, switchResolvedMode: switchResolvedMode };
+  // Charge une piste locale servie par le backend (`/api/library/file`) : le
+  // lecteur accepte une URL directe (streaming + Range, pas de copie mémoire).
+  async function loadLocalUrlOnDeck(deck, url, name) {
+    if (state.resolvedMode !== 'piped') {
+      const switched = await switchResolvedMode('piped', { localOnly: true });
+      if (!switched) throw new Error('Impossible d’activer le moteur audio local.');
+    }
+    const player = state.players[deck];
+    if (!player || typeof player.loadLocalFile !== 'function') throw new Error('Lecteur audio local indisponible.');
+    rememberTrack(deck, captureDeck(deck));
+    state.sourceKind[deck] = 'local';
+    state.videoIds[deck] = '';
+    state.videoInfo[deck] = null;
+    // Le mix vérifie que la voie joue toujours la bonne entrée via ce nom.
+    state.localFiles[deck] = { name: name || String(url || '').split('/').pop() };
+    const result = await player.loadLocalFile(url);
+    updateNowPlaying(deck);
+    return result;
+  }
+
+  // Charge une piste en PAUSE au cue, sur le chemin déjà utilisé par les
+  // messages DJ (pendingCue one-shot, pas pendingRestore). Utilisé par le mix
+  // de playlist pour précharger la piste suivante sur l'autre voie.
+  function cueTrackOnDeck(deck, track, cueAt) {
+    if (!track) return Promise.resolve(false);
+    applyMessageToDeck(deck, {
+      track: track,
+      cueAt: Math.max(0, Number(cueAt) || 0),
+      cueEndAt: 0, // le mix gère ses propres bornes, pas state.stopAt
+    });
+    return Promise.resolve(true);
+  }
+
+  window.YTMixerApp = {
+    applyPitch: applyPitch,
+    loadLocalFile: loadLocalFileOnDeck,
+    loadLocalUrl: loadLocalUrlOnDeck,
+    switchResolvedMode: switchResolvedMode,
+    cueTrack: cueTrackOnDeck,
+  };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);

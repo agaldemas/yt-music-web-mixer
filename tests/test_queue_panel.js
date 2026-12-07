@@ -29,12 +29,16 @@ const HTML = `
     <div class="modal-content">
       <header class="modal-header">
         <h2 id="queue-title">♫ File d'attente</h2>
-        <button id="queue-save-json" class="queue-file-btn">⬇ JSON</button>
-        <button id="queue-load-json" class="queue-file-btn">⬆ JSON</button>
+        <button id="queue-mix-toggle" class="queue-file-btn" aria-pressed="false">▶ Lancer le mix</button>
+        <button id="queue-folder-json" class="queue-file-btn">📁 Depuis dossier</button>
+        <button id="queue-save-json" class="queue-file-btn">⬇ Save</button>
+        <button id="queue-load-json" class="queue-file-btn">⬆ Load</button>
+        <button id="queue-clear" class="queue-file-btn queue-clear-btn">🗑 Clear</button>
         <input id="queue-load-input" type="file" hidden />
         <span id="queue-totals"></span>
         <button class="modal-close" data-close-modal="queue">✕</button>
       </header>
+      <div id="queue-mix-status"></div>
       <div id="queue-body" class="queue-body"></div>
     </div>
   </div>`;
@@ -101,7 +105,14 @@ async function waitFor(predicate, label) {
       return Promise.resolve({ ok: true, status: 201, json: () => Promise.resolve({ ok: true, added: body.items.length, count: entries.length }) });
     }
     if (method === 'DELETE') {
-      const index = Number(String(url).split('/').pop());
+      const urlStr = String(url);
+      // DELETE /api/queue (sans index) = vider la playlist.
+      if (/\/api\/queue$/.test(urlStr)) {
+        calls.clear = (calls.clear || 0) + 1;
+        entries = [];
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, removed: 0, count: 0 }) });
+      }
+      const index = Number(urlStr.split('/').pop());
       calls.del.push(index);
       entries.splice(index, 1);
       entries = entries.map((entry, i) => Object.assign({}, entry, { index: i }));
@@ -200,12 +211,17 @@ async function waitFor(predicate, label) {
   ok(downloads[0].href === 'blob:playlist', 'Blob exporté via URL.createObjectURL');
 
   const dump = win.QueuePanel.serialize();
-  ok(dump.format === 'ytwm-playlist' && dump.version === 1, 'format et version du JSON');
+  ok(dump.format === 'ytwm-playlist' && dump.version === 2, 'format et version du JSON');
   ok(dump.items.length === 2, 'une entrée par morceau');
   ok(dump.items.every((it) => it.index === undefined && it.cached === undefined && it.status === undefined),
     'aucun champ d’état serveur dans le fichier');
+  ok(dump.items.every((it) => it.path === '' && it.url === '' && it.size === 0),
+    'provenance vide (jamais undefined) pour une piste distante');
+  ok(dump.folder === undefined, 'aucun dossier enregistré sans MP3 local');
 
-  // --- Chargement JSON (ajoute à la playlist) ----------------------------
+  // --- Chargement JSON v1 (ajoute à la playlist) --------------------------
+  // Un fichier v1 n'a ni path/url/size : l'import doit l'accepter tel quel et
+  // la re-sauvegarde doit produire du v2 sans rien perdre.
   const postsBefore = calls.post.length;
   const payload = JSON.stringify({ format: 'ytwm-playlist', version: 1, items: [
     { id: 'AAAAAAAAAAA', src: 'yt', title: 'Import 1', duration: 100, cueAt: 10, cueEndAt: 60 },
@@ -218,13 +234,58 @@ async function waitFor(predicate, label) {
   ok(posted.length === 2, 'entrées invalides ignorées');
   ok(posted[0].cueEndAt === 60, 'cue de fin importé');
   ok(posted[1].src === 'sc' && posted[1].id === '987654321', 'source SoundCloud reconnue');
+  ok(posted[0].path === '' && posted[0].url === '' && posted[0].size === 0,
+    'champs v2 par défaut sur une entrée v1');
   ok(win.QueuePanel.count() === 4, 'playlist complétée après import');
   const imp = win.QueuePanel.serialize().items.find((it) => it.id === 'AAAAAAAAAAA');
   ok(imp && imp.cueAt === 10 && imp.cueEndAt === 60, 'serialize conserve début et fin');
+  ok(win.QueuePanel.serialize().version === 2, 'un v1 relu se réenregistre en v2');
+
+  // --- Entrée locale (MP3 d'un dossier) ----------------------------------
+  const postsLocal = calls.post.length;
+  await win.QueuePanel.importJson(JSON.stringify({
+    format: 'ytwm-playlist', version: 2, folder: { name: 'Set' },
+    items: [
+      { src: 'local', path: 'Sub/01 - Intro.mp3', size: 1234, title: 'Intro' },
+      { src: 'local', path: '../evade.mp3' },
+    ],
+  }));
+  ok(calls.post.length === postsLocal + 1, 'import local → un POST');
+  const localPosted = calls.post[calls.post.length - 1].body.items;
+  ok(localPosted.length === 1, 'chemin remontant refusé');
+  ok(localPosted[0].id === 'Sub/01 - Intro.mp3' && localPosted[0].path === 'Sub/01 - Intro.mp3',
+    'identité locale = chemin relatif');
+  win.QueuePanel.open();
+  await waitFor(() => win.document.querySelectorAll('.queue-row').length === 5, 'ligne locale rendue');
+  const localRow = [...win.document.querySelectorAll('.queue-row')]
+    .find((row) => row.querySelector('.queue-status').textContent === 'Dossier');
+  ok(!!localRow, 'badge Dossier sur une entrée locale');
+  ok(localRow.querySelector('.queue-artist').textContent === 'Sub/01 - Intro.mp3', 'chemin affiché en second');
+  win.QueuePanel.close();
 
   const postsInvalid = calls.post.length;
   const res = await win.QueuePanel.importJson('{ pas du json');
   ok(res === null && calls.post.length === postsInvalid, 'JSON illisible ignoré sans requête');
+
+  // --- Clear : vider la playlist d'un clic -------------------------------
+  entries = [
+    makeEntry(0, { title: 'Delta', uploader: 'Chaîne D' }),
+    makeEntry(1, { title: 'Epsilon', uploader: 'Chaîne E' }),
+  ];
+  win.QueuePanel.open();
+  await waitFor(() => win.QueuePanel.count() === 2, 'deux entrées avant Clear');
+  const clearBtn = win.document.getElementById('queue-clear');
+  ok(!!clearBtn, 'bouton Clear présent dans la fenêtre playlist');
+  ok(clearBtn.textContent.indexOf('Clear') !== -1, 'libellé Clear');
+  ok(clearBtn.previousElementSibling && clearBtn.previousElementSibling.id === 'queue-load-json',
+    'Clear placé juste à droite de Load');
+  const clearsBefore = calls.clear || 0;
+  ok((await win.QueuePanel.clearAll()) === true, 'clearAll réussit');
+  ok((calls.clear || 0) === clearsBefore + 1, 'un seul DELETE /api/queue');
+  ok(win.QueuePanel.count() === 0, 'playlist vidée');
+  ok(win.document.querySelectorAll('.queue-row').length === 0, 'plus aucune ligne après Clear');
+  ok(badge.textContent === '0', 'badge remis à zéro');
+  win.QueuePanel.close();
 
   // --- File vide ---------------------------------------------------------
   entries = [];

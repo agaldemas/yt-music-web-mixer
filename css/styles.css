@@ -35,6 +35,21 @@ input { font-family: inherit; }
 }
 .header-btn:hover { background: #272d3b; }
 
+/* Compteur d'entrées affiché dans le bouton Playlist de l'en-tête */
+.header-btn-count {
+  display: inline-block;
+  min-width: 18px;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #2e3444;
+  color: #cbd5e1;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  text-align: center;
+}
+.header-btn-count[hidden] { display: none; }
+
 /* Bouton global de bascule de mode (Piped ↔ IFrame) dans l'en-tête */
 .player-mode-btn {
   display: inline-flex;
@@ -555,13 +570,15 @@ body.mode-soundcloud .player-placeholder { position: absolute; pointer-events: n
 /* Bouton bascule mode de recherche (YouTube API ↔ PipedSearch) */
 .deck-search-mode {
   display: flex;
+  gap: 6px;
   justify-content: flex-end;
   padding: 0 14px 4px;
   position: relative;
   z-index: 3;
 }
 .deck-search-mode:empty { display: none; }
-.search-mode-btn {
+.search-mode-btn,
+.search-piped-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -575,9 +592,12 @@ body.mode-soundcloud .player-placeholder { position: absolute; pointer-events: n
   cursor: pointer;
   transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
-.search-mode-btn:hover { border-color: #3a4356; color: #e7e7ea; }
-.search-mode-btn[hidden] { display: none; }
-.search-mode-btn[aria-pressed="true"] { background: #1e3a32; border-color: #2f6b52; color: #6ee7b7; }
+.search-mode-btn:hover,
+.search-piped-btn:hover { border-color: #3a4356; color: #e7e7ea; }
+.search-mode-btn[hidden],
+.search-piped-btn[hidden] { display: none; }
+.search-mode-btn[aria-pressed="true"],
+.search-piped-btn[aria-pressed="true"] { background: #1e3a32; border-color: #2f6b52; color: #6ee7b7; }
 
 /* Ancre sans hauteur : le popup ne modifie pas la géométrie du deck. */
 .deck-results-anchor { position: relative; flex: 0 0 0; z-index: 5; }
@@ -2098,6 +2118,21 @@ body.mode-iframe .deck-scratch { display: none; }
   white-space: nowrap;
 }
 .queue-file-btn:hover { background: #272d3b; color: #fff; }
+.queue-file-btn[hidden] { display: none; }
+/* Clear : action destructrice, teinte rouge au survol comme la poubelle des lignes. */
+.queue-clear-btn:hover { background: #7f1d1d; border-color: #b91c1c; color: #fff; }
+.queue-mix-btn[aria-pressed="true"] {
+  background: #7f1d1d;
+  border-color: #b91c1c;
+  color: #fff;
+}
+.queue-mix-status {
+  padding: 6px 14px 0;
+  color: #93c5fd;
+  font-size: 0.78rem;
+  min-height: 0;
+}
+.queue-mix-status:empty { display: none; }
 .queue-totals {
   margin-left: auto;
   margin-right: 10px;
@@ -2176,6 +2211,11 @@ body.mode-iframe .deck-scratch { display: none; }
 .queue-status.is-cached { color: #4ade80; }
 .queue-status.is-downloading { color: #fb923c; }
 .queue-status.is-queued { color: #6b7280; }
+.queue-status.is-local { color: #93c5fd; }
+.queue-status.is-missing { color: #6b7280; }
+/* Mix automatique : la piste en cours et la suivante, teintées par voie. */
+.queue-row.is-mixing { background: rgba(59, 130, 246, 0.10); box-shadow: inset 3px 0 #3b82f6; }
+.queue-row.is-next { background: rgba(236, 72, 153, 0.07); box-shadow: inset 3px 0 #ec4899; }
 .queue-del {
   background: transparent;
   color: #6b7280;
