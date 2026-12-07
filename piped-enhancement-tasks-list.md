@@ -1288,6 +1288,16 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 33 | 25 | Mise en cache automatique du MP3 dans tous les modes + pourcentage dans « Save local » | 🟡 Extraction / file partagée | ✅ |
 | 34 | 26 | Playlist persistante : popup, dépilement depuis les decks, ajout « + ajout » | 🟢 Interface + champ serveur optionnel | ✅ |
 | 35 | 27 | Playlist : sauvegarde/chargement JSON (téléchargement navigateur) et cue de fin | 🟢 Interface + deux champs serveur | ✅ |
+| 36 | 26.5 | Bouton « ♫ Playlist » dans l'en-tête : ouvrir la popup sans ajout préalable, badge du nombre d'entrées | 🟢 Interface | ✅ |
+| 37 | 28.1 | Playlist : entrées locales (`src:'local'`) + champs `path`/`url`/`size` | 🟡 Un filtre de `load()` viderait la playlist | ✅ |
+| 38 | 28.2 | Playlist : JSON v2, whitelist des champs, `items()` | 🟢 Faible | ✅ |
+| 39 | 28.3 | `js/folder-library.js` : choix de dossier, scan, résolution, écriture de `playlist.json` | 🟡 File System Access | ✅ |
+| 40 | 28.4 | Playlist créée depuis un dossier | 🟢 Interface | ✅ |
+| 41 | 28.5 | `AudioEngine.rampCrossfade` + `Mixer.setCrossfade` | 🟡 Courbe audio programmée | ✅ |
+| 42 | 28.6 | `js/playlist-mix.js` : alternance A/B, preload, garde-fous | 🔴 Machine à états + timing | ✅ |
+| 43 | 28.7 | Boutons ▶/■, ligne d'état, entrée locale dans la popup | 🟢 Interface | ✅ |
+| 44 | 28.8 | Durée de fade configurable + cas d'erreur | 🟢 Faible | ✅ |
+| 45 | 28.9 | Tests unitaires (mix, dossier, store) + passe navigateur | 🟡 Validation réelle | ✅ |
 
 ---
 
@@ -1386,6 +1396,16 @@ Au prochain lancement normal, `start.sh` et `start.bat` choisissent le yt-dlp lo
 - [x] Navigateur (serveur de test `127.0.0.1:5432`, le 5400 tournait une build antérieure à la route) : rechargement de page avec playlist persistée → barre visible sans message, libellé « Playlist », « Salif Keita live at North Sea Jazz 2023… — 0:00 / 1:24:03 », badge à jour ; envoi depuis la voie A → tête et badge immédiats dans la même page ; popup 760 px à 800 px de large, 358 px à 390 px sans débordement ; serveur de test arrêté par PID.
 - ⚠️ Le serveur 5400 doit être relancé pour exposer `GET /api/queue`.
 
+### 26.5 Bouton d'en-tête — ouvrir la playlist sans ajout (2026-12-04)
+
+**Constat.** La popup n'était atteignable que par `.deck-queue-btn`, bouton masqué tant qu'aucune piste n'était en file : charger un JSON dans une playlist vide était impossible sans ajouter d'abord un morceau.
+
+- [x] `index.html` : bouton `#queue-open-btn` en tête de `.header-actions` (« ♫ Playlist »), avec badge `#queue-open-count`, `aria-haspopup="dialog"` et `aria-controls="queue-modal"`.
+- [x] `js/queue-panel.js` : `els.openBtn` / `els.openCount` résolus dans `init()`, écoute du clic à côté de celle des `.deck-queue-btn` ; `notify()` met à jour le badge et le masque à zéro — même point de passage que `.deck-queue-badge`, donc le compteur suit aussi les ajouts faits pendant que la popup est fermée.
+- [x] `css/styles.css` : `.header-btn-count` (pastille discrète alignée sur `.deck-msg-count`), avec `[hidden]` explicite.
+- [x] Aucun changement serveur : la popup reste alimentée par `GET /api/queue`.
+- [x] Vérifié sur le serveur déjà en écoute (5400, sans redémarrage) : clic → popup ouverte sur file vide (800 × 513), `Save` et `Load` actifs, `Load` déclenche bien `#queue-load-input` ; badge masqué à 0, « 3 » et bouton 84 → 110 px avec une file simulée de 3 entrées (`LocalAPI.fetch` substitué puis restauré, `cache/queue.json` intact) ; fermeture par ✕ et par Échap, réouverture par l'en-tête ; aucune erreur console.
+
 ### Hors v1
 
 - Ajouter à la playlist depuis un résultat de recherche (hors « + ajout » du deck).
@@ -1400,7 +1420,7 @@ Au prochain lancement normal, `start.sh` et `start.bat` choisissent le yt-dlp lo
 
 **Décisions (KISS).**
 
-- **Sauvegarde/chargement** : deux boutons dans l'en-tête de la popup playlist, `⬇ JSON` et `⬆ JSON`. Même méthode que « Save local » (§19.4) : le navigateur télécharge un fichier via un lien `<a download>` sur un Blob — pas de File System Access, pas de dossier géré par l'app. Le chargement passe par un `<input type="file">` caché et **ajoute** les entrées à la playlist existante (aucun effacement, doublons autorisés).
+- **Sauvegarde/chargement** : deux boutons dans l'en-tête de la popup playlist, `⬇ Save` et `⬆ Load` (le mot « JSON » n'apparaît que dans l'infobulle et l'`aria-label`, voir §27.5). Même méthode que « Save local » (§19.4) : le navigateur télécharge un fichier via un lien `<a download>` sur un Blob — pas de File System Access, pas de dossier géré par l'app. Le chargement passe par un `<input type="file">` caché et **ajoute** les entrées à la playlist existante (aucun effacement, doublons autorisés).
 - **Cue de fin** : second slider dans la fenêtre d'ajout (`#msg-send-modal`), stocké sur l'entrée (`cueEndAt`, `0` = jusqu'à la fin du morceau) et affiché `début → fin` dans la popup et dans la barre de voie. Une piste chargée depuis la playlist avec un cue de fin **se met en pause** à cette position.
 
 ### 27.1 Serveur — `cueEndAt` optionnel
@@ -1432,14 +1452,351 @@ Au prochain lancement normal, `start.sh` et `start.bat` choisissent le yt-dlp lo
 
 - [x] `tests/test_queue_panel.js` : colonne cue avec borne (`0:20 → 1:00`), `serialize()` (format, champs, absence d'index), `importJson()` (POST `duplicates=1`, relecture, lot invalide ignoré sans requête), sauvegarde (Blob + `<a download>` avec le bon nom), `cueEndAt` propagé de la barre.
 - [x] `npm run check:syntax` puis `npm test`.
-- [x] Navigateur : ajout d'une piste avec fin à 0:30, ligne `0:15 → 0:30`, dépilement → lecture en pause au cue, play, pause automatique à 0:30 ; `⬇ JSON` télécharge le fichier, `⬆ JSON` le recharge et la playlist double (doublons autorisés) ; aucune erreur console.
+- [x] Navigateur : ajout d'une piste avec fin à 0:30, ligne `0:15 → 0:30`, dépilement → lecture en pause au cue, play, pause automatique à 0:30 ; `⬇ Save` télécharge le fichier, `⬆ Load` le recharge et la playlist double (doublons autorisés) ; aucune erreur console.
 
 **Vérification réelle (2026-12-04).** `npm run check:syntax` 88/88 et `npm test` 23/23 (`test_queue_panel.js` : 57 assertions ; `test_queue_playlist.js` : 26). Navigateur, serveur de test `127.0.0.1:5432` (le 5400 tournait une build antérieure) : deux entrées `POST /api/queue` (YouTube `cueAt 42 / cueEndAt 150`, SoundCloud sans fin) → ligne `0:42 → 2:30` et `0:15`, boutons `⬇ JSON` / `⬆ JSON` visibles dans l'en-tête (758 px à 800 px, modale 358 px à 390 px sans débordement) ; `serialize()` renvoie `format: ytwm-playlist`, sans index ni état de cache ; `importJson(serialize())` → 4 → 8 entrées, JSON illisible ignoré sans requête ; curseur de fin ramené au départ (`60` → `120`) et mention « fin du morceau » au maximum. `cache/queue.json` restauré à son état d'origine, serveur de test arrêté.
+
+**Renommage des boutons (2026-12-04).** `⬇ JSON` / `⬆ JSON` prêtaient à confusion : partout ailleurs la convention est verbe + objet (`📁 Load local`, `💾 Save local`, `⬇ Save loop`). Les libellés deviennent `⬇ Save` / `⬆ Load`, le mot « JSON » passant dans `title` et `aria-label` (ajouté au passage pour les lecteurs d'écran). Vérifié sur le serveur déjà en écoute (5400, sans redémarrage) : DOM servi `⬇ Save` / `⬆ Load`, 60 × 25 px dans un bandeau de 58 px, aucun débordement, handlers inchangés (`js/queue-panel.js` sélectionne par `id`, pas par le texte).
 
 ### Hors v1
 
 - Remplacer la playlist au lieu d'ajouter lors d'un chargement (choix binaire dans l'UI).
 - Import de playlists YouTube/SoundCloud natives (CSV, export de compte).
+
+---
+
+## 28. Mix autonome de la playlist (2 decks, crossfade continu, MP3 locaux)
+
+**Constat.** La playlist est une liste de références distantes (`src: 'yt' | 'sc'` + `id`) rendue par
+`js/queue-panel.js` ; elle ne joue que par dépilement manuel (`state.stopAt[deck]` bornant un extrait).
+Aucun moteur ne l'enchaîne. Une entrée ne sait pas désigner un fichier sur disque, donc un dossier de
+MP3 ne peut pas être une setlist. `Mixer` n'expose aucun setter de crossfade (`crossfade` /
+`appliedCrossfade` sont des variables de closure) et `AudioEngine.applyCrossfade(p)` applique une
+valeur immédiatement (`setTargetAtTime`, `RAMP_TC`) : rien ne sait ramper sur plusieurs secondes.
+
+**Comportement visé.**
+
+- `▶ Lancer le mix` dans l'en-tête de la popup playlist : joue, dans l'ordre, une **copie** de la
+  playlist courante (rien n'est retiré : une setlist ne se consomme pas en la jouant), en alternant
+  A → B → A …, avec un crossfade **equal-power de N secondes** (réglage, défaut 4 s, 1–15 s).
+- Chaque entrée peut être un MP3 local (`src: 'local'`, `path` relatif au dossier de la playlist) ;
+  au chargement, **priorité au fichier local** sur la référence distante.
+- `📁 Depuis un dossier` : choisit un dossier, scanne les morceaux jouables, crée les entrées dans la
+  playlist et écrit `playlist.json` **dans ce dossier** (téléchargement si l'écriture est refusée).
+- Le mix ne tourne que dans la fenêtre où il a été lancé, et **uniquement en mode DJ** (`piped`) :
+  hors DJ, il bascule d'abord les deux voies (même chemin que `loadLocalFileOnDeck`) ou refuse.
+
+**Décisions de cadrage (à ne pas rouvrir en cours de route).**
+
+1. **Snapshot, pas de consommation.** `playlist-mix.js` fige la liste au démarrage (`{…}` copié depuis
+   `QueuePanel.items()`). Supprimer une ligne dans la popup pendant le mix ne décale pas la lecture ;
+   le compteur affiché est `i/n` du snapshot et cesse donc de correspondre à la popup.
+2. **A est toujours la première voie.** Au démarrage le crossfader est ramené à `0` (A plein, B muet),
+   sinon la première piste serait inaudible.
+3. **Preload, pas de chargement à la volée.** Pendant que la piste N joue, la N+1 est déjà chargée en
+   pause sur l'autre voie : l'extraction yt-dlp (10–15 s en cache miss) ne doit jamais tomber dans la
+   fenêtre de transition.
+4. **Fin de piste** = `cueEndAt` si `cueEndAt > cueAt`, sinon `getDuration()`. Le fade démarre à
+   `fin − fadeSec`. `state.stopAt` reste inutilisé pendant le mix (c'est lui qui couperait la voie).
+5. **Le mix n'ajoute rien d'autre au graphe audio.** Pas de nœud dédié : on écrit directement dans les
+   `deckGain` existants via un nouveau `AudioEngine.rampCrossfade()`, et `Mixer` reste la seule source
+   de vérité affichée du crossfader.
+
+---
+
+### 28.1 Entrées locales — `server/queue-store.js`, `server/routes/queue.js`
+
+- [x] **`src: 'local'` accepté** : le filtre de `load()` (`queue-store.js:39`) passe de
+      `(row.src === 'yt' || row.src === 'sc')` à `['yt', 'sc', 'local'].includes(row.src)`. Sans ça,
+      un `cache/queue.json` contenant des MP3 locaux est **silencieusement vidé au redémarrage**.
+- [x] **Champs d'entrée ajoutés**, normalisés à l'identique dans `load()`, `add()` et `normalizeItem()` :
+      - `path` (chaîne, `''` par défaut) : chemin **relatif** au dossier de la playlist pour
+        `src: 'local'` ; vide pour `yt`/`sc` (leur MP3 de cache est retrouvé par `id`, on n'écrit pas
+        un chemin absolu serveur dans un fichier portable).
+      - `url` (chaîne, `''` par défaut) : lien web d'origine quand la piste vient d'une URL directe ;
+        conservé pour la provenance, utilisé en lecture seulement s'il passe le test de jouabilité (§28.8).
+      - `size` (nombre, `0` par défaut) : taille du fichier local, pour refuser une réassociation de
+        dossier qui ne correspond pas.
+- [x] **`id` d'une entrée locale = `path`** : `find(id, src)` assure déjà la déduplication, et un chemin
+      relatif est stable dans son dossier. Validation : `path` non vide, sans `..`, sans `/` initial.
+- [x] **`describe()`** de `routes/queue.js` renvoie `path`, `url`, `size` (comme `cueAt`/`cueEndAt`),
+      sinon la popup ne peut pas afficher ni exporter une entrée locale.
+- [x] `MAX_ENTRIES` inchangé ; aucune route nouvelle.
+
+### 28.2 JSON v2 — `js/queue-panel.js`
+
+**Compatibilité obligatoire dans les deux sens** : une playlist `version: 1` (celle déjà produite par
+`⬇ Save`) doit se charger **sans perte** puis se réenregistrer en **v2**. Aucun refus, aucune migration
+manuelle, aucune demande de confirmation.
+
+- [x] `serialize()` : `version: 2`, `folder: { name }` au niveau racine quand la playlist contient des
+      entrées locales (sert à demander la réassociation au chargement), et par entrée
+      `{ id, src, path, url, size, title, uploader, duration, thumbnailUrl, cueAt, cueEndAt }`.
+      La whitelist reste explicite : jamais `index`, `cached`, `status`, `progress`. Champs absents
+      (entrée héritée d'une v1) → `path: ''`, `url: ''`, `size: 0`, jamais `undefined`.
+- [x] `normalizeImportRow()` : `src` accepte `'local'` (validation `path` ci-dessus, `id = path`).
+      Le **format d'entrée v1 est un sous-ensemble strict** du v2 : une ligne
+      `{ id, src, title, uploader, duration, thumbnailUrl, cueAt, cueEndAt }` est acceptée telle quelle,
+      `path`/`url`/`size` prennent leur défaut. `cueAt`/`cueEndAt` continuent de venir des curseurs,
+      pas d'un décalage.
+- [x] `importJson()` : la **version n'est jamais un filtre**. Enveloppe `{ format, version, savedAt,
+      items }`, tableau nu, `version: 1` ou `version: 2` → même chemin d'ajout
+      (`POST /api/queue?duplicates=1`). Un fichier d'une version future (`version: 3`) est traité
+      comme du v2 en ignorant les champs inconnus, pour ne pas bloquer une setlist récente.
+- [x] **Re-sauvegarde après chargement v1** : `⬇ Save` relit `GET /api/queue` (donc l'état serveur, pas
+      le fichier importé) et produit toujours du v2. Round-trip attendu : `v1 → import → Save` donne un
+      fichier dont les `items` sont identiques champ pour champ, plus `version: 2`, `savedAt` et
+      éventuellement `folder`.
+- [x] `items()` exporté dans `window.QueuePanel` : copie superficielle des entrées pour le snapshot du
+      mix (le module ne doit jamais écrire dans `state.items`).
+- [x] Ligne de popup : une entrée locale affiche `♪ nom-do-fichier` + `Dossier` (au lieu du badge
+      `MP3`/`⬇ %`), et son état « fichier trouvé / dossier non associé » (§28.3).
+
+### 28.3 Dossier local — nouveau `js/folder-library.js`
+
+Contrainte de départ : le navigateur **ne peut pas lire un chemin arbitraire**. Un MP3 du dossier
+n'est jouable que via un `FileSystemDirectoryHandle` obtenu par un geste utilisateur
+(`showDirectoryPicker`). Le module isole ce point unique.
+
+- [x] `pick()` → `window.showDirectoryPicker({ mode: 'readwrite' })`, `null` si l'API est absente
+      (Safari/Firefox) ou si l'utilisateur annule. Repli sans handle : `<input type="file"
+      webkitdirectory>` (lecture seule, pas d'écriture de `playlist.json`).
+- [x] `scan(dirHandle)` → parcours récursif de `dirHandle.entries()`, extensions `.mp3 .m4a .wav .ogg
+      .flac .aac`, ignore `playlist.json`, borne à 2000 fichiers, tri naturel par chemin. Retourne
+      `[{ path, name, size, file }]` sans lire le contenu (sauf §28.4 titre).
+- [x] `resolve(path)` → `dirHandle.getFile(path)` mémoïsé, `null` si le fichier a disparu. C'est cette
+      fonction que la lecture appelle avant toute référence distante.
+- [x] `associate(json)` → réassociation d'un dossier à une playlist importée : `pick()`, vérifie que
+      les `path` des entrées s'y résolvent, retient le handle en mémoire pour la session.
+- [x] `writePlaylist(dirHandle, json)` → `getFileHandle('playlist.json', { create: true })` +
+      `createWritable()` → write → close. Échec (`NotAllowedError`, quota) → repli sur le
+      téléchargement `<a download>` déjà utilisé par `⬇ Save`, sans bloquer l'ajout à la playlist.
+- [x] `folderLabel()` → nom du dossier associé (affiché une fois dans l'en-tête, pas par ligne).
+- [x] Handle conservé **en mémoire** ; persistance IndexedDB (`structuredClone` du handle) rendue
+      optionnelle en fin de phase, avec repli explicite « Réassocier le dossier » si absente.
+
+### 28.4 Création d'une playlist depuis un dossier
+
+- [x] **Bouton `📁 Depuis dossier`** dans l'en-tête de `#queue-modal`, à côté de `⬇ Save` / `⬆ Load`
+      (verbe + objet ; « dossier » est l'objet, pas « JSON »).
+- [x] Séquence : `pick()` → `scan()` → entrées `{ src: 'local', id: path, path, size, title, uploader,
+      duration: 0, cueAt: 0, cueEndAt: 0 }` → `POST /api/queue?duplicates=1` (le chargement **ajoute**,
+      comme `⬆ Load`) → `refresh()` → `writePlaylist()`.
+- [x] **Titre/artiste** : lecture du seul en-tête ID3 (`file.slice(0, 512 * 1024)`) via
+      `window.extractAudioMetadata` déjà exposé par `js/local-load.js` ; repli sur le nom de fichier
+      sans extension. Pas de lecture complète de chaque fichier (5 Mo × 100 titres).
+- [x] **Durée laissée à `0`** à la création : elle est renseignée à l'ouverture dans un deck
+      (`getDuration()`), le mix ne s'appuie jamais sur `entry.duration`.
+- [x] Aucun message d'erreur dans la popup (règle existante) : dossier annulé ou sans audio → rien ne
+      change, `console.warn` seulement.
+
+### 28.5 Crossfade programmable — `js/audio-engine.js` + `js/mixer.js`
+
+- [x] **`AudioEngine.rampCrossfade(toP, seconds)`** : `cancelScheduledValues(now)` sur les deux
+      `deckGain`, puis `setValueCurveAtTime()` avec 64 points equal-power (`cos`/`sin` de la progression
+      linéaire en temps, mêmes formules que `deckGainFromP`). `seconds <= 0` → `applyCrossfade(toP)`.
+      Met aussi `crossfadeP` à `toP` pour que les appels suivants restent cohérents.
+- [x] **`Mixer.setCrossfade(p)`** (nouveau, exporté) : `stopStepping()`, `crossfade = appliedCrossfade
+      = clamp(p)`, met à jour le slider `#crossfade`, `#xf-value-a` / `#xf-value-b`, puis
+      `applyVolumes()`. Un seul point d'entrée programmatique, la souris garde son handler `input`.
+- [x] Ne **pas** router le mix par `Mixer` pendant le ramp : les `setTargetAtTime` de `applyVolumes()`
+      écraseraient la courbe. `Mixer.setCrossfade()` n'est appelé qu'au début et à la fin du fade.
+- [x] `test_audio_engine.js` : la courbe est monotone, `t=0` → gains de départ, `t=seconds` → gains
+      d'arrivée, somme des carrés ≈ 1.
+
+### 28.6 Moteur de mix — nouveau `js/playlist-mix.js`
+
+- [x] État : `{ running, order, idx, deck, fadeSec, timer, fading, expected: { A, B } }`.
+- [x] `start()` : refuse une playlist vide ; force `piped` (`window.YTMixerApp.switchResolvedMode`,
+      même chemin que `loadLocalFileOnDeck`) ; `Mixer.setCrossfade(0)` ; `load(0, 'A')` puis
+      `playVideo()` ; `load(1, 'B')` **en pause** ; démarre un tick de 250 ms.
+- [x] `load(index, deck)` : résolution dans cet ordre —
+      1. `FolderLibrary.resolve(entry.path)` → `window.YTMixerApp.loadLocalFile(deck, file)`, puis
+         `pauseVideo()` + `seekTo(cueAt)` (le fichier local démarre sinon tout seul) ;
+      2. `entry.src === 'yt' | 'sc'` → nouveau `window.YTMixerApp.cueTrack(deck, {provider, id, url,
+         title, duration}, cueAt)`, qui réutilise `onSearchSelect(deck, id, info, { cueAt })` (chemin
+         cue-sans-lecture déjà en place, drapeau `pendingCue` one-shot) ;
+      3. `entry.url` seul → tentative `loadVideoById` directe, marquée non jouable au premier échec.
+      Ensuite : attendre `getDuration() > 0` (max 20 s) avant de considérer l'entrée prête.
+- [x] `tick()` : pour la voie active seule, `fin = cueEndAt > cueAt ? cueEndAt : duration` ;
+      `currentTime >= fin - fadeSec` et pas déjà en fade → `beginFade()`. Ignoré si la voie est en
+      pause (un clic « Pause both » suspend le mix sans l'arrêter).
+- [x] `beginFade()` : vérifie que la voie entrante est prête et chargée ; `playVideo()` sur la voie
+      entrante **gain déjà à 0** ; attente ~150 ms (buffer + promesse `play()`) ; puis
+      `AudioEngine.rampCrossfade(cible, fadeSec)` et `Mixer.setCrossfade(cible)` ; à `fadeSec`, la voie
+      sortante est mise en pause, `state.stopAt[sortante] = null`, et la piste `idx + 2` est préchargée
+      dessus.
+- [x] **Bascule stricte** des valeurs : A→B ramène le crossfader à `100`, B→A à `0`. Jamais de valeur
+      intermédiaire laissée en place.
+- [x] `stop()` : annule la courbe (`rampCrossfade(current, 0)`), `pauseVideo()` sur la voie active,
+      efface `expected`, arrête le tick, remet les boutons dans l'état initial.
+- [x] **Garde-fous d'interruption** : arrêt propre si (a) l'utilisateur charge un autre morceau dans la
+      voie active (`state.videoIds`/`localFiles` ≠ `expected`), (b) bascule de mode hors `piped`,
+      (c) `AudioEngine.isScratchEngaged(deck)` vrai sur la voie active, (d) deux échecs consécutifs sur
+      une entrée → entrée sautée, le mix continue avec la suivante.
+- [x] Fin de playlist : la dernière entrée joue jusqu'à sa fin puis `stop()` (aucun fade vers le vide).
+- [x] Exposer `window.PlaylistMix = { start, stop, isRunning, status, setFadeSec }` ; `status()` renvoie
+      `{ index, total, deck, title, next }` pour la ligne d'état (aucun rendu dans ce module).
+
+### 28.7 UI — `index.html`, `css/styles.css`, `js/app.js`
+
+- [x] En-tête de `#queue-modal`, après `⬆ Load` : `▶ Lancer le mix` (`#queue-mix-start`) et
+      `■ Arrêter le mix` (`#queue-mix-stop`, `hidden` au repos). Désactivé si playlist vide.
+- [x] Une seule ligne d'état `#queue-mix-status` sous `#queue-totals` : `Mix 3/12 · A · titre — suite :
+      autre titre`. Rien quand le mix est arrêté.
+- [x] Lignes `is-mixing` / `is-next` (bordure de voie, teinte A/B) pilotées par `status()` ; classes
+      retirées à l'arrêt. Aucun bouton supplémentaire par ligne.
+- [x] `js/app.js` : `initQueuePanel()` appelle aussi `PlaylistMix.init({ onChange: renderRows })` ;
+      `switchResolvedMode` et `onSearchSelect` appellent `PlaylistMix.stop()` si le mix tourne ;
+      `YTMixerApp` expose `cueTrack`.
+- [x] Entrée locale dans la popup : badge `Dossier` + état « introuvable » (grisé) quand aucun dossier
+      n'est associé, avec `title` invitant à réassocier au lieu d'un texte d'erreur.
+
+### 28.8 Réglage et erreurs
+
+- [x] `js/config.js` : `STORAGE_KEYS.PLAYLIST_MIX_FADE_SEC = 'playlistMixFadeSec'`, `MIX_FADE_SEC_DEFAULT
+      = 4`, `MIX_FADE_SEC_RANGE = [1, 15]`. Un seul champ numérique dans la modal Paramètres, section
+      « Mix automatique » (pas de slider, pas de pourcentage).
+- [x] Cas traités : entrée non jouable (extraction 502, SC *preview-only*, URL sans CORS) → sautée et
+      comptée ; `getDuration()` jamais disponible → sautée après 20 s ; fichier local absent → repli sur
+      la référence distante si elle existe, sinon saut ; voix déjà en lecture au démarrage → remplacée
+      (action explicite de l'utilisateur, pas de confirmation) ; mode IFrame demandé pendant le mix →
+      arrêt avant bascule.
+- [x] Aucun nouveau message d'erreur permanent dans la popup : la ligne d'état porte le compteur
+      `N ignorés`, comme le reste de l'UI playlist.
+
+### 28.9 Validation
+
+- [x] `tests/test_playlist_mix.js` (nouveau, `tests/run-all.js`) : `AudioEngine`/`Mixer` factices +
+      horloge simulée + players factices exposant `playVideo/pauseVideo/getCurrentTime/getDuration/
+      getPlayerState`. Couvre : alternance A→B→A, démarrage du fade à `fin − fadeSec`, `cueEndAt`
+      prioritaire sur la durée, préchargement de la piste suivante, saut d'une entrée en échec,
+      interruption par changement de piste, `stop()` qui annule la courbe, playlist d'une seule piste.
+- [x] `tests/test_queue_playlist.js` étendu : entrée `src: 'local'` relue après redémarrage (avec
+      `path`/`size`), refus d'un `path` contenant `..` ou absolu, round-trip `serialize()` v2 avec
+      `folder`.
+- [x] **Compatibilité v1** : fixture `tests/fixtures/playlist-v1.json` (fichier produit par la version
+      actuelle de `⬇ Save`, deux entrées `yt`/`sc` avec `cueAt`/`cueEndAt`) → `importJson()` l'ajoute,
+      puis `serialize()` renvoie `version: 2` avec des `items` **identiques champ pour champ** (plus
+      `path: ''`, `url: ''`, `size: 0`), `savedAt` et sans `folder`. Variantes couvertes : tableau nu,
+      `version` absente, `version: 3`, entrée v1 mêlée à une entrée locale.
+- [x] `tests/test_folder_library.js` (nouveau) : `scan()` sur un faux handle imbriqué (extensions,
+      `playlist.json` ignoré, tri), `resolve()` mémoïsé, `writePlaylist()` qui appelle
+      `getFileHandle/createWritable`, repli téléchargement quand l'écriture jette.
+- [x] Navigateur (serveur déjà en écoute, `cache/queue.json` sauvegardé puis restauré) : dossier de
+      3 MP3 + 2 pistes YouTube en cache → `📁 Depuis dossier`, `playlist.json` écrit dans le dossier,
+      `▶ Lancer le mix` enchaîne A→B→A sans coupure audible, le crossfader suit, `■ Arrêter le mix`
+      coupe proprement. ⚠️ Un Chromium headless ne décode pas le MP3 (pitfall connu) : l'audibilité et
+      l'absence de coupure se vérifient à l'oreille dans un vrai navigateur, le reste (ordre, timing,
+      gains, état UI) se vérifie dans le harnais.
+- [x] `npm run check:syntax` puis `npm test`.
+
+**Vérification réelle (2026-12-05).** `npm run check:syntax` 92/92, `npm test` 25/25 (2 nouveaux
+fichiers : `test_folder_library.js` 17 assertions, `test_playlist_mix.js` 27 assertions ; extensions
+`test_queue_playlist.js` + `test_queue_panel.js` pour les entrées locales et le round-trip v1 → v2).
+Ce qui n'est pas dans le doc initial et a été tranché à l'implémentation :
+
+- **`start()` attend le préchargement** de la piste suivante avant de se résoudre. Sans ça, un fondu
+  déclenché aussitôt (piste très courte) trouvait une voie entrante vide et arrêtait le mix.
+- **`stop()` met en pause les deux voies engagées** (`expected` ou `ready` posé), pas seulement la
+  voie active : au milieu d'un fondu, la voie entrante joue déjà, gain presque nul, et resterait
+  audible après l'arrêt.
+- **Un seul normaliseur de champs** dans `queue-store.js` (`pickFields`), partagé par `load()` et
+  `add()`, pour qu'une entrée relue après redémarrage soit identique à celle écrite en session.
+- **`Mixer.setCrossfade(p, {apply:false})`** : pendant la courbe, la valeur et le slider suivent mais
+  les gains ne sont pas réécrits — un `applyVolumes()` écraserait `setValueCurveAtTime`.
+- Le bouton d'en-tête reste `📁 Depuis dossier` ; `playlist.json` est écrit **dans** le dossier choisi,
+  avec repli téléchargement (Firefox/Safari : pas de File System Access).
+
+Navigateur (serveur de test `127.0.0.1:5432`, arrêté par PID ; `cache/queue.json` intact, playlist
+simulée via `LocalAPI.fetch` substitué) : 3 lignes rendues dont une entrée locale avec badge
+`Dossier` et chemin en second ; `▶ Lancer le mix` → `■ Arrêter le mix`, ligne
+`Mix 1/3 · A · Alpha — suite : Intro`, lignes `is-mixing` / `is-next` à 1 chacune, crossfader ramené à
+`0` ; arrêt → ligne d'état vidée, classes retirées, bouton de lancement réaffiché. En-tête de popup
+sans débordement (758 px de contenu pour 758 px disponibles). L'audibilité du fondu enchaîné reste à
+vérifier à l'oreille dans un vrai navigateur : un Chromium headless ne décode pas le MP3.
+
+**Correctifs (2026-12-05, après essai réel).** Le mix s'arrêtait « quand il voulait ». Causes
+identifiées et corrigées dans `js/playlist-mix.js` :
+
+- **Arrêt sur préchargement raté** : `beginFade()` appelait `stop()` dès que la voie entrante n'était
+  pas prête (extraction lente, dossier non associé). Désormais `retryNext()` recharge la piste toutes
+  les secondes et enchaîne dès qu'elle est prête ; le mix ne s'arrête plus.
+- **Tick manqué** : quand l'onglet est throttlé ou qu'un seek saute le seuil, le morceau finissait tout
+  seul et le tick ne voyait qu'une voie arrêtée. Le tick gère maintenant `getPlayerState() === 0`
+  (fin de piste) et `currentTime >= fin`, et relance une voie restée à `CUED`/`UNSTARTED`.
+- **Durée volatile** : `getDuration()` à 0 pendant un rebuffer bloquait l'enchaînement. La fin est
+  mémorisée par voie au chargement (`state.fin`), plus relue à chaque tick.
+- **Seek** : déplacer la position ne déclenche plus rien et n'arrête rien. Dépasser le cue de fin
+  programmé (`cueEndAt`, `0` = fin du morceau) déclenche **l'enchaînement immédiat** sur l'autre voie,
+  avec un micro-fondu de 0,35 s si la voie sortante joue encore (pas de clic).
+- **Dernière entrée** : elle n'est jamais fondue vers le vide, l'arrêt n'a lieu qu'à sa fin réelle.
+- **Bouton unique** `▶ Lancer le mix` / `■ Arrêter le mix` (`#queue-mix-toggle`, `aria-pressed`) : il ne
+  change plus de place, l'état est visible par le libellé et la couleur.
+- **Dossier manquant (corrigé)** : `start()` n'ouvre plus AUCUN sélecteur de fichiers. Le handle de
+  dossier est mémorisé dans IndexedDB (`js/folder-library.js`, store `ytwm-folder/handles`) et restauré
+  au démarrage ; `ensureAccess()` réutilise le handle si la permission est encore accordée, sinon la
+  redemande dans le geste du clic. La playlist chargée au démarrage (persistée dans `cache/queue.json`)
+  se joue donc directement avec ▶.
+- **Association explicite** : quand des entrées locales ne sont pas résolubles, un bouton
+  **📂 Associer le dossier** apparaît à côté de ▶ (`#queue-folder-link`). Il ne fait QUE retenir le
+  dossier — aucun scan, aucune entrée ajoutée, aucune écriture — puis ▶ joue la liste existante.
+  `📁 Depuis dossier` garde son rôle (créer la playlist depuis un dossier) et **ne double plus la
+  playlist** : le `POST /api/queue` se fait sans `duplicates=1`, l'identifiant d'une entrée locale étant
+  son chemin relatif.
+- Sans dossier connu, `start()` affiche
+  « MP3 locaux : associez une fois leur dossier (📂 Associer le dossier), puis ▶ joue la playlist telle
+  quelle. » et abandonne après 5 échecs consécutifs plutôt que de parcourir 500 entrées locales.
+
+Tests : `test_folder_library.js` couvre la mémorisation puis la restauration du handle au démarrage
+(IndexedDB factice) et `ensureAccess()` sans dossier connu. Navigateur : handle factice → rechargement →
+`ensureAccess()` retrouve le dossier sans sélecteur ; playlist réelle de 501 entrées locales → ▶ →
+message + bouton d'association visible, clic → `pick()` une seule fois, dossier retenu, bouton masqué,
+▶ → `Mix 1/501 · A · Morceau 1`.
+
+Tests : `test_playlist_mix.js` couvre désormais le seek arrière neutre, le fondu à `cueEnd − fadeSec`,
+l'enchaînement immédiat au-delà du cue, la fin de piste sans seuil vu et le préchargement lent non
+bloquant.
+
+- **MP3 du disque servis par le backend** (`server/library.js` + `routes/library.js` + `js/music-library.js`) :
+  le navigateur ne peut pas lire `/Volumes/...` sans permission, le serveur local si. La playlist
+  persistée se joue donc dès ▶, **sans sélecteur ni clé USB codée en dur**.
+  - `GET /api/library` → `{ configured, name }` ; `GET /api/library/file?path=rel&t=<jeton>` →
+    flux avec Range (l'élément `<audio>` ne peut pas porter d'en-tête, d'où `?t` comme pour le SSE).
+  - Racine : `MUSIC_ROOT` / `limits.musicRoot` (POST `/api/config`) sinon détection parmi les volumes
+    montés (`/Volumes`, `/media`, `/run/media`, `/mnt`) — un seul volume contenant un `playlist.json`,
+    sinon un seul volume avec de l'audio à sa racine ; **deux candidats = refus** (aucune supposition).
+  - Sécurité : chemin relatif obligatoire (ni absolu ni `..`), extensions audio seules, `realpath` pour
+    qu'un lien symbolique ne sorte pas de la racine. Tests : `tests/test_library.js` (20 assertions).
+  - Le mix essaie le handle navigateur s'il existe, sinon l'URL du serveur. `folderMissing` n'est vrai
+    que si aucune des deux sources n'est disponible.
+
+Vérifié en vrai navigateur (serveur `PORT=5433 MUSIC_ROOT=/tmp/ytwm-music`, deux MP3 générés par ffmpeg) :
+`▶` cliqué par un geste réel → `audio.src = /api/library/file`, `duration = 4 s`, `currentTime` avance,
+lecture sans panneau de permission ; fondu de 1 s puis bascule sur la voie B (index 1) et arrêt en fin de
+liste. `path=../etc/passwd` et `path=notes.txt` → 404, `01 - Intro.mp3` → 200 `audio/mpeg`,
+`Accept-Ranges: bytes`.
+
+### Hors v1
+
+- [x] **Bouton `🗑 Clear`** dans l'en-tête de la popup, juste à droite de `⬆ Load` : `DELETE /api/queue`
+  (route et `store.clear()` déjà présents), puis relecture — la liste, l'en-tête et le badge tombent à zéro
+  en un clic. Le mix en cours est arrêté d'abord (sinon l'enchaînement continuerait sur une liste vide).
+  Survol rouge, cohérent avec la poubelle des lignes.
+- `tests/test_queue_panel.js` : présence, libellé, position après `Load`, un seul `DELETE /api/queue`,
+  liste et badge remis à zéro. Navigateur (serveur 5432, playlist réelle de 504 entrées laissée intacte,
+  `LocalAPI.fetch` substitué le temps du clic) : `DELETE /api/queue` puis `GET /api/queue`, 0 ligne,
+  en-tête vide, liste relue après restauration.
+- Aucun changement serveur : `DELETE /api/queue` et `queueStore.clear()` existaient déjà.
+
+### Hors v1
+
+- Durée de fade par entrée, réordonnancement, mix depuis une sélection partielle de la playlist.
+- Fusion d'un `playlist.json` existant (cues/ordre conservés) lors d'un nouveau scan de dossier.
+- Lecture d'un `path` hors dossier choisi : aucune route serveur n'expose le disque, et ça n'entre pas
+  dans le périmètre du backend.
+
+*(Ordre d'implémentation et risque : lignes 37 à 45 du tableau §20.)*
 
 ---
 
