@@ -1,7 +1,8 @@
 {
   "common": {
     "language": "Language",
-    "help": "Help"
+    "help": "Help",
+    "close": "Close"
   },
   "header": {
     "playlistOpenTitle": "Open playlist",
@@ -108,5 +109,72 @@
       "needLoopCues": "Set IN and OUT on deck {{deck}}",
       "saveLoop": "Save the IN/OUT loop as MP3"
     }
+  },
+  "settings": {
+    "title": "Settings",
+    "clientTab": "Client",
+    "serverTab": "Server",
+    "apiKeyLabel": "YouTube Data API v3 key",
+    "apiKeyPlaceholder": "AIzaSy... (stored locally and sent only to Google)",
+    "apiKeyPrivacy": "The key is never embedded in the code or sent anywhere except official YouTube API calls.",
+    "apiKeyCreateIntro": "Create one in",
+    "apiKeyEnabledApi": "YouTube Data API v3 enabled",
+    "apiQuota": "Free quota: 10,000 units/day (about 100 searches).",
+    "mode": {
+      "section": "Playback mode",
+      "djName": "DJ (Audio / DSP)",
+      "djDescription": " — full audio mixing (crossfade, EQ, filters, analysis) via the Web Audio API. Audio only; no YouTube video.",
+      "youtubeName": "YT IFrame (YouTube)",
+      "youtubeDescription": " — official video player, volume-only crossfade (no DSP).",
+      "autoName": "Auto",
+      "autoDescription": " — DJ when instances are available; otherwise YT IFrame (resolved at startup).",
+      "soundcloudName": "SoundCloud",
+      "soundcloudDescription": " — official player with volume-only crossfade. The header menu changes the mode on both decks. “Auto” is only available from that menu.",
+      "selectLabel": "Mode",
+      "detecting": "Detecting DJ mode…",
+      "autoDjAvailable": "Auto mode: DJ is available.",
+      "autoDjUnavailable": "Auto mode: DJ is unavailable; YT IFrame is active.",
+      "enabled": "Mode “{{mode}}” enabled.",
+      "switchFailed": "Could not switch modes. The current mode is unchanged."
+    },
+    "crossfade": {
+      "title": "Progressive crossfade",
+      "description": "Moves the crossfade toward its target in steps instead of instantly. Set the step to 100% or the interval to 0 ms for instant changes.",
+      "step": "Step",
+      "stepInputAria": "Progressive crossfade step in percent (input)",
+      "stepAria": "Progressive crossfade step in percent",
+      "interval": "Interval",
+      "intervalInputAria": "Progressive crossfade interval in milliseconds (input)",
+      "intervalAria": "Progressive crossfade interval in milliseconds"
+    },
+    "playlistMix": {
+      "title": "Automatic playlist mix",
+      "description": "Plays playlist tracks in sequence, alternating between decks A and B. The duration below sets the crossfade between tracks, in seconds.",
+      "fadeDuration": "Fade duration",
+      "fadeDurationAria": "Automatic playlist fade duration in seconds"
+    },
+    "apiKey": {
+      "clear": "Remove key",
+      "save": "Save",
+      "invalidFormat": "Unexpected key format (it should start with “AIza”). Check the key in Google Cloud Console.",
+      "saved": "Key saved. You can now search for tracks.",
+      "deletedSearchDisabled": "Key removed. Keyword search is disabled (URL/ID mode only).",
+      "deleted": "Key removed."
+    },
+    "server": {
+      "maxDuration": "Maximum track duration (seconds)",
+      "ytdlpTimeout": "yt-dlp timeout (milliseconds)",
+      "scratchDuration": "Maximum scratch duration (seconds)",
+      "save": "Save server settings",
+      "loadFailed": "⚠️ Could not load server settings",
+      "saveSuccess": "✓ Server settings updated",
+      "saveFailed": "⚠️ Could not save server settings",
+      "saveFailedHttp": "⚠️ Could not save server settings (HTTP {{status}})"
+    }
+  },
+  "alerts": {
+    "pipedFallback": "⚠️ DJ playback is unavailable. To preserve mixing, switch both decks to YT IFrame?",
+    "switchBoth": "Switch both decks",
+    "dismiss": "Dismiss alert"
   }
 }

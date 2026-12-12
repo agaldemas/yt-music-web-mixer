@@ -62,7 +62,7 @@ L’inventaire de l’interface web a commencé. Les deux pages produit sont `in
 
 ### Phase 2 — Service frontend
 
-- Exposer une petite API stable : `I18n.init()`, `I18n.t(key, params)`, `I18n.setLanguage(code)`, `I18n.getLanguage()`, `I18n.apply(root)` et `I18n.bindAttribute(node, attribute, key, params)` pour lier un tooltip dynamique à sa clé et ses paramètres; émettre un événement de changement pour les composants dynamiques.
+- Exposer une petite API stable : `I18n.init()`, `I18n.t(key, params)`, `I18n.setLanguage(code)`, `I18n.getLanguage()`, `I18n.apply(root)`, `I18n.bindText(node, key, params)` pour lier un texte dynamique à sa clé/paramètres, et `I18n.bindAttribute(node, attribute, key, params)` pour les attributs dynamiques; émettre un événement de changement pour les composants dynamiques.
 - En HTTP(S), charger `locales/web/<code>.json` depuis une route statique autorisée; exclure strictement `server/locales/`. En `file://`, charger `locales/web/generated/<code>.js`, produit par `scripts/generate-i18n-file-resources.js` à partir du même JSON; `npm run i18n:check` détecte tout registre périmé.
 - Le sélecteur et les deux langues restent disponibles en HTTP(S) et en `file://`; ne pas masquer le sélecteur ni intégrer une seconde copie manuelle des catalogues dans les pages.
 - Le sélecteur affiche les noms de langues dans leur forme native (« Français », « English »), reste accessible au clavier et annonce son libellé avec `aria-label` traduit.
@@ -72,10 +72,11 @@ L’inventaire de l’interface web a commencé. Les deux pages produit sont `in
 ### Phase 3 — Traduire toutes les surfaces
 
 - [x] Passe prioritaire terminée : les tooltips HTML recensés initialement sur `index.html` et `sequencer.html` sont liés à des clés des catalogues; les valeurs françaises redondantes ont été retirées du markup pour que les JSON restent la source de traduction. Les tooltips dynamiques des decks, recherche, playlist, lecture en cours, sauvegarde locale et séquenceur utilisent `I18n.bindAttribute`. Les noms/titres de fichiers et pistes fournis par l’utilisateur restent des données, pas des libellés à traduire.
-- Déclarer les tooltips statiques par `data-i18n-title` / `data-i18n-tooltip` et leurs noms accessibles par `data-i18n-aria-label`; les chaînes dynamiques utilisent `I18n.bindAttribute(node, attribute, key, params)`, qui conserve la clé/les paramètres pour être réappliquée au changement de langue.
+- [x] Tranche suivante réalisée : en-tête commun (alerte de repli) et modal Paramètres en FR/EN, y compris onglets, API key, modes, crossfade, mix playlist, paramètres serveur et retours d’état dynamiques. Les textes traduisibles du markup ne gardent pas de copie française; les libellés DJ anglais restent identiques.
+- Déclarer les tooltips statiques par `data-i18n-title` / `data-i18n-tooltip` et leurs noms accessibles par `data-i18n-aria-label`; les textes dynamiques utilisent `I18n.bindText(node, key, params)` et les attributs dynamiques `I18n.bindAttribute(node, attribute, key, params)`, qui conservent clé/paramètres pour le changement de langue.
 - Ne pas traduire le libellé visible DJ déjà en anglais pour corriger son tooltip français : les deux surfaces ont des clés/règles séparées.
 - Verrou de sortie tooltip : test statique qui échoue sur tout `title`/`data-tooltip` non localisé dans les pages produit, tests de changement FR→EN pour les tooltips statiques et dynamiques, et aucun texte français écrit par l’application restant dans un tooltip en EN.
-- Migrer d’abord shell, navigation et contrôles communs, puis les pages et composants propres aux decks, recherche, playlist et paramètres.
+- Poursuivre la migration avec les surfaces propres aux decks, à la recherche, à la playlist et aux paramètres restants.
 - Dans les modules JS, remplacer les chaînes littérales UI par `I18n.t(...)`; pour HTML, utiliser les attributs de traduction définis dans le contrat.
 - Couvrir aussi les chaînes créées après interaction : erreurs, confirmations, états de chargement, contenu dynamique, dialogues et labels accessibles.
 - Garder intactes les chaînes externes (titres/artistes de pistes, noms propres, URLs, identifiants et valeurs de configuration), sauf demande produit explicite.

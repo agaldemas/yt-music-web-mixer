@@ -35,9 +35,9 @@
 
   <!-- Alerte fallback Piped → IFrame (résilience runtime dual mode) -->
   <div id="piped-fallback-alert" class="piped-fallback-alert" hidden role="alert">
-    <span class="pfa-text">⚠️ Lecture DJ indisponible. Pour préserver le mixage, basculer les deux decks en YT IFrame&nbsp;?</span>
-    <button id="pfa-switch" class="pfa-btn" type="button">Basculer les deux</button>
-    <button id="pfa-dismiss" class="pfa-dismiss" type="button" aria-label="Ignorer l'alerte">✕</button>
+    <span class="pfa-text" data-i18n="alerts.pipedFallback"></span>
+    <button id="pfa-switch" class="pfa-btn" type="button" data-i18n="alerts.switchBoth"></button>
+    <button id="pfa-dismiss" class="pfa-dismiss" type="button" data-i18n-aria-label="alerts.dismiss">✕</button>
   </div>
 
   <!-- Modal Paramètres (clé API YouTube) -->
@@ -112,129 +112,122 @@
     <div class="modal-backdrop" data-close-modal="settings"></div>
     <div class="modal-content" role="document">
       <header class="modal-header">
-        <h2 id="settings-title">⚙️ Paramètres</h2>
-        <button class="modal-close" type="button" data-close-modal="settings" aria-label="Fermer">✕</button>
+        <h2 id="settings-title"><span aria-hidden="true">⚙️</span> <span data-i18n="settings.title"></span></h2>
+        <button class="modal-close" type="button" data-close-modal="settings" data-i18n-aria-label="common.close">✕</button>
       </header>
 
       <div class="modal-tabs">
-        <button type="button" class="modal-tab-btn active" data-tab="tab-client">Client</button>
-        <button type="button" class="modal-tab-btn" data-tab="tab-server">Serveur</button>
+        <button type="button" class="modal-tab-btn active" data-tab="tab-client" data-i18n="settings.clientTab"></button>
+        <button type="button" class="modal-tab-btn" data-tab="tab-server" data-i18n="settings.serverTab"></button>
       </div>
 
       <div id="tab-client" class="modal-tab-pane active">
         <section class="modal-section">
-          <label for="api-key-input" class="modal-label">Clé API YouTube Data v3</label>
+          <label for="api-key-input" class="modal-label" data-i18n="settings.apiKeyLabel"></label>
           <input
             id="api-key-input"
             class="modal-input"
             type="password"
             autocomplete="off"
             spellcheck="false"
-            placeholder="AIzaSy... (stockée localement, jamais envoyée ailleurs qu'à Google)"
+            data-i18n-placeholder="settings.apiKeyPlaceholder"
           />
           <p class="modal-hint">
-            La clé n'est jamais embarquée dans le code ni transmise hors des appels à l'API YouTube officielle.
-            Créez-en une sur <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console</a>
-            (API <em>YouTube Data API v3</em> activée). Quota gratuit : 10 000 unités/jour
-            (≈ 100 recherches).
+            <span data-i18n="settings.apiKeyPrivacy"></span>
+            <span data-i18n="settings.apiKeyCreateIntro"></span> <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console</a>
+            (<em data-i18n="settings.apiKeyEnabledApi"></em>). <span data-i18n="settings.apiQuota"></span>
           </p>
           <div id="api-key-status" class="modal-status" hidden></div>
         </section>
 
         <section class="modal-section">
-          <h3 class="modal-subtitle">🔊 Mode de lecture</h3>
+          <h3 class="modal-subtitle">🔊 <span data-i18n="settings.mode.section"></span></h3>
           <p class="modal-hint">
-            <strong>DJ (Audio / DSP)</strong> — vrai mixage audio (crossfade, EQ, filtres, analyse) via Web Audio API. Audio uniquement, pas de vidéo YouTube.
-            <br /><strong>YT IFrame (YouTube)</strong> — lecteur vidéo officiel, crossfade par volume uniquement (pas de DSP).
-            <br /><strong>Auto</strong> — DJ si les instances sont disponibles, sinon YT IFrame (résolu au démarrage).
+            <strong data-i18n="settings.mode.djName"></strong><span data-i18n="settings.mode.djDescription"></span>
+            <br /><strong data-i18n="settings.mode.youtubeName"></strong><span data-i18n="settings.mode.youtubeDescription"></span>
+            <br /><strong data-i18n="settings.mode.autoName"></strong><span data-i18n="settings.mode.autoDescription"></span>
           </p>
           <div class="modal-slider-head">
-            <label for="player-mode-select" class="modal-label">Mode</label>
+            <label for="player-mode-select" class="modal-label" data-i18n="settings.mode.selectLabel"></label>
             <select id="player-mode-select" class="modal-select">
-              <option value="auto">Auto</option>
-              <option value="piped">🔊 DJ (Audio / DSP)</option>
-              <option value="iframe">📺 YT IFrame (YouTube)</option>
-              <option value="soundcloud" hidden>SoundCloud</option>
+              <option value="auto" data-i18n="settings.mode.autoName"></option>
+              <option value="piped" data-i18n="settings.mode.djName"></option>
+              <option value="iframe" data-i18n="settings.mode.youtubeName"></option>
+              <option value="soundcloud" data-i18n="settings.mode.soundcloudName" hidden></option>
             </select>
           </div>
           <p class="modal-hint modal-hint-mini">
-            <strong>SoundCloud</strong> — lecteur officiel, crossfade par volume. Le menu d’en-tête change le mode des deux voies. « Auto » n'est atteignable que depuis ce menu.
+            <strong data-i18n="settings.mode.soundcloudName"></strong><span data-i18n="settings.mode.soundcloudDescription"></span>
           </p>
           <div id="player-mode-status" class="modal-status" hidden></div>
         </section>
 
         <section class="modal-section">
-          <h3 class="modal-subtitle">🎚️ Crossfade progressif</h3>
-          <p class="modal-hint">
-            Atteint la valeur cible du crossfade par paliers au lieu d'être instantané.
-            Mettre le palier à 100 % ou l'intervalle à 0 ms pour un comportement instantané.
-          </p>
+          <h3 class="modal-subtitle">🎚️ <span data-i18n="settings.crossfade.title"></span></h3>
+          <p class="modal-hint" data-i18n="settings.crossfade.description"></p>
 
           <div class="modal-slider-row">
             <div class="modal-slider-head">
-              <label for="xf-step-percent" class="modal-label">Palier</label>
-              <input id="xf-step-percent-num" class="modal-num-input" type="number" min="1" max="100" value="100" step="1" aria-label="Palier du crossfade progressif en pourcentage (saisie)" />
+              <label for="xf-step-percent" class="modal-label" data-i18n="settings.crossfade.step"></label>
+              <input id="xf-step-percent-num" class="modal-num-input" type="number" min="1" max="100" value="100" step="1" data-i18n-aria-label="settings.crossfade.stepInputAria" />
               <span class="modal-slider-unit">%</span>
             </div>
-            <input id="xf-step-percent" class="modal-slider" type="range" min="1" max="100" value="100" step="1" aria-label="Palier du crossfade progressif en pourcentage" />
+            <input id="xf-step-percent" class="modal-slider" type="range" min="1" max="100" value="100" step="1" data-i18n-aria-label="settings.crossfade.stepAria" />
           </div>
 
           <div class="modal-slider-row">
             <div class="modal-slider-head">
-              <label for="xf-step-interval" class="modal-label">Intervalle</label>
-              <input id="xf-step-interval-num" class="modal-num-input" type="number" min="0" max="5000" value="0" step="5" aria-label="Intervalle du crossfade progressif en millisecondes (saisie)" />
+              <label for="xf-step-interval" class="modal-label" data-i18n="settings.crossfade.interval"></label>
+              <input id="xf-step-interval-num" class="modal-num-input" type="number" min="0" max="5000" value="0" step="5" data-i18n-aria-label="settings.crossfade.intervalInputAria" />
               <span class="modal-slider-unit">ms</span>
             </div>
-            <input id="xf-step-interval" class="modal-slider" type="range" min="0" max="5000" value="0" step="5" aria-label="Intervalle du crossfade progressif en millisecondes" />
+            <input id="xf-step-interval" class="modal-slider" type="range" min="0" max="5000" value="0" step="5" data-i18n-aria-label="settings.crossfade.intervalAria" />
           </div>
 
           <div id="xf-step-status" class="modal-status" hidden></div>
         </section>
 
         <section class="modal-section">
-          <h3 class="modal-subtitle">▶ Mix automatique de la playlist</h3>
-          <p class="modal-hint">
-            Enchaîne les morceaux de la playlist en alternant les voies A et B. La durée
-            ci-dessous est celle du fondu entre deux morceaux, en secondes.
-          </p>
+          <h3 class="modal-subtitle">▶ <span data-i18n="settings.playlistMix.title"></span></h3>
+          <p class="modal-hint" data-i18n="settings.playlistMix.description"></p>
           <div class="modal-slider-head">
-            <label for="playlist-mix-fade" class="modal-label">Durée du fondu</label>
+            <label for="playlist-mix-fade" class="modal-label" data-i18n="settings.playlistMix.fadeDuration"></label>
             <input id="playlist-mix-fade" class="modal-num-input" type="number" min="1" max="15" step="1" value="4"
-              aria-label="Durée du fondu automatique de la playlist, en secondes" />
+              data-i18n-aria-label="settings.playlistMix.fadeDurationAria" />
             <span class="modal-slider-unit">s</span>
           </div>
         </section>
 
         <footer class="modal-footer">
-          <button id="api-key-clear" class="modal-btn modal-btn-secondary" type="button">Supprimer la clé</button>
-          <button id="api-key-save" class="modal-btn modal-btn-primary" type="button">Enregistrer</button>
+          <button id="api-key-clear" class="modal-btn modal-btn-secondary" type="button" data-i18n="settings.apiKey.clear"></button>
+          <button id="api-key-save" class="modal-btn modal-btn-primary" type="button" data-i18n="settings.apiKey.save"></button>
         </footer>
       </div>
 
       <div id="tab-server" class="modal-tab-pane" hidden>
         <div class="setting-group">
           <label for="cfg-max-duration">
-            Durée max des pistes (secondes)
-            <span class="tooltip-icon" tabindex="0" aria-label="Aide" data-i18n-aria-label="common.help" data-i18n-tooltip="tooltips.settings.maxDuration">ℹ️</span>
+            <span data-i18n="settings.server.maxDuration"></span>
+            <span class="tooltip-icon" tabindex="0" data-i18n-aria-label="common.help" data-i18n-tooltip="tooltips.settings.maxDuration">ℹ️</span>
           </label>
           <input type="number" id="cfg-max-duration" min="60" max="86400" step="60" placeholder="14400">
         </div>
         <div class="setting-group">
           <label for="cfg-ytdlp-timeout">
-            Timeout yt-dlp (millisecondes)
-            <span class="tooltip-icon" tabindex="0" aria-label="Aide" data-i18n-aria-label="common.help" data-i18n-tooltip="tooltips.settings.ytdlpTimeout">ℹ️</span>
+            <span data-i18n="settings.server.ytdlpTimeout"></span>
+            <span class="tooltip-icon" tabindex="0" data-i18n-aria-label="common.help" data-i18n-tooltip="tooltips.settings.ytdlpTimeout">ℹ️</span>
           </label>
           <input type="number" id="cfg-ytdlp-timeout" min="10000" max="3600000" step="1000" placeholder="600000">
         </div>
         <div class="setting-group">
           <label for="cfg-scratch-max-duration">
-            Durée max scratch (secondes)
-            <span class="tooltip-icon" tabindex="0" aria-label="Aide" data-i18n-aria-label="common.help" data-i18n-tooltip="tooltips.settings.scratchDuration">ℹ️</span>
+            <span data-i18n="settings.server.scratchDuration"></span>
+            <span class="tooltip-icon" tabindex="0" data-i18n-aria-label="common.help" data-i18n-tooltip="tooltips.settings.scratchDuration">ℹ️</span>
           </label>
           <input type="number" id="cfg-scratch-max-duration" min="60" max="7200" step="60" placeholder="600">
         </div>
         <div class="settings-actions">
-          <button type="button" id="btn-save-server-config" class="btn btn-primary">Enregistrer la config serveur</button>
+          <button type="button" id="btn-save-server-config" class="btn btn-primary" data-i18n="settings.server.save"></button>
           <span id="server-config-status" class="settings-status"></span>
         </div>
       </div>

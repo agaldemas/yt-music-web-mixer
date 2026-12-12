@@ -664,11 +664,19 @@
     var status = document.getElementById('player-mode-status');
     if (!sel) return;
 
-    function showStatus(message, ok) {
+    function showStatus(key, ok, params) {
       if (!status) return;
-      status.textContent = message;
+      if (!key) {
+        status.textContent = '';
+        status.removeAttribute('data-i18n');
+        status.removeAttribute('data-i18n-text-params');
+        status.className = 'modal-status';
+        status.hidden = true;
+        return;
+      }
+      if (window.I18n) window.I18n.bindText(status, key, params);
       status.className = 'modal-status ' + (ok ? 'modal-status-ok' : 'modal-status-err');
-      status.hidden = !message;
+      status.hidden = false;
     }
 
     sel.addEventListener('change', function () {
@@ -679,12 +687,12 @@
         // résout maintenant (Piped si dispo, sinon IFrame).
         state.playerMode = 'auto';
         persistPlayerMode('auto');
-        showStatus('Détection du mode DJ…', true);
+        showStatus('settings.mode.detecting', true);
         probePiped().then(function (pr) {
           state.pipedAvailable = pr.reachable;
           updateModeButton();
           switchResolvedMode(pr.playable ? 'piped' : 'iframe').then(function () {
-            showStatus(pr.playable ? 'Mode Auto : DJ disponible.' : 'Mode Auto : DJ indisponible, YT IFrame actif.', pr.reachable);
+            showStatus(pr.playable ? 'settings.mode.autoDjAvailable' : 'settings.mode.autoDjUnavailable', pr.reachable);
           });
         });
       } else {
@@ -692,9 +700,9 @@
           if (ok) {
             state.playerMode = m;
             persistPlayerMode(m);
-            showStatus('Mode « ' + modeLabels[m] + ' » activé.', true);
+            showStatus('settings.mode.enabled', true, { mode: modeLabels[m] });
           } else {
-            showStatus('Bascule impossible. Le mode actuel est conservé.', false);
+            showStatus('settings.mode.switchFailed', false);
           }
           syncSettingsModeSelect();
         });
@@ -2306,13 +2314,16 @@
     }
     updateButtonIndicator();
 
-    function showStatus(message, ok) {
-      status.textContent = message;
+    function showStatus(key, ok) {
+      if (window.I18n) window.I18n.bindText(status, key);
+      else status.textContent = '';
       status.className = 'modal-status ' + (ok ? 'modal-status-ok' : 'modal-status-err');
       status.hidden = false;
     }
     function hideStatus() {
       status.textContent = '';
+      status.removeAttribute('data-i18n');
+      status.removeAttribute('data-i18n-text-params');
       status.className = 'modal-status';
       status.hidden = true;
     }
@@ -2326,9 +2337,10 @@
     const btnSaveServerCfg = document.getElementById('btn-save-server-config');
     const serverCfgStatus = document.getElementById('server-config-status');
 
-    function showServerStatus(message, ok) {
+    function showServerStatus(key, ok, params) {
       if (!serverCfgStatus) return;
-      serverCfgStatus.textContent = message;
+      if (window.I18n) window.I18n.bindText(serverCfgStatus, key, params);
+      else serverCfgStatus.textContent = '';
       serverCfgStatus.style.color = ok ? '#2ecc71' : '#e74c3c';
     }
 
@@ -2343,7 +2355,7 @@
         if (typeof data.ytdlpBinTimeoutMs === 'number') cfgYtdlpTimeout.value = data.ytdlpBinTimeoutMs;
         if (typeof data.scratchMaxDurationSec === 'number') cfgScratchMaxDuration.value = data.scratchMaxDurationSec;
       } catch (err) {
-        showServerStatus('⚠️ Impossible de charger la configuration serveur', false);
+        showServerStatus('settings.server.loadFailed', false);
       }
     }
 
@@ -2387,21 +2399,25 @@
             })
           });
           if (!res.ok) {
-            const errData = await res.json().catch(function () { return {}; });
-            throw new Error(errData.error || ('HTTP ' + res.status));
+            const error = new Error('Server settings request failed');
+            error.httpStatus = res.status;
+            throw error;
           }
           const saved = await res.json();
           if (cfgMaxDuration && typeof saved.maxTrackDurationSec === 'number') cfgMaxDuration.value = saved.maxTrackDurationSec;
           if (cfgYtdlpTimeout && typeof saved.ytdlpBinTimeoutMs === 'number') cfgYtdlpTimeout.value = saved.ytdlpBinTimeoutMs;
           if (cfgScratchMaxDuration && typeof saved.scratchMaxDurationSec === 'number') cfgScratchMaxDuration.value = saved.scratchMaxDurationSec;
-          showServerStatus('✓ Configuration serveur mise à jour', true);
+          showServerStatus('settings.server.saveSuccess', true);
           setTimeout(function () {
-            if (serverCfgStatus && serverCfgStatus.textContent === '✓ Configuration serveur mise à jour') {
+            if (serverCfgStatus && serverCfgStatus.getAttribute('data-i18n') === 'settings.server.saveSuccess') {
               serverCfgStatus.textContent = '';
+              serverCfgStatus.removeAttribute('data-i18n');
+              serverCfgStatus.removeAttribute('data-i18n-text-params');
             }
           }, 3000);
         } catch (err) {
-          showServerStatus('⚠️ Erreur : ' + err.message, false);
+          showServerStatus(err && err.httpStatus ? 'settings.server.saveFailedHttp' : 'settings.server.saveFailed', false,
+            err && err.httpStatus ? { status: String(err.httpStatus) } : undefined);
         }
       });
     }
@@ -2438,14 +2454,13 @@
       const value = input.value.trim();
       // Format basique : commence par AIza (clé publique Google)
       if (value && !/^AIza[0-9A-Za-z_-]{30,}$/.test(value)) {
-        showStatus('Format de clé inattendu (devrait commencer par « AIza »). '
-          + 'Vérifier la clé sur Google Cloud Console.', false);
+        showStatus('settings.apiKey.invalidFormat', false);
         return;
       }
       SEARCH.setApiKey(value);
       updateButtonIndicator();
-      if (value) showStatus('Clé enregistrée. Vous pouvez maintenant lancer des recherches.', true);
-      else showStatus('Clé supprimée. La recherche par mot-clé est désactivée (mode URL/ID uniquement).', true);
+      if (value) showStatus('settings.apiKey.saved', true);
+      else showStatus('settings.apiKey.deletedSearchDisabled', true);
       // Fermer après un court délai pour laisser lire
       setTimeout(closeModal, 1100);
     });
@@ -2455,7 +2470,7 @@
       input.value = '';
       SEARCH.setApiKey('');
       updateButtonIndicator();
-      showStatus('Clé supprimée.', true);
+      showStatus('settings.apiKey.deleted', true);
     });
 
     // Enter dans l'input enregistre

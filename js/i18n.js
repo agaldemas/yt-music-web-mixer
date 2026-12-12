@@ -81,12 +81,25 @@
     if (scope.querySelectorAll) nodes.push.apply(nodes, scope.querySelectorAll(selector));
     nodes.forEach(function (node) {
       const textKey = node.getAttribute('data-i18n');
-      if (textKey) node.textContent = translate(textKey);
+      if (textKey) node.textContent = translate(textKey, paramsFor(node, 'text'));
       [['title', 'title'], ['aria-label', 'aria-label'], ['placeholder', 'placeholder'], ['data-tooltip', 'tooltip']].forEach(function (pair) {
         const key = node.getAttribute('data-i18n-' + pair[1]);
         if (key) node.setAttribute(pair[0], translate(key, paramsFor(node, pair[1])));
       });
     });
+  }
+
+  function bindText(node, key, params) {
+    if (!node || !normalizeLanguage(language) || typeof key !== 'string' || !key) return false;
+    node.setAttribute('data-i18n', key);
+    const paramsAttribute = 'data-i18n-text-params';
+    if (params && typeof params === 'object' && Object.keys(params).length) {
+      node.setAttribute(paramsAttribute, JSON.stringify(params));
+    } else {
+      node.removeAttribute(paramsAttribute);
+    }
+    apply(node);
+    return true;
   }
 
   function bindAttribute(node, attribute, key, params) {
@@ -143,6 +156,7 @@
     setLanguage: setLanguage,
     getLanguage: function () { return language; },
     apply: apply,
+    bindText: bindText,
     bindAttribute: bindAttribute,
   };
 })();

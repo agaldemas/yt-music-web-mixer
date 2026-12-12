@@ -1805,7 +1805,7 @@ liste. `path=../etc/passwd` et `path=notes.txt` → 404, `01 - Intro.mp3` → 20
 
 Le découpage exécutable, les décisions, les validations et le mini-skill d’ajout d’une langue sont centralisés dans [`il8n-plan-fr-en.md`](il8n-plan-fr-en.md). Ce fichier est la référence des tâches de ce chantier; ne pas dupliquer ici ses phases ni ses checklists.
 
-- [~] En cours : sélecteur et première tranche des catalogues web en place; la passe prioritaire des tooltips HTML/JavaScript FR/EN est réalisée et testée. Voir `il8n-plan-fr-en.md` pour les critères et l’état détaillé.
+- [~] En cours : sélecteur et première tranche des catalogues web en place; tooltips FR/EN, modal Paramètres (y compris ses états dynamiques) et alerte de repli sont réalisés et testés. Voir `il8n-plan-fr-en.md` pour le détail.
 - [ ] Reste à traduire/raccorder les autres textes UI, migrer les messages API en anglais, livrer le mini-skill/validateur d’ajout de langue et compléter la régression manuelle FR/EN avant de passer la phase 46 à [x].
 
 ---
