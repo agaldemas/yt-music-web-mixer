@@ -24,10 +24,12 @@
 
   var handle = null;      // FileSystemDirectoryHandle (Chromium)
   var label = '';         // nom du dossier, affiché une fois dans la popup
-  var files = new Map();  // path → File (cache + repli sans handle)
+  var files = new Map();  // path → File issu d'un dossier (cache + repli sans handle)
+  var pickedFiles = new Map(); // path → File choisi seul, disponible dans cette page
+  var fileHandles = new Map(); // path → FileSystemFileHandle (fichiers choisis un à un)
 
   function supported() { return typeof window.showDirectoryPicker === 'function'; }
-  function hasFolder() { return !!handle || files.size > 0; }
+  function hasFolder() { return !!handle || files.size > 0 || pickedFiles.size > 0; }
   function folderLabel() { return label; }
 
   // ===== Persistance du handle (IndexedDB) =====
@@ -63,6 +65,75 @@
     }).catch(function () { return false; });
   }
 
+  function savePickedHandle(path, h) {
+    return openDb().then(function (db) {
+      if (!db || !h) return false;
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction(DB_STORE, 'readwrite');
+          tx.objectStore(DB_STORE).put(h, 'picked:' + path);
+          tx.oncomplete = function () { resolve(true); };
+          tx.onerror = function () { resolve(false); };
+        } catch (_) { resolve(false); }
+      });
+    }).catch(function () { return false; });
+  }
+
+  function loadPickedHandles() {
+    return openDb().then(function (db) {
+      if (!db) return [];
+      return new Promise(function (resolve) {
+        try {
+          var store = db.transaction(DB_STORE, 'readonly').objectStore(DB_STORE);
+          var req = store.getAllKeys();
+          req.onsuccess = function () {
+            var keys = (req.result || []).filter(function (key) { return String(key).indexOf('picked:') === 0; });
+            Promise.all(keys.map(function (key) {
+              return new Promise(function (done) {
+                var get = store.get(key);
+                get.onsuccess = function () { done({ path: String(key).slice(7), handle: get.result || null }); };
+                get.onerror = function () { done(null); };
+              });
+            })).then(resolve);
+          };
+          req.onerror = function () { resolve([]); };
+        } catch (_) { resolve([]); }
+      });
+    }).catch(function () { return []; });
+  }
+
+  // Donne une identité stable à un fichier choisi seul. Le handle, pas son
+  // nom, permet de le retrouver plus tard sans copier son contenu au serveur.
+  function registerPickedFile(h, file) {
+    if (!file || !file.name) return Promise.resolve(null);
+    var token = window.crypto && typeof window.crypto.randomUUID === 'function'
+      ? window.crypto.randomUUID()
+      : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+    var name = String(file.name).replace(/[\/\\\u0000-\u001f]/g, '_').replace(/\.\./g, '_');
+    var path = '__picked__/' + token + '/' + name;
+    pickedFiles.set(path, file);
+    if (h) fileHandles.set(path, h);
+    return h ? savePickedHandle(path, h).then(function () { return path; }) : Promise.resolve(path);
+  }
+
+  function restorePickedFiles() {
+    return loadPickedHandles().then(function (rows) {
+      return Promise.all(rows.map(function (row) {
+        if (!row || !row.handle || typeof row.handle.getFile !== 'function') return false;
+        return permission(row.handle).then(function (access) {
+          // Ne pas ouvrir plusieurs dialogues de permission au chargement :
+          // un handle refusé reste dans la playlist et se réassocie au clic.
+          if (access !== 'granted') return false;
+          fileHandles.set(row.path, row.handle);
+          return row.handle.getFile().then(function (file) {
+            files.set(row.path, file);
+            return true;
+          }).catch(function () { return false; });
+        }).catch(function () { return false; });
+      }));
+    });
+  }
+
   function loadStoredHandle() {
     return openDb().then(function (db) {
       if (!db) return null;
@@ -95,16 +166,19 @@
   // retrouvé dans IndexedDB avec la permission encore accordée.
   function ensureAccess() {
     if (hasFolder()) return Promise.resolve(true);
-    if (!supported()) return Promise.resolve(false);
-    return loadStoredHandle().then(function (h) {
-      if (!h) return false;
-      return permission(h).then(function (state) {
-        if (state === 'granted') { adopt(h); return true; }
-        if (state !== 'prompt') return false;
-        return requestAccess(h).then(function (ok) {
-          if (!ok) return false;
-          adopt(h);
-          return true;
+    return restorePickedFiles().then(function () {
+      if (hasFolder()) return true;
+      if (!supported()) return false;
+      return loadStoredHandle().then(function (h) {
+        if (!h) return false;
+        return permission(h).then(function (state) {
+          if (state === 'granted') { adopt(h); return true; }
+          if (state !== 'prompt') return false;
+          return requestAccess(h).then(function (ok) {
+            if (!ok) return false;
+            adopt(h);
+            return true;
+          });
         });
       });
     }).catch(function () { return false; });
@@ -192,7 +266,14 @@
   function resolve(path) {
     var p = String(path || '');
     if (!p) return Promise.resolve(null);
+    if (pickedFiles.has(p)) return Promise.resolve(pickedFiles.get(p));
     if (files.has(p)) return Promise.resolve(files.get(p));
+    if (fileHandles.has(p)) {
+      return fileHandles.get(p).getFile().then(function (file) {
+        pickedFiles.set(p, file);
+        return file;
+      }).catch(function () { return null; });
+    }
     if (!handle || typeof handle.getFileHandle !== 'function') return Promise.resolve(null);
     return handle.getFileHandle(p)
       .then(function (fh) { return fh.getFile(); })
@@ -228,6 +309,7 @@
     adoptFiles: adoptFiles,
     scan: scan,
     resolve: resolve,
+    registerPickedFile: registerPickedFile,
     writePlaylist: writePlaylist,
     PLAYLIST_FILE: PLAYLIST_FILE,
     MAX_FILES: MAX_FILES,

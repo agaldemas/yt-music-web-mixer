@@ -163,5 +163,32 @@ function setup(hasBackend, scPreviewBatch = 0) {
     await tick();
     assert.equal(badges().length, 0, 'une réponse périmée reste ignorée après réouverture');
   } finally { e.close(); }
+  const localQueue = setup(true);
+  const lq = localQueue.w;
+  try {
+    await tick();
+    const file = new lq.File(['audio'], 'LOVANA.mp3', { type: 'audio/mpeg' });
+    lq.state.resolvedMode = 'piped';
+    lq.state.sourceKind.A = 'local';
+    lq.state.videoIds.A = '';
+    lq.state.localFiles.A = file;
+    lq.state.localQueuePaths.A = '__picked__/one/LOVANA.mp3';
+    lq.state.players.A.lastLocalTitle = 'LOVANA - Pitiky';
+    lq.state.players.A.lastLocalArtist = 'LOVANA';
+    lq.state.players.A.getDuration = () => 186;
+    let queued = null;
+    lq.QueuePanel = { add: async item => { queued = item; return { ok: true }; } };
+    lq.document.querySelector('.deck-msg-send[data-deck=A]').click();
+    assert.equal(lq.document.getElementById('msg-send-modal').hidden, false, 'fichier local ouvre les cues sans messagerie');
+    lq.document.getElementById('msg-cue-slider').value = '12';
+    lq.document.getElementById('msg-cue-end').value = '90';
+    lq.document.getElementById('msg-send-confirm').click();
+    await tick(); await tick();
+    assert.equal(queued.src, 'local', 'fichier local envoyé directement à la playlist');
+    assert.equal(queued.path, '__picked__/one/LOVANA.mp3', 'chemin local persistable transmis');
+    assert.equal(queued.title, 'LOVANA - Pitiky', 'titre ID3 conservé');
+    assert.equal(queued.cueAt, 12, 'cue de départ conservé');
+    assert.equal(queued.cueEndAt, 90, 'cue de fin conservé');
+  } finally { lq.close(); }
   console.log('Modes : clavier, délai de recherche, mix YT/SC, sélection explicite, fichier local et Piped vérifiés.');
 })().catch(err => { console.error(err); process.exitCode = 1; });

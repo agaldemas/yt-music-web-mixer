@@ -15,9 +15,9 @@
   // Récupère le player d'un deck SANS le recréer. Le player est créé une seule
   // fois par app.js (initDeck). On y accède au moment du clic (les boutons
   // peuvent être câblés avant que state.players soit peuplé).
-  function loadFile(deckId, file) {
+  function loadFile(deckId, file, fileHandle) {
     if (window.YTMixerApp && typeof window.YTMixerApp.loadLocalFile === 'function') {
-      return window.YTMixerApp.loadLocalFile(deckId, file);
+      return window.YTMixerApp.loadLocalFile(deckId, file, fileHandle);
     }
     var s = window.state;
     var player = s && s.players && s.players[deckId];
@@ -49,12 +49,12 @@
           excludeAcceptAllOption: true
         }).then(function (handlesArray) {
           var handle = handlesArray && handlesArray[0];
-          if (!handle) return;
-          return handle.getFile();
-        }).then(function (file) {
-          if (!file) return;
+          if (!handle) return null;
+          return handle.getFile().then(function (file) { return { file: file, handle: handle }; });
+        }).then(function (picked) {
+          if (!picked || !picked.file) return;
           btnElement.disabled = true;
-          loadFile(deckId, file).then(function () {
+          loadFile(deckId, picked.file, picked.handle).then(function () {
             btnElement.disabled = false;
           }, function (err) {
             btnElement.disabled = false;

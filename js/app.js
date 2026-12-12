@@ -48,6 +48,7 @@
     soundCloudAvailable: false,
     soundCloudPreviewBatch: 0,
     localFiles: { A: null, B: null },
+    localQueuePaths: { A: '', B: '' },
     visualizers: { A: null, B: null, master: null }, // instances Visualizer par voie + master
     bpmRafId: null,                      // boucle de rafraîchissement des badges BPM
     // Cue points & boucles (phase 10) — mode Piped uniquement
@@ -922,7 +923,7 @@
       currentTime = p?.getCurrentTime?.() || 0;
       wasPlaying = p?.getPlayerState?.() === STATE.PLAYING;
     } catch (_) { /* Un lecteur en cours de chargement peut ne pas répondre. */ }
-    return { source, videoId, file, info: state.videoInfo[deck], currentTime, wasPlaying };
+    return { source, videoId, file, localPath: source === 'local' ? state.localQueuePaths[deck] : '', info: state.videoInfo[deck], currentTime, wasPlaying };
   }
 
   function rememberTrack(deck, track) {
@@ -1002,6 +1003,7 @@
       state.sourceKind[deck] = track?.source || targetSource;
       state.videoInfo[deck] = track?.info || null;
       state.localFiles[deck] = track?.file || null;
+      state.localQueuePaths[deck] = track?.localPath || '';
       if (target === 'soundcloud') { state.muted[deck] = true; updateMuteButtonUI(deck); }
       createDeckPlayer(deck, unavailable ? '' : track?.videoId, unavailable ? null : track);
       const placeholder = document.querySelector('.player-placeholder[data-deck="' + deck + '"]');
@@ -1067,6 +1069,7 @@
     state.videoIds[deck] = videoId || '';
     state.sourceKind[deck] = source;
     state.localFiles[deck] = null;
+    state.localQueuePaths[deck] = '';
     state.videoInfo[deck] = info ? Object.assign({ id: videoId }, info) : null;
     if (DeckTransport) DeckTransport.clearDownloadStatus(deck);
     updateNowPlaying(deck);
@@ -1801,13 +1804,14 @@
       var cueEl = bar.querySelector('.deck-msg-cue');
       var countEl = bar.querySelector('.deck-msg-count');
       var queueEl = bar.querySelector('.deck-queue-btn');
+      var labelEl = bar.querySelector('.deck-msg-label');
 
-      // La playlist persistée fait foi au chargement : sa tête s'affiche même
-      // sans message en mémoire. À défaut, la tête de file des messages reste
-      // l'affichage de secours (compatibilité).
+      // La playlist persistée prime ; sinon la barre affiche un message reçu.
+      // Le libellé distingue les deux files, que le popup playlist ne mélange pas.
       var top = window.QueuePanel && typeof window.QueuePanel.top === 'function'
         ? window.QueuePanel.top()
         : null;
+      if (labelEl) labelEl.textContent = top ? 'Playlist' : 'Message';
       if (!top && !head) {
         bar.hidden = true;
         return;
@@ -1861,15 +1865,25 @@
           // cue, puis la retirer de la file (l'entrée suivante remonte).
           btn.setAttribute('aria-busy', 'true');
           btn.disabled = true;
-          applyMessageToDeck(deck, queueTopToMessage(top));
-          var settle = function () { btn.removeAttribute('aria-busy'); };
-          if (typeof QP.take === 'function') QP.take(top.index).then(settle, settle);
-          else settle();
-          // Un message miroir du même envoi traîne encore : on le consomme.
-          var mirror = DM.head();
-          if (mirror && mirror.track && mirror.track.id === top.id) {
-            DM.claim(mirror.id, deck).catch(function () { /* déjà pris ailleurs */ });
-          }
+          loadQueueItemOnDeck(deck, top).then(function (loaded) {
+            if (!loaded) {
+              btn.removeAttribute('aria-busy');
+              btn.disabled = false;
+              return;
+            }
+            var mirror = DM.head();
+            if (mirror && mirror.track && mirror.track.id === top.id) {
+              DM.claim(mirror.id, deck).catch(function () { /* déjà pris ailleurs */ });
+            }
+            if (typeof QP.take === 'function') {
+              return QP.take(top.index).then(function () { btn.removeAttribute('aria-busy'); });
+            }
+            btn.removeAttribute('aria-busy');
+          }).catch(function (err) {
+            btn.removeAttribute('aria-busy');
+            btn.disabled = false;
+            showDeckError(deck, (err && err.message) || 'Impossible de charger cette piste de la playlist.');
+          });
           return;
         }
 
@@ -1989,6 +2003,34 @@
     }
   }
 
+  function loadQueueItemOnDeck(deck, item) {
+    if (!item || item.src !== 'local') {
+      applyMessageToDeck(deck, queueTopToMessage(item));
+      return Promise.resolve(true);
+    }
+    var FL = window.FolderLibrary;
+    var ML = window.MusicLibrary;
+    var resolveFile = FL && typeof FL.resolve === 'function'
+      ? Promise.resolve(FL.ensureAccess ? FL.ensureAccess() : true).then(function () { return FL.resolve(item.path); })
+      : Promise.resolve(null);
+    return resolveFile.then(function (file) {
+      if (file && window.YTMixerApp && typeof window.YTMixerApp.loadQueuedLocalFile === 'function') {
+        return window.YTMixerApp.loadQueuedLocalFile(deck, file, item.path, item.cueAt);
+      }
+      if (ML && ML.available() && window.YTMixerApp && typeof window.YTMixerApp.loadLocalUrl === 'function') {
+        return ML.playableUrl(item.path).then(function (url) {
+          return window.YTMixerApp.loadLocalUrl(deck, url, String(item.path || '').split('/').pop());
+        }).then(function () {
+          var player = state.players[deck];
+          if (player && player.pauseVideo) player.pauseVideo();
+          if (Number(item.cueAt) > 0 && player && player.seekTo) player.seekTo(Number(item.cueAt));
+          return true;
+        });
+      }
+      throw new Error('Fichier local introuvable ou accès au fichier refusé.');
+    });
+  }
+
   // ===== Cue de fin (playlist) — pause automatique =====
   // Une seule boucle pour les deux voies, démarrée à la demande et arrêtée dès
   // qu'aucune borne ne reste. `getPlayerState() === 1` = PLAYING.
@@ -2024,6 +2066,7 @@
     if (!modal) return;
 
     var trackEl = document.getElementById('msg-send-track');
+    var modalTitle = document.getElementById('msg-send-title');
     var slider = document.getElementById('msg-cue-slider');
     var valueEl = document.getElementById('msg-cue-value');
     var durEl = document.getElementById('msg-cue-duration');
@@ -2092,11 +2135,14 @@
       var btn = document.querySelector('.deck-msg-send[data-deck="' + deck + '"]');
       if (!btn) return;
       btn.addEventListener('click', function () {
-        if (!DM || !DM.isEnabled()) {
+        var info = state.videoInfo[deck];
+        var isLocal = state.sourceKind[deck] === 'local' && !!state.localFiles[deck];
+        if (modalTitle) modalTitle.textContent = isLocal ? '♫ Ajouter à la playlist' : '📨 Envoyer la piste';
+        confirmBtn.textContent = isLocal ? 'Ajouter à la playlist' : 'Envoyer';
+        if (!isLocal && (!DM || !DM.isEnabled())) {
           showDeckError(deck, 'Messagerie indisponible : serveur local requis.');
           return;
         }
-        var info = state.videoInfo[deck];
         if (!state.videoIds[deck] && !state.localFiles[deck]) {
           showDeckError(deck, 'Chargez d’abord une piste dans cette voie.');
           return;
@@ -2158,11 +2204,48 @@
     });
 
     confirmBtn.addEventListener('click', function () {
-      if (!msgSendDeck || !DM) return;
-      var info = state.videoInfo[msgSendDeck] && state.videoInfo[msgSendDeck];
-      // Piste chargée par URL collée : `videoInfo` reste null, mais le bandeau
-      // « en cours » affiche déjà le titre — c'est la source de repli.
-      var npTitleEl = document.querySelector('.deck-nowplaying[data-deck="' + msgSendDeck + '"] .np-title');
+      if (!msgSendDeck) return;
+      var deck = msgSendDeck;
+      var info = state.videoInfo[deck];
+      var cueAt = currentCue();
+      // Fin au maximum = aucune borne (jusqu'à la fin du morceau).
+      var cueEndAt = currentCueEnd();
+      if (cueEndAt >= cueMax() || cueEndAt <= cueAt) cueEndAt = 0;
+      if (state.sourceKind[deck] === 'local') {
+        var path = state.localQueuePaths[deck];
+        var file = state.localFiles[deck];
+        var player = state.players[deck];
+        var queue = window.QueuePanel;
+        if (!path || !file || !queue || typeof queue.add !== 'function') {
+          statusEl.textContent = 'Impossible d’ajouter ce fichier local : référence de playlist indisponible.';
+          statusEl.hidden = false;
+          return;
+        }
+        confirmBtn.disabled = true;
+        var localTitle = (player && player.lastLocalTitle) || (file && file.name) || 'Fichier local';
+        queue.add({
+          id: path,
+          src: 'local',
+          path: path,
+          size: Number(file.size) || 0,
+          title: localTitle,
+          uploader: (player && player.lastLocalArtist) || '',
+          duration: Number(player && player.getDuration && player.getDuration()) || Number(slider.max) || 0,
+          thumbnailUrl: '',
+          cueAt: cueAt,
+          cueEndAt: cueEndAt,
+        }).then(function () {
+          confirmBtn.disabled = false;
+          closeModal();
+        }).catch(function (err) {
+          confirmBtn.disabled = false;
+          statusEl.textContent = (err && err.message) ? err.message : 'Ajout à la playlist impossible.';
+          statusEl.hidden = false;
+        });
+        return;
+      }
+      if (!DM) return;
+      var npTitleEl = document.querySelector('.deck-nowplaying[data-deck="' + deck + '"] .np-title');
       var fallbackTitle = npTitleEl && npTitleEl.textContent !== '—' ? npTitleEl.textContent.trim() : '';
       var track = {
         provider: info && info.provider === 'soundcloud' ? 'soundcloud' : 'youtube',
@@ -2177,10 +2260,6 @@
         return;
       }
       confirmBtn.disabled = true;
-      var cueAt = currentCue();
-      // Fin au maximum = aucune borne (jusqu'à la fin du morceau).
-      var cueEndAt = currentCueEnd();
-      if (cueEndAt >= cueMax() || cueEndAt <= cueAt) cueEndAt = 0;
       DM.send({ track: track, cueAt: cueAt, cueEndAt: cueEndAt }).then(function () {
         // Le deck d'origine doit voir la file bouger : la piste envoyée entre
         // aussi dans la playlist, puis on relit immédiatement la file.
@@ -2826,7 +2905,7 @@
   window.state = state;
   // Exposé pour que bpm-detector.js puisse reporter le pitch résultant d'un
   // sync BPM vers le slider de l'UI (applyPitch est défini dans la closure).
-  async function loadLocalFileOnDeck(deck, file) {
+  async function loadLocalFileOnDeck(deck, file, fileHandle) {
     if (state.resolvedMode !== 'piped') {
       const switched = await switchResolvedMode('piped', { localOnly: true });
       if (!switched) throw new Error('Impossible d’activer le moteur audio local.');
@@ -2838,7 +2917,12 @@
     state.videoIds[deck] = '';
     state.videoInfo[deck] = null;
     state.localFiles[deck] = file;
+    state.localQueuePaths[deck] = '';
     const result = await player.loadLocalFile(file);
+    const FL = window.FolderLibrary;
+    if (FL && typeof FL.registerPickedFile === 'function') {
+      state.localQueuePaths[deck] = await FL.registerPickedFile(fileHandle || null, file) || '';
+    }
     updateNowPlaying(deck);
     return result;
   }
@@ -2858,9 +2942,32 @@
     state.videoInfo[deck] = null;
     // Le mix vérifie que la voie joue toujours la bonne entrée via ce nom.
     state.localFiles[deck] = { name: name || String(url || '').split('/').pop() };
+    state.localQueuePaths[deck] = '';
     const result = await player.loadLocalFile(url);
     updateNowPlaying(deck);
     return result;
+  }
+
+  // Charge une entrée locale de la playlist en pause, en conservant son chemin
+  // persistant (ne pas la convertir en URL/ID YouTube).
+  async function loadQueuedLocalFileOnDeck(deck, file, path, cueAt) {
+    if (state.resolvedMode !== 'piped') {
+      const switched = await switchResolvedMode('piped', { localOnly: true });
+      if (!switched) throw new Error('Impossible d’activer le moteur audio local.');
+    }
+    const player = state.players[deck];
+    if (!player || typeof player.loadLocalFile !== 'function') throw new Error('Lecteur audio local indisponible.');
+    rememberTrack(deck, captureDeck(deck));
+    state.sourceKind[deck] = 'local';
+    state.videoIds[deck] = '';
+    state.videoInfo[deck] = null;
+    state.localFiles[deck] = file;
+    state.localQueuePaths[deck] = path;
+    await player.loadLocalFile(file);
+    if (typeof player.pauseVideo === 'function') player.pauseVideo();
+    if (Number(cueAt) > 0 && typeof player.seekTo === 'function') player.seekTo(Number(cueAt));
+    updateNowPlaying(deck);
+    return true;
   }
 
   // Charge une piste en PAUSE au cue, sur le chemin déjà utilisé par les
@@ -2880,6 +2987,7 @@
     applyPitch: applyPitch,
     loadLocalFile: loadLocalFileOnDeck,
     loadLocalUrl: loadLocalUrlOnDeck,
+    loadQueuedLocalFile: loadQueuedLocalFileOnDeck,
     switchResolvedMode: switchResolvedMode,
     cueTrack: cueTrackOnDeck,
   };

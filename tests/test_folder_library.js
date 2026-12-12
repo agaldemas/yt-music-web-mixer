@@ -91,11 +91,22 @@ function fakeIndexedDb(store) {
             const tx = { oncomplete: null, onerror: null };
             tx.objectStore = function () {
               return {
-                put: function (value) { store.current = value; },
-                get: function () {
+                put: function (value, key) {
+                  if (key === 'current') store.current = value;
+                  else store[String(key)] = value;
+                },
+                get: function (key) {
                   const r = {};
                   Promise.resolve().then(function () {
-                    r.result = store.current;
+                    r.result = key === 'current' ? store.current : store[String(key)];
+                    if (r.onsuccess) r.onsuccess();
+                  });
+                  return r;
+                },
+                getAllKeys: function () {
+                  const r = {};
+                  Promise.resolve().then(function () {
+                    r.result = Object.keys(store).filter((key) => key !== 'current').concat(store.current ? ['current'] : []);
                     if (r.onsuccess) r.onsuccess();
                   });
                   return r;
@@ -179,6 +190,16 @@ function loadLibrary(win) {
   ok(restored === true, 'dossier restauré depuis IndexedDB, sans sélecteur');
   ok(FL3.hasFolder() === true && FL3.folderLabel() === 'Set', 'dossier utilisable après restauration');
   ok((await FL3.resolve('02 - Intro.mp3')) !== null, 'fichier résolu après restauration');
+
+  // --- Fichier choisi seul : identité et handle persistés -----------------
+  const pickedHandle = fileHandle('LOVANA.mp3', 32000);
+  const pickedFile = await pickedHandle.getFile();
+  const pickedPath = await FL3.registerPickedFile(pickedHandle, pickedFile);
+  ok(pickedPath.startsWith('__picked__/') && pickedPath.endsWith('/LOVANA.mp3'), 'fichier seul reçoit un chemin de playlist stable');
+  ok((await FL3.resolve(pickedPath)) === pickedFile, 'fichier seul immédiatement résolvable');
+  const FL4 = loadLibrary(win);
+  ok(await FL4.ensureAccess(), 'handles de fichiers seuls restaurés depuis IndexedDB');
+  ok((await FL4.resolve(pickedPath)).name === 'LOVANA.mp3', 'fichier seul résolu après rechargement');
 
   // --- Repli sans File System Access ------------------------------------
   const win2 = makeWindow();
