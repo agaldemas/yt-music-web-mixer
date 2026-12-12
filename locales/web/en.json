@@ -176,5 +176,36 @@
     "pipedFallback": "⚠️ DJ playback is unavailable. To preserve mixing, switch both decks to YT IFrame?",
     "switchBoth": "Switch both decks",
     "dismiss": "Dismiss alert"
+  },
+  "deck": {
+    "titleA": "Deck A",
+    "titleB": "Deck B",
+    "muteEnable": "Enable sound",
+    "muteEnabled": "Sound on",
+    "noVideoLoaded": "No video loaded",
+    "loadLocal": "Load local",
+    "saveLocal": "Save local",
+    "addToPlaylist": "Add to playlist",
+    "transportPlayPause": "Play / Pause",
+    "position": "Position",
+    "duration": "Duration",
+    "positionSlider": "Track position"
+  },
+  "search": {
+    "placeholder": "Search for a track…",
+    "inputAriaA": "Search deck A",
+    "inputAriaB": "Search deck B",
+    "submitAria": "Run search",
+    "youtubeMode": "⚪ YouTube API",
+    "pipedModeEnabled": "🟢 Piped search"
+  },
+  "playlist": {
+    "mixStart": "Start mix",
+    "mixStop": "Stop mix",
+    "linkFolder": "Link folder",
+    "createFromFolder": "Create playlist",
+    "saveJson": "Save",
+    "loadJson": "Load",
+    "clear": "Clear"
   }
 }

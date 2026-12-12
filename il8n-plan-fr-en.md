@@ -69,16 +69,20 @@ L’inventaire de l’interface web a commencé. Les deux pages produit sont `in
 - Mettre à jour `lang` sur l’élément `<html>` et rafraîchir les textes statiques et les vues déjà rendues sans recharger la page. Les données ou pistes chargées ne sont ni effacées ni rechargées.
 - [x] Première tranche branchée sur les deux pages : sélecteur persistant, application aux titres/outils de l’en-tête, changement sans rechargement, JSON via route HTTP et registre généré chargé à la demande en `file://`.
 
-### Phase 3 — Traduire toutes les surfaces
+### Phase 3 — Traduire les surfaces d’interface
 
-- [x] Passe prioritaire terminée : les tooltips HTML recensés initialement sur `index.html` et `sequencer.html` sont liés à des clés des catalogues; les valeurs françaises redondantes ont été retirées du markup pour que les JSON restent la source de traduction. Les tooltips dynamiques des decks, recherche, playlist, lecture en cours, sauvegarde locale et séquenceur utilisent `I18n.bindAttribute`. Les noms/titres de fichiers et pistes fournis par l’utilisateur restent des données, pas des libellés à traduire.
-- [x] Tranche suivante réalisée : en-tête commun (alerte de repli) et modal Paramètres en FR/EN, y compris onglets, API key, modes, crossfade, mix playlist, paramètres serveur et retours d’état dynamiques. Les textes traduisibles du markup ne gardent pas de copie française; les libellés DJ anglais restent identiques.
-- Déclarer les tooltips statiques par `data-i18n-title` / `data-i18n-tooltip` et leurs noms accessibles par `data-i18n-aria-label`; les textes dynamiques utilisent `I18n.bindText(node, key, params)` et les attributs dynamiques `I18n.bindAttribute(node, attribute, key, params)`, qui conservent clé/paramètres pour le changement de langue.
+**Périmètre :** traduire uniquement les libellés et textes d’interface écrits par l’application (dont tooltips et messages d’erreur), à partir de valeurs fixes dans les catalogues JSON statiques. Un contrôle peut choisir une clé fixe selon son état, mais ne pas localiser les résultats de recherche, métadonnées de pistes, compteurs, noms de fichiers ou autres données fournies/générées à l’exécution.
+
+- [x] Passe prioritaire terminée : les tooltips recensés sur `index.html` et `sequencer.html` utilisent des clés; le texte traduit ne réside que dans les JSON. Les contrôles créés/actualisés à l’exécution réutilisent ces clés statiques via `I18n.bindAttribute`; les noms/titres de fichiers et de pistes restent des données non traduites.
+- [x] Tranche suivante réalisée : en-tête commun (alerte de repli) et modal Paramètres en FR/EN, y compris onglets, API key, modes, crossfade, mix playlist et paramètres serveur; les messages d’erreur applicatifs sont des entrées fixes des catalogues. Les libellés DJ anglais restent identiques.
+- [x] Tranche decks/recherche réalisée : titres A/B, mute/unmute, champ et bouton de recherche, sélecteurs YouTube/Piped, commandes de fichier local, placeholder lecteur et ARIA du transport ont des clés FR/EN. Les états de contrôle sélectionnent des libellés prévus dans les ressources statiques; aucun résultat de recherche n’est traduit.
+- [x] Boutons de la fenêtre Playlist localisés en FR/EN : démarrer/arrêter le mix, associer/créer depuis un dossier, sauvegarder, charger, vider et fermer; les textes, tooltips et noms accessibles viennent des catalogues statiques, les icônes restent séparées.
+- Les catalogues JSON restent la seule source de traduction. Un élément UI rendu après interaction peut recevoir une clé fixe via `I18n.bindText` / `I18n.bindAttribute`; ne pas traduire de texte assemblé depuis des données runtime.
 - Ne pas traduire le libellé visible DJ déjà en anglais pour corriger son tooltip français : les deux surfaces ont des clés/règles séparées.
-- Verrou de sortie tooltip : test statique qui échoue sur tout `title`/`data-tooltip` non localisé dans les pages produit, tests de changement FR→EN pour les tooltips statiques et dynamiques, et aucun texte français écrit par l’application restant dans un tooltip en EN.
-- Poursuivre la migration avec les surfaces propres aux decks, à la recherche, à la playlist et aux paramètres restants.
-- Dans les modules JS, remplacer les chaînes littérales UI par `I18n.t(...)`; pour HTML, utiliser les attributs de traduction définis dans le contrat.
-- Couvrir aussi les chaînes créées après interaction : erreurs, confirmations, états de chargement, contenu dynamique, dialogues et labels accessibles.
+- Verrou de sortie tooltip : détecter les `title`/`data-tooltip` sans clé, vérifier les clés contre les deux catalogues et tester le rendu FR→EN; aucun texte français d’interface ne doit rester dans un tooltip EN.
+- Poursuivre avec les libellés fixes des autres panneaux et réglages, ainsi que leurs tooltips. Ne pas localiser les résultats de recherche, contenus de lignes de playlist, compteurs ni textes composés à partir de données d’exécution; seuls les libellés d’interface prévus dans les catalogues et les messages d’erreur applicatifs sont traduits.
+- Dans le HTML et les modules JS, référencer des clés de ressources statiques pour les textes d’interface; ne pas fabriquer de phrases localisées à partir de résultats, métadonnées, compteurs ou autres valeurs dynamiques.
+- Couvrir les messages d’erreur écrits par l’application en les stockant comme entrées fixes des catalogues; ne pas localiser les messages ou contenus transmis par des sources externes.
 - Garder intactes les chaînes externes (titres/artistes de pistes, noms propres, URLs, identifiants et valeurs de configuration), sauf demande produit explicite.
 - Pour les contrôles DJ, tout libellé qui est déjà en anglais reste strictement identique, casse comprise, en FR comme en EN; cela couvre notamment les libellés de la capture (`GAIN`, `LOW`, `MID`, `HIGH`, `FILTER`, `PITCH`, `CUE`, `IN`, `OUT`, `LOOP`, `Save loop`, `Play both`, `Pause both`, `Auto XF`, `Sync B > A`, `SYNC BPM`, `Master`, `SCRATCH`, `BPM`) et `Play`, `Stop`, `Pause`. Ne traduire que les libellés actuellement français.
 
@@ -119,14 +123,9 @@ Le validateur compare récursivement les clés uniquement entre `locales/web/fr.
 - Parcours manuel FR/EN des deux pages produit en HTTP(S), y compris textes longs, playlist, dialogues et lecteurs d’écran; vérifier également en `file://` le changement de langue et le chargement des mêmes JSON web.
 - Commandes prévues : `npm run i18n:check`, vérifications syntaxiques du projet et `npm test`. Confirmer les scripts réellement présents avant de les lancer.
 
-### Phase 7 — Traduire les commentaires de code en anglais
+### Hors périmètre — Commentaires de code
 
-- Après stabilisation et validation de l’i18n, faire une passe distincte sur les commentaires rédigés en français dans le code source maintenu : frontend, serveur, scripts et tests maintenus.
-- Traduire les commentaires vers un anglais technique clair sans modifier le code exécutable, les chaînes UI, les données, noms d’API ou documentation utilisateur.
-- Préserver le sens, les avertissements de sécurité et les contraintes audio; supprimer seulement les commentaires devenus faux, après vérification de leur contenu.
-- Exclure les dépendances tierces/vendored (notamment `js/vendor/tone.js`), fichiers générés, minifiés et snapshots externes. Ne pas réécrire les commentaires déjà en anglais.
-- Vérifier un diff limité aux commentaires, puis `npm run check:syntax` et `npm test`; aucun changement de comportement ne doit apparaître.
-
+La traduction des commentaires source ne fait pas partie de cette internationalisation UI. La traiter uniquement dans une demande séparée; les ressources traduisibles de ce plan restent les catalogues statiques.
 ## Hors v1
 
 - Paramètre API `language` pour obtenir les messages serveur dans une autre langue : reporté à une évolution ultérieure; en v1, le serveur répond en anglais depuis son propre catalogue JSON.

@@ -93,15 +93,15 @@
     <div class="modal-content" role="document">
       <header class="modal-header">
         <h2 id="queue-title">♫ Playlist</h2>
-        <button id="queue-mix-toggle" class="queue-file-btn queue-mix-btn" type="button" aria-pressed="false" data-i18n-title="tooltips.playlist.mixStart" aria-label="Lancer le mix automatique de la playlist" data-i18n-aria-label="tooltips.playlist.mixStart">▶ Lancer le mix</button>
-        <button id="queue-folder-link" class="queue-file-btn" type="button" hidden data-i18n-title="tooltips.playlist.linkFolder" aria-label="Associer le dossier des MP3 à la playlist" data-i18n-aria-label="tooltips.playlist.linkFolderAria">📂 Associer le dossier</button>
-        <button id="queue-folder-json" class="queue-file-btn" type="button" data-i18n-title="tooltips.playlist.createFromFolder" aria-label="Créer une playlist depuis un dossier de MP3" data-i18n-aria-label="tooltips.playlist.createFromFolderAria">📁 Depuis dossier</button>
-        <button id="queue-save-json" class="queue-file-btn" type="button" data-i18n-title="tooltips.playlist.exportJson" aria-label="Sauvegarder la playlist en JSON" data-i18n-aria-label="tooltips.playlist.exportJson">⬇ Save</button>
-        <button id="queue-load-json" class="queue-file-btn" type="button" data-i18n-title="tooltips.playlist.importJson" aria-label="Charger une playlist JSON (ajoute à la liste)" data-i18n-aria-label="tooltips.playlist.importJson">⬆ Load</button>
-        <button id="queue-clear" class="queue-file-btn queue-clear-btn" type="button" data-i18n-title="tooltips.playlist.clear" aria-label="Vider la playlist" data-i18n-aria-label="tooltips.playlist.clearAria">🗑 Clear</button>
+        <button id="queue-mix-toggle" class="queue-file-btn queue-mix-btn" type="button" aria-pressed="false" data-i18n-title="tooltips.playlist.mixStart" data-i18n-aria-label="tooltips.playlist.mixStart"><span class="queue-mix-icon" aria-hidden="true">▶</span> <span id="queue-mix-label" data-i18n="playlist.mixStart"></span></button>
+        <button id="queue-folder-link" class="queue-file-btn" type="button" hidden data-i18n-title="tooltips.playlist.linkFolder" data-i18n-aria-label="tooltips.playlist.linkFolderAria"><span aria-hidden="true">📂</span> <span data-i18n="playlist.linkFolder"></span></button>
+        <button id="queue-folder-json" class="queue-file-btn" type="button" data-i18n-title="tooltips.playlist.createFromFolder" data-i18n-aria-label="tooltips.playlist.createFromFolderAria"><span aria-hidden="true">📁</span> <span data-i18n="playlist.createFromFolder"></span></button>
+        <button id="queue-save-json" class="queue-file-btn" type="button" data-i18n-title="tooltips.playlist.exportJson" data-i18n-aria-label="tooltips.playlist.exportJson"><span aria-hidden="true">⬇</span> <span data-i18n="playlist.saveJson"></span></button>
+        <button id="queue-load-json" class="queue-file-btn" type="button" data-i18n-title="tooltips.playlist.importJson" data-i18n-aria-label="tooltips.playlist.importJson"><span aria-hidden="true">⬆</span> <span data-i18n="playlist.loadJson"></span></button>
+        <button id="queue-clear" class="queue-file-btn queue-clear-btn" type="button" data-i18n-title="tooltips.playlist.clear" data-i18n-aria-label="tooltips.playlist.clearAria"><span aria-hidden="true">🗑</span> <span data-i18n="playlist.clear"></span></button>
         <input id="queue-load-input" type="file" accept=".json,application/json" hidden />
         <span id="queue-totals" class="queue-totals"></span>
-        <button class="modal-close" type="button" data-close-modal="queue" aria-label="Fermer la playlist">✕</button>
+        <button id="queue-close" class="modal-close" type="button" data-close-modal="queue" data-i18n-aria-label="common.close">✕</button>
       </header>
       <div id="queue-mix-status" class="queue-mix-status" aria-live="polite"></div>
       <div id="queue-body" class="queue-body" aria-live="polite"></div>
@@ -240,19 +240,19 @@
     <section class="deck deck-a" data-deck="A">
       <header class="deck-header">
         <span class="deck-badge deck-badge-a">A</span>
-        <h2 class="deck-title">Voie A</h2>
-        <button class="deck-mute-btn" type="button" data-deck="A" aria-pressed="false">🔇 Activer le son</button>
+        <h2 class="deck-title" data-i18n="deck.titleA"></h2>
+        <button class="deck-mute-btn" type="button" data-deck="A" aria-pressed="false"><span class="deck-mute-icon" aria-hidden="true">🔇</span> <span class="deck-mute-label" data-i18n="deck.muteEnable"></span></button>
       </header>
 
       <div class="deck-search">
-        <input type="search" class="search-input" data-deck="A" placeholder="Rechercher un morceau…" aria-label="Recherche voie A" />
-        <button class="search-btn" type="button" data-deck="A">🔍</button>
-        <button class="deck-results-clear" type="button" data-deck="A" aria-label="Effacer la recherche de la voie A" data-i18n-aria-label="tooltips.deck.clearSearch" data-i18n-title="tooltips.deck.clearSearch" hidden>✕</button>
+        <input type="search" class="search-input" data-deck="A" data-i18n-placeholder="search.placeholder" data-i18n-aria-label="search.inputAriaA" />
+        <button class="search-btn" type="button" data-deck="A" data-i18n-aria-label="search.submitAria">🔍</button>
+        <button class="deck-results-clear" type="button" data-deck="A" data-i18n-aria-label="tooltips.deck.clearSearch" data-i18n-title="tooltips.deck.clearSearch" hidden>✕</button>
       </div>
 
       <div class="deck-search-mode">
         <button class="search-mode-btn" type="button" data-deck="A" aria-pressed="false" hidden>YT ↔ SC</button>
-        <button class="search-piped-btn" type="button" data-deck="A" aria-pressed="false" hidden>⚪ YouTube API</button>
+        <button class="search-piped-btn" type="button" data-deck="A" aria-pressed="false" hidden><span class="piped-mode-label" data-i18n="search.youtubeMode"></span></button>
       </div>
 
       <div class="deck-msg-bar" data-deck="A" hidden>
@@ -262,7 +262,7 @@
           <span class="deck-msg-cue"></span>
         </button>
         <span class="deck-msg-count" data-deck="A" hidden></span>
-        <button class="deck-queue-btn" type="button" data-deck="A" data-i18n-title="tooltips.deck.openPlaylist" aria-label="Ouvrir la playlist" data-i18n-aria-label="tooltips.playlist.open" hidden>
+        <button class="deck-queue-btn" type="button" data-deck="A" data-i18n-title="tooltips.deck.openPlaylist" data-i18n-aria-label="tooltips.playlist.open" hidden>
           <span class="deck-queue-icon" aria-hidden="true">☰</span>
           <span class="deck-queue-badge">0</span>
         </button>
@@ -283,15 +283,15 @@
       </div>
 
       <div class="deck-local-row">
-        <button id="deck-load-local-a" class="deck-local-btn" type="button" data-i18n-title="tooltips.deck.loadLocal">📁 Load local</button>
-        <button id="deck-save-local-a" class="deck-local-btn" type="button" data-i18n-title="tooltips.deck.saveLocal" disabled>💾 Save local</button>
-        <button class="deck-local-btn deck-msg-send" type="button" data-deck="A" data-i18n-title="tooltips.deck.addToPlaylist" disabled>+ playlist</button>
+        <button id="deck-load-local-a" class="deck-local-btn" type="button" data-i18n-title="tooltips.deck.loadLocal"><span aria-hidden="true">📁</span> <span data-i18n="deck.loadLocal"></span></button>
+        <button id="deck-save-local-a" class="deck-local-btn" type="button" data-i18n-title="tooltips.deck.saveLocal" disabled><span aria-hidden="true">💾</span> <span data-i18n="deck.saveLocal"></span></button>
+        <button class="deck-local-btn deck-msg-send" type="button" data-deck="A" data-i18n-title="tooltips.deck.addToPlaylist" disabled><span data-i18n="deck.addToPlaylist"></span></button>
       </div>
 
       <div class="deck-player">
         <!-- Lecteur YouTube injecté ici -->
         <div class="player-placeholder" data-deck="A">
-          <span>Aucune vidéo chargée</span>
+          <span data-i18n="deck.noVideoLoaded"></span>
         </div>
         <div id="player-A"><!-- iframe YouTube --></div>
         <!-- Visualiseur spectre/waveform (mode Piped uniquement) -->
@@ -311,13 +311,13 @@
       </div>
 
       <div class="deck-transport" data-deck="A">
-        <button class="dt-play" type="button" aria-label="Lecture / Pause"><span class="dt-icon">▶</span></button>
-        <span class="dt-current" aria-label="Position">0:00</span>
+        <button class="dt-play" type="button" data-i18n-aria-label="deck.transportPlayPause"><span class="dt-icon">▶</span></button>
+        <span class="dt-current" data-i18n-aria-label="deck.position">0:00</span>
         <div class="dt-timeline">
           <svg class="dt-waveform" viewBox="0 0 600 100" preserveAspectRatio="none" aria-hidden="true"><path /></svg>
-          <input class="dt-seek" type="range" min="0" max="0" value="0" step="0.1" aria-label="Position du morceau" />
+          <input class="dt-seek" type="range" min="0" max="0" value="0" step="0.1" data-i18n-aria-label="deck.positionSlider" />
         </div>
-        <span class="dt-duration" aria-label="Durée">0:00</span>
+        <span class="dt-duration" data-i18n-aria-label="deck.duration">0:00</span>
       </div>
 
       <!-- Bloc DJ (EQ 3 bandes + filtre DJ) — visible uniquement en mode Piped -->
@@ -395,19 +395,19 @@
     <section class="deck deck-b" data-deck="B">
       <header class="deck-header">
         <span class="deck-badge deck-badge-b">B</span>
-        <h2 class="deck-title">Voie B</h2>
-        <button class="deck-mute-btn" type="button" data-deck="B" aria-pressed="false">🔇 Activer le son</button>
+        <h2 class="deck-title" data-i18n="deck.titleB"></h2>
+        <button class="deck-mute-btn" type="button" data-deck="B" aria-pressed="false"><span class="deck-mute-icon" aria-hidden="true">🔇</span> <span class="deck-mute-label" data-i18n="deck.muteEnable"></span></button>
       </header>
 
       <div class="deck-search">
-        <input type="search" class="search-input" data-deck="B" placeholder="Rechercher un morceau…" aria-label="Recherche voie B" />
-        <button class="search-btn" type="button" data-deck="B">🔍</button>
-        <button class="deck-results-clear" type="button" data-deck="B" aria-label="Effacer la recherche de la voie B" data-i18n-aria-label="tooltips.deck.clearSearch" data-i18n-title="tooltips.deck.clearSearch" hidden>✕</button>
+        <input type="search" class="search-input" data-deck="B" data-i18n-placeholder="search.placeholder" data-i18n-aria-label="search.inputAriaB" />
+        <button class="search-btn" type="button" data-deck="B" data-i18n-aria-label="search.submitAria">🔍</button>
+        <button class="deck-results-clear" type="button" data-deck="B" data-i18n-aria-label="tooltips.deck.clearSearch" data-i18n-title="tooltips.deck.clearSearch" hidden>✕</button>
       </div>
 
       <div class="deck-search-mode">
         <button class="search-mode-btn" type="button" data-deck="B" aria-pressed="false" hidden>YT ↔ SC</button>
-        <button class="search-piped-btn" type="button" data-deck="B" aria-pressed="false" hidden>⚪ YouTube API</button>
+        <button class="search-piped-btn" type="button" data-deck="B" aria-pressed="false" hidden><span class="piped-mode-label" data-i18n="search.youtubeMode"></span></button>
       </div>
 
       <div class="deck-msg-bar" data-deck="B" hidden>
@@ -417,7 +417,7 @@
           <span class="deck-msg-cue"></span>
         </button>
         <span class="deck-msg-count" data-deck="B" hidden></span>
-        <button class="deck-queue-btn" type="button" data-deck="B" data-i18n-title="tooltips.deck.openPlaylist" aria-label="Ouvrir la playlist" data-i18n-aria-label="tooltips.playlist.open" hidden>
+        <button class="deck-queue-btn" type="button" data-deck="B" data-i18n-title="tooltips.deck.openPlaylist" data-i18n-aria-label="tooltips.playlist.open" hidden>
           <span class="deck-queue-icon" aria-hidden="true">☰</span>
           <span class="deck-queue-badge">0</span>
         </button>
@@ -438,14 +438,14 @@
       </div>
 
       <div class="deck-local-row">
-        <button id="deck-load-local-b" class="deck-local-btn" type="button" data-i18n-title="tooltips.deck.loadLocal">📁 Load local</button>
-        <button id="deck-save-local-b" class="deck-local-btn" type="button" data-i18n-title="tooltips.deck.saveLocal" disabled>💾 Save local</button>
-        <button class="deck-local-btn deck-msg-send" type="button" data-deck="B" data-i18n-title="tooltips.deck.addToPlaylist" disabled>+ playlist</button>
+        <button id="deck-load-local-b" class="deck-local-btn" type="button" data-i18n-title="tooltips.deck.loadLocal"><span aria-hidden="true">📁</span> <span data-i18n="deck.loadLocal"></span></button>
+        <button id="deck-save-local-b" class="deck-local-btn" type="button" data-i18n-title="tooltips.deck.saveLocal" disabled><span aria-hidden="true">💾</span> <span data-i18n="deck.saveLocal"></span></button>
+        <button class="deck-local-btn deck-msg-send" type="button" data-deck="B" data-i18n-title="tooltips.deck.addToPlaylist" disabled><span data-i18n="deck.addToPlaylist"></span></button>
       </div>
 
       <div class="deck-player">
         <div class="player-placeholder" data-deck="B">
-          <span>Aucune vidéo chargée</span>
+          <span data-i18n="deck.noVideoLoaded"></span>
         </div>
         <div id="player-B"><!-- iframe YouTube --></div>
         <!-- Visualiseur spectre/waveform (mode Piped uniquement) -->
@@ -465,13 +465,13 @@
       </div>
 
       <div class="deck-transport" data-deck="B">
-        <button class="dt-play" type="button" aria-label="Lecture / Pause"><span class="dt-icon">▶</span></button>
-        <span class="dt-current" aria-label="Position">0:00</span>
+        <button class="dt-play" type="button" data-i18n-aria-label="deck.transportPlayPause"><span class="dt-icon">▶</span></button>
+        <span class="dt-current" data-i18n-aria-label="deck.position">0:00</span>
         <div class="dt-timeline">
           <svg class="dt-waveform" viewBox="0 0 600 100" preserveAspectRatio="none" aria-hidden="true"><path /></svg>
-          <input class="dt-seek" type="range" min="0" max="0" value="0" step="0.1" aria-label="Position du morceau" />
+          <input class="dt-seek" type="range" min="0" max="0" value="0" step="0.1" data-i18n-aria-label="deck.positionSlider" />
         </div>
-        <span class="dt-duration" aria-label="Durée">0:00</span>
+        <span class="dt-duration" data-i18n-aria-label="deck.duration">0:00</span>
       </div>
 
       <!-- Bloc DJ (EQ 3 bandes + filtre DJ) — visible uniquement en mode Piped -->

@@ -26,6 +26,13 @@ const dynamicSettingsKeys = [
   'settings.server.saveFailed',
   'settings.server.saveFailedHttp',
 ];
+const dynamicDeckKeys = ['deck.muteEnable', 'deck.muteEnabled'];
+const deckUiKeys = [
+  'deck.titleA', 'deck.titleB', 'deck.noVideoLoaded', 'deck.loadLocal', 'deck.saveLocal',
+  'deck.addToPlaylist', 'deck.transportPlayPause', 'deck.position', 'deck.duration', 'deck.positionSlider',
+];
+const searchUiKeys = ['search.placeholder', 'search.inputAriaA', 'search.inputAriaB', 'search.submitAria', 'search.youtubeMode', 'search.pipedModeEnabled'];
+const playlistUiKeys = ['playlist.mixStart', 'playlist.mixStop', 'playlist.linkFolder', 'playlist.createFromFolder', 'playlist.saveJson', 'playlist.loadJson', 'playlist.clear'];
 const html = '<!doctype html><html lang="fr"><body>' +
   '<label for="language-select" data-i18n="common.language">Langue</label>' +
   '<select id="language-select" data-i18n-aria-label="common.language"><option value="fr">Français</option><option value="en">English</option></select>' +
@@ -75,6 +82,10 @@ function createDom(url, fileMode) {
       assert.equal(typeof lookup(catalogs.fr, key), 'string', 'FR dynamic settings key: ' + key);
       assert.equal(typeof lookup(catalogs.en, key), 'string', 'EN dynamic settings key: ' + key);
     }
+    for (const key of dynamicDeckKeys.concat(deckUiKeys, searchUiKeys, playlistUiKeys)) {
+      assert.equal(typeof lookup(catalogs.fr, key), 'string', 'FR playlist/deck/search key: ' + key);
+      assert.equal(typeof lookup(catalogs.en, key), 'string', 'EN playlist/deck/search key: ' + key);
+    }
     ({ dom } = createDom('http://127.0.0.1:5400/', false));
     const win = dom.window;
     win.localStorage.setItem('ytwm.language', 'fr');
@@ -85,12 +96,28 @@ function createDom(url, fileMode) {
     win.I18n.bindAttribute(cueTooltip, 'data-tooltip', 'tooltips.playlist.loadCue', { deck: 'A', cue: '1:20' });
     const dynamicText = win.document.querySelector('#dynamic-text');
     win.I18n.bindText(dynamicText, 'settings.mode.enabled', { mode: 'DJ' });
+    const muteText = win.document.createElement('span');
+    win.document.body.appendChild(muteText);
+    win.I18n.bindText(muteText, 'deck.muteEnable');
+    const muteEnabledText = win.document.createElement('span');
+    win.document.body.appendChild(muteEnabledText);
+    win.I18n.bindText(muteEnabledText, 'deck.muteEnabled');
+    const pipedText = win.document.createElement('span');
+    win.document.body.appendChild(pipedText);
+    win.I18n.bindText(pipedText, 'search.pipedModeEnabled');
+    const mixStopText = win.document.createElement('span');
+    win.document.body.appendChild(mixStopText);
+    win.I18n.bindText(mixStopText, 'playlist.mixStop');
     assert.equal(win.document.documentElement.lang, 'fr');
     assert.equal(win.document.querySelector('#settings').textContent, 'Paramètres');
     assert.equal(win.document.querySelector('#tooltip-help').getAttribute('data-tooltip'), 'Aide');
     assert.equal(cueTooltip.title, 'Charger dans la voie A, en pause à 1:20 — retire la piste de la playlist');
     assert.equal(cueTooltip.getAttribute('data-tooltip'), cueTooltip.title);
     assert.equal(dynamicText.textContent, 'Mode « DJ » activé.');
+    assert.equal(muteText.textContent, 'Activer le son');
+    assert.equal(muteEnabledText.textContent, 'Son activé');
+    assert.equal(pipedText.textContent, '🟢 Recherche Piped');
+    assert.equal(mixStopText.textContent, 'Arrêter le mix');
     assert.equal(win.document.querySelector('#playlist').title, 'Ouvrir la playlist');
     assert.equal(win.document.querySelector('#language-select').getAttribute('aria-label'), 'Langue');
     win.document.querySelector('#language-select').value = 'en';
@@ -102,6 +129,10 @@ function createDom(url, fileMode) {
     assert.equal(cueTooltip.title, 'Load on deck A paused at 1:20 — remove the track from the playlist');
     assert.equal(cueTooltip.getAttribute('data-tooltip'), cueTooltip.title);
     assert.equal(dynamicText.textContent, 'Mode “DJ” enabled.');
+    assert.equal(muteText.textContent, 'Enable sound');
+    assert.equal(muteEnabledText.textContent, 'Sound on');
+    assert.equal(pipedText.textContent, '🟢 Piped search');
+    assert.equal(mixStopText.textContent, 'Stop mix');
     assert.equal(win.document.querySelector('#playlist').title, 'Open playlist');
     assert.equal(win.localStorage.getItem('ytwm.language'), 'en');
     dom.window.close();
@@ -166,25 +197,75 @@ function createDom(url, fileMode) {
         assert.equal(document.querySelector('#settings-title [data-i18n]').textContent, 'Paramètres');
         assert.equal(document.querySelector('#api-key-save').textContent, 'Enregistrer');
         assert.equal(document.querySelector('.tooltip-icon').getAttribute('aria-label'), 'Aide');
+        assert.equal(document.querySelector('#queue-mix-label').textContent, 'Lancer le mix');
+        assert.equal(document.querySelector('#queue-folder-link [data-i18n]').textContent, 'Associer le dossier');
+        assert.equal(document.querySelector('#queue-folder-json [data-i18n]').textContent, 'Créer une playlist');
+        assert.equal(document.querySelector('#queue-folder-link').getAttribute('aria-label'), 'Associer le dossier des MP3 à la playlist');
+        assert.equal(document.querySelector('#queue-folder-json').getAttribute('aria-label'), 'Créer une playlist depuis un dossier de MP3');
+        assert.equal(document.querySelector('#queue-save-json').getAttribute('aria-label'), 'Sauvegarder la playlist en JSON');
+        assert.equal(document.querySelector('#queue-load-json').getAttribute('aria-label'), 'Charger une playlist JSON (ajoute à la liste)');
+        assert.equal(document.querySelector('#queue-clear').getAttribute('aria-label'), 'Vider la playlist');
+        assert.equal(document.querySelector('#queue-save-json [data-i18n]').textContent, 'Sauvegarder');
+        assert.equal(document.querySelector('#queue-load-json [data-i18n]').textContent, 'Charger');
+        assert.equal(document.querySelector('#queue-clear [data-i18n]').textContent, 'Vider');
+        assert.equal(document.querySelector('#queue-close').getAttribute('aria-label'), 'Fermer');
+        assert.deepEqual([...document.querySelectorAll('.deck-title')].map(node => node.textContent), ['Voie A', 'Voie B']);
+        assert.deepEqual([...document.querySelectorAll('.deck-mute-label')].map(node => node.textContent), ['Activer le son', 'Activer le son']);
+        assert.equal(document.querySelector('.search-input[data-deck="A"]').placeholder, 'Rechercher un morceau…');
+        assert.equal(document.querySelector('.search-input[data-deck="A"]').getAttribute('aria-label'), 'Recherche voie A');
+        assert.equal(document.querySelector('.search-input[data-deck="B"]').getAttribute('aria-label'), 'Recherche voie B');
+        assert.equal(document.querySelector('.deck-a .search-btn').getAttribute('aria-label'), 'Lancer la recherche');
+        assert.equal(document.querySelector('.deck-a .piped-mode-label').textContent, '⚪ YouTube API');
+        assert.equal(document.querySelector('#deck-load-local-a [data-i18n]').textContent, 'Charger en local');
+        assert.equal(document.querySelector('#deck-save-local-a [data-i18n]').textContent, 'Sauvegarder en local');
+        assert.equal(document.querySelector('.deck-a .deck-msg-send [data-i18n]').textContent, 'Ajouter à la playlist');
+        assert.equal(document.querySelector('.player-placeholder[data-deck="A"] span').textContent, 'Aucune vidéo chargée');
+        assert.equal(document.querySelector('.deck-a .dt-play').getAttribute('aria-label'), 'Lecture / Pause');
+        assert.equal(document.querySelector('.deck-a .dt-seek').getAttribute('aria-label'), 'Position du morceau');
       }
       await productWindow.I18n.setLanguage('en');
       if (index === 0) {
         assert.equal(document.querySelector('#queue-mix-toggle').title, 'Play the playlist alternating between A and B, with a crossfade between tracks');
         assert.equal(document.querySelector('.tooltip-icon').getAttribute('data-tooltip'), 'Maximum duration accepted for full extraction. Example: 14400 for 4 hours, 1800 for 30 minutes.');
         assert.equal(document.querySelector('.tooltip-icon').getAttribute('aria-label'), 'Help');
+        assert.equal(document.querySelector('#queue-mix-label').textContent, 'Start mix');
+        assert.equal(document.querySelector('#queue-folder-link [data-i18n]').textContent, 'Link folder');
+        assert.equal(document.querySelector('#queue-folder-json [data-i18n]').textContent, 'Create playlist');
+        assert.equal(document.querySelector('#queue-folder-link').getAttribute('aria-label'), 'Link the MP3 folder to the playlist');
+        assert.equal(document.querySelector('#queue-folder-json').getAttribute('aria-label'), 'Create a playlist from an MP3 folder');
+        assert.equal(document.querySelector('#queue-save-json').getAttribute('aria-label'), 'Save the playlist as JSON');
+        assert.equal(document.querySelector('#queue-load-json').getAttribute('aria-label'), 'Load a JSON playlist and append its entries');
+        assert.equal(document.querySelector('#queue-clear').getAttribute('aria-label'), 'Clear the playlist');
+        assert.equal(document.querySelector('#queue-save-json [data-i18n]').textContent, 'Save');
+        assert.equal(document.querySelector('#queue-load-json [data-i18n]').textContent, 'Load');
+        assert.equal(document.querySelector('#queue-clear [data-i18n]').textContent, 'Clear');
+        assert.equal(document.querySelector('#queue-close').getAttribute('aria-label'), 'Close');
         assert.equal(document.querySelector('[data-reset="gain"]').getAttribute('aria-label'), 'Reset gain');
         assert.equal(document.querySelector('#settings-title [data-i18n]').textContent, 'Settings');
         assert.equal(document.querySelector('#api-key-input').placeholder, 'AIzaSy... (stored locally and sent only to Google)');
         assert.equal(document.querySelector('#api-key-save').textContent, 'Save');
         assert.equal(document.querySelector('#player-mode-select option[value="piped"]').textContent, 'DJ (Audio / DSP)');
         assert.equal(document.querySelector('#pfa-switch').textContent, 'Switch both decks');
+        assert.deepEqual([...document.querySelectorAll('.deck-title')].map(node => node.textContent), ['Deck A', 'Deck B']);
+        assert.deepEqual([...document.querySelectorAll('.deck-mute-label')].map(node => node.textContent), ['Enable sound', 'Enable sound']);
+        assert.equal(document.querySelector('.search-input[data-deck="A"]').placeholder, 'Search for a track…');
+        assert.equal(document.querySelector('.search-input[data-deck="A"]').getAttribute('aria-label'), 'Search deck A');
+        assert.equal(document.querySelector('.search-input[data-deck="B"]').getAttribute('aria-label'), 'Search deck B');
+        assert.equal(document.querySelector('.deck-a .search-btn').getAttribute('aria-label'), 'Run search');
+        assert.equal(document.querySelector('.deck-a .piped-mode-label').textContent, '⚪ YouTube API');
+        assert.equal(document.querySelector('#deck-load-local-a [data-i18n]').textContent, 'Load local');
+        assert.equal(document.querySelector('#deck-save-local-a [data-i18n]').textContent, 'Save local');
+        assert.equal(document.querySelector('.deck-a .deck-msg-send [data-i18n]').textContent, 'Add to playlist');
+        assert.equal(document.querySelector('.player-placeholder[data-deck="A"] span').textContent, 'No video loaded');
+        assert.equal(document.querySelector('.deck-a .dt-play').getAttribute('aria-label'), 'Play / Pause');
+        assert.equal(document.querySelector('.deck-a .dt-seek').getAttribute('aria-label'), 'Track position');
       } else {
         assert.equal(document.querySelector('#randomize').title, 'Generate a new musically sensible pattern on each click');
         assert.equal(document.querySelector('#sample-remove').title, 'Remove the audio sample');
       }
       productWindow.close();
     }
-    console.log('I18n web: rendu, changement, persistance HTTP, registre file://, tooltips et paramètres FR/EN vérifiés.');
+    console.log('I18n web: rendu, changement, persistance HTTP, registre file://, tooltips, paramètres, decks, recherche et playlist FR/EN vérifiés.');
   } catch (error) {
     if (dom) dom.window.close();
     console.error(error);

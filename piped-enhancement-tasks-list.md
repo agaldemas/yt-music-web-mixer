@@ -1805,8 +1805,8 @@ liste. `path=../etc/passwd` et `path=notes.txt` → 404, `01 - Intro.mp3` → 20
 
 Le découpage exécutable, les décisions, les validations et le mini-skill d’ajout d’une langue sont centralisés dans [`il8n-plan-fr-en.md`](il8n-plan-fr-en.md). Ce fichier est la référence des tâches de ce chantier; ne pas dupliquer ici ses phases ni ses checklists.
 
-- [~] En cours : sélecteur et première tranche des catalogues web en place; tooltips FR/EN, modal Paramètres (y compris ses états dynamiques) et alerte de repli sont réalisés et testés. Voir `il8n-plan-fr-en.md` pour le détail.
-- [ ] Reste à traduire/raccorder les autres textes UI, migrer les messages API en anglais, livrer le mini-skill/validateur d’ajout de langue et compléter la régression manuelle FR/EN avant de passer la phase 46 à [x].
+- [~] En cours : tooltips FR/EN, modal Paramètres et alerte de repli terminés; decks/recherche et boutons de la fenêtre Playlist (dont démarrer/arrêter le mix et tooltips) sont localisés/testés. Voir `il8n-plan-fr-en.md` pour le détail.
+- [ ] Reste : libellés/tooltips UI fixes non traduits, messages d’erreur applicatifs et messages API en anglais, mini-skill/validateur d’ajout de langue et régression manuelle FR/EN. Exclure les résultats, métadonnées et textes construits à partir de données dynamiques avant de passer la phase 46 à [x].
 
 ---
 

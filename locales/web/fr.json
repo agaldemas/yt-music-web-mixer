@@ -176,5 +176,36 @@
     "pipedFallback": "⚠️ Lecture DJ indisponible. Pour préserver le mixage, basculer les deux decks en YT IFrame ?",
     "switchBoth": "Basculer les deux",
     "dismiss": "Ignorer l'alerte"
+  },
+  "deck": {
+    "titleA": "Voie A",
+    "titleB": "Voie B",
+    "muteEnable": "Activer le son",
+    "muteEnabled": "Son activé",
+    "noVideoLoaded": "Aucune vidéo chargée",
+    "loadLocal": "Charger en local",
+    "saveLocal": "Sauvegarder en local",
+    "addToPlaylist": "Ajouter à la playlist",
+    "transportPlayPause": "Lecture / Pause",
+    "position": "Position",
+    "duration": "Durée",
+    "positionSlider": "Position du morceau"
+  },
+  "search": {
+    "placeholder": "Rechercher un morceau…",
+    "inputAriaA": "Recherche voie A",
+    "inputAriaB": "Recherche voie B",
+    "submitAria": "Lancer la recherche",
+    "youtubeMode": "⚪ YouTube API",
+    "pipedModeEnabled": "🟢 Recherche Piped"
+  },
+  "playlist": {
+    "mixStart": "Lancer le mix",
+    "mixStop": "Arrêter le mix",
+    "linkFolder": "Associer le dossier",
+    "createFromFolder": "Créer une playlist",
+    "saveJson": "Sauvegarder",
+    "loadJson": "Charger",
+    "clear": "Vider"
   }
 }

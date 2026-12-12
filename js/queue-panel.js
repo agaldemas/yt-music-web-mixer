@@ -216,7 +216,11 @@
     var st = M && typeof M.status === 'function' ? M.status() : null;
     var running = !!(st && st.running);
     if (els.mixToggle) {
-      els.mixToggle.textContent = running ? '■ Arrêter le mix' : '▶ Lancer le mix';
+      var mixIcon = els.mixToggle.querySelector('.queue-mix-icon');
+      var mixLabel = els.mixToggle.querySelector('.queue-mix-label');
+      var mixLabelKey = running ? 'playlist.mixStop' : 'playlist.mixStart';
+      if (mixIcon) mixIcon.textContent = running ? '■' : '▶';
+      if (mixLabel && window.I18n) window.I18n.bindText(mixLabel, mixLabelKey);
       els.mixToggle.setAttribute('aria-pressed', running ? 'true' : 'false');
       var mixTooltipKey = running ? 'tooltips.playlist.mixStop' : 'tooltips.playlist.mixStart';
       if (window.I18n) {

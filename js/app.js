@@ -476,12 +476,16 @@
   function updateMuteButtonUI(deck) {
     var btn = document.querySelector('.deck-mute-btn[data-deck="' + deck + '"]');
     if (!btn) return;
+    var label = btn.querySelector('.deck-mute-label');
+    var icon = btn.querySelector('.deck-mute-icon');
     if (state.muted[deck]) {
       btn.setAttribute('aria-pressed', 'false');
-      btn.textContent = '🔇 Activer le son';
+      if (icon) icon.textContent = '🔇';
+      if (label && window.I18n) window.I18n.bindText(label, 'deck.muteEnable');
     } else {
       btn.setAttribute('aria-pressed', 'true');
-      btn.textContent = '🔊 Son activé';
+      if (icon) icon.textContent = '🔊';
+      if (label && window.I18n) window.I18n.bindText(label, 'deck.muteEnabled');
     }
   }
 

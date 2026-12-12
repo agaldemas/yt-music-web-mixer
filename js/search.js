@@ -1416,8 +1416,9 @@
       pipedBtnEl.hidden = !hasKey;
       pipedBtnEl.setAttribute('aria-pressed', forced ? 'true' : 'false');
       if (!hasKey) return;
-      pipedBtnEl.textContent = forced ? '🟢 Recherche Piped' : '⚪ YouTube API';
       if (window.I18n) {
+        const label = pipedBtnEl.querySelector('.piped-mode-label');
+        if (label) window.I18n.bindText(label, forced ? 'search.pipedModeEnabled' : 'search.youtubeMode');
         var pipedTooltipKey = forced ? 'tooltips.search.pipedApi' : 'tooltips.search.youtubeApi';
         window.I18n.bindAttribute(pipedBtnEl, 'title', pipedTooltipKey);
         window.I18n.bindAttribute(pipedBtnEl, 'aria-label', pipedTooltipKey);

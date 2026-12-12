@@ -28,15 +28,16 @@ const HTML = `
     <div class="modal-backdrop" data-close-modal="queue"></div>
     <div class="modal-content">
       <header class="modal-header">
-        <h2 id="queue-title">♫ File d'attente</h2>
-        <button id="queue-mix-toggle" class="queue-file-btn" aria-pressed="false">▶ Lancer le mix</button>
-        <button id="queue-folder-json" class="queue-file-btn">📁 Depuis dossier</button>
-        <button id="queue-save-json" class="queue-file-btn">⬇ Save</button>
-        <button id="queue-load-json" class="queue-file-btn">⬆ Load</button>
-        <button id="queue-clear" class="queue-file-btn queue-clear-btn">🗑 Clear</button>
+        <h2 id="queue-title">♫ Playlist</h2>
+        <button id="queue-mix-toggle" class="queue-file-btn" aria-pressed="false"><span class="queue-mix-icon" aria-hidden="true">▶</span> <span id="queue-mix-label" class="queue-mix-label" data-i18n="playlist.mixStart">Lancer le mix</span></button>
+        <button id="queue-folder-link" class="queue-file-btn" hidden><span aria-hidden="true">📂</span> <span data-i18n="playlist.linkFolder">Associer le dossier</span></button>
+        <button id="queue-folder-json" class="queue-file-btn"><span aria-hidden="true">📁</span> <span data-i18n="playlist.createFromFolder">Créer une playlist</span></button>
+        <button id="queue-save-json" class="queue-file-btn"><span aria-hidden="true">⬇</span> <span data-i18n="playlist.saveJson">Sauvegarder</span></button>
+        <button id="queue-load-json" class="queue-file-btn"><span aria-hidden="true">⬆</span> <span data-i18n="playlist.loadJson">Charger</span></button>
+        <button id="queue-clear" class="queue-file-btn queue-clear-btn"><span aria-hidden="true">🗑</span> <span data-i18n="playlist.clear">Vider</span></button>
         <input id="queue-load-input" type="file" hidden />
         <span id="queue-totals"></span>
-        <button class="modal-close" data-close-modal="queue">✕</button>
+        <button id="queue-close" class="modal-close" data-close-modal="queue" aria-label="Fermer">✕</button>
       </header>
       <div id="queue-mix-status"></div>
       <div id="queue-body" class="queue-body"></div>
@@ -130,6 +131,18 @@ async function waitFor(predicate, label) {
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
   };
   win.LocalAPI = { available: () => true, fetch: win.fetch };
+  let currentMixStatus = { running: false };
+  let onMixChange = null;
+  win.PlaylistMix = {
+    init(options) { onMixChange = options.onChange; },
+    status() { return currentMixStatus; },
+    isRunning() { return currentMixStatus.running; },
+  };
+  const mixLabels = { 'playlist.mixStart': 'Lancer le mix', 'playlist.mixStop': 'Arrêter le mix' };
+  win.I18n = {
+    bindText(node, key) { node.setAttribute('data-i18n', key); node.textContent = mixLabels[key]; },
+    bindAttribute(node, attribute, key) { node.setAttribute(attribute, key); },
+  };
 
   const badge = win.document.querySelector('.deck-queue-badge');
   win.QueuePanel.init({});
@@ -143,6 +156,17 @@ async function waitFor(predicate, label) {
   ok(win.document.getElementById('queue-modal').hidden === false, 'popup visible à l’ouverture');
   await waitFor(() => win.QueuePanel.count() === 3 && win.document.querySelectorAll('.queue-row').length === 3,
     'rendu des trois entrées');
+  const mixToggle = win.document.getElementById('queue-mix-toggle');
+  ok(mixToggle.querySelector('.queue-mix-label').textContent === 'Lancer le mix', 'libellé initial du bouton de mix');
+  currentMixStatus = { running: true, index: 0, total: 3, deck: 'A', title: 'Alpha' };
+  onMixChange();
+  ok(mixToggle.querySelector('.queue-mix-label').textContent === 'Arrêter le mix', 'libellé dynamique pendant le mix');
+  ok(mixToggle.querySelector('.queue-mix-icon').textContent === '■', 'icône du bouton suit le mix');
+  ok(mixToggle.getAttribute('aria-pressed') === 'true', 'bouton de mix expose son état actif');
+  ok(mixToggle.title === 'tooltips.playlist.mixStop', 'tooltip du bouton suit l’état actif');
+  currentMixStatus = { running: false };
+  onMixChange();
+  ok(mixToggle.querySelector('.queue-mix-label').textContent === 'Lancer le mix', 'libellé revient à l’état initial');
   ok(win.document.getElementById('queue-totals').textContent.indexOf('3 morceaux') === 0, 'en-tête : nombre de morceaux');
 
   const rows = win.document.querySelectorAll('.queue-row');
@@ -267,23 +291,23 @@ async function waitFor(predicate, label) {
   const res = await win.QueuePanel.importJson('{ pas du json');
   ok(res === null && calls.post.length === postsInvalid, 'JSON illisible ignoré sans requête');
 
-  // --- Clear : vider la playlist d'un clic -------------------------------
+  // --- Vider : action de suppression de la playlist ----------------------
   entries = [
     makeEntry(0, { title: 'Delta', uploader: 'Chaîne D' }),
     makeEntry(1, { title: 'Epsilon', uploader: 'Chaîne E' }),
   ];
   win.QueuePanel.open();
-  await waitFor(() => win.QueuePanel.count() === 2, 'deux entrées avant Clear');
+  await waitFor(() => win.QueuePanel.count() === 2, 'deux entrées avant Vider');
   const clearBtn = win.document.getElementById('queue-clear');
-  ok(!!clearBtn, 'bouton Clear présent dans la fenêtre playlist');
-  ok(clearBtn.textContent.indexOf('Clear') !== -1, 'libellé Clear');
+  ok(!!clearBtn, 'bouton Vider présent dans la fenêtre playlist');
+  ok(clearBtn.textContent.indexOf('Vider') !== -1, 'libellé Vider en français');
   ok(clearBtn.previousElementSibling && clearBtn.previousElementSibling.id === 'queue-load-json',
-    'Clear placé juste à droite de Load');
+    'Vider placé juste à droite de Charger');
   const clearsBefore = calls.clear || 0;
   ok((await win.QueuePanel.clearAll()) === true, 'clearAll réussit');
   ok((calls.clear || 0) === clearsBefore + 1, 'un seul DELETE /api/queue');
   ok(win.QueuePanel.count() === 0, 'playlist vidée');
-  ok(win.document.querySelectorAll('.queue-row').length === 0, 'plus aucune ligne après Clear');
+  ok(win.document.querySelectorAll('.queue-row').length === 0, 'plus aucune ligne après Vider');
   ok(badge.textContent === '0', 'badge remis à zéro');
   win.QueuePanel.close();
 
