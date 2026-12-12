@@ -12,7 +12,7 @@ L’inventaire de l’interface web a commencé. Les deux pages produit sont `in
 - Les termes déjà universels dans l’univers DJ/audio restent tels quels dans les deux langues, notamment `Play`, `Stop` et `Pause`. Pour les contrôles DJ, la règle est plus large : tout libellé déjà en anglais dans l’interface reste strictement identique en FR et en EN, casse comprise. La capture de référence confirme notamment `SCRATCH`, `BPM`, `GAIN`, `LOW`, `MID`, `HIGH`, `FILTER`, `PITCH`, `CUE`, `IN`, `OUT`, `LOOP`, `Save loop`, `Play both`, `Pause both`, `Auto XF`, `Sync B > A`, `SYNC BPM` et `Master`; la phase 0 vérifie les textes réels dans le code et complète le glossaire. Ne pas étendre cette exception à tout mot anglais par défaut.
 - Ressources JSON séparées par responsabilité : interface web dans `locales/web/fr.json` et `locales/web/en.json`; API serveur dans `server/locales/en.json` pour la version initiale. Ne pas partager un même catalogue entre navigateur et serveur; le catalogue serveur reste privé et n’est pas servi par les fichiers statiques.
 - Compatibilité `file://` requise pour les deux langues. Le test Chrome local confirme que les scripts classiques se chargent mais que `fetch()`/XHR du JSON local échouent; garder le JSON comme source de vérité et générer des scripts de registre locaux pour ce mode, vérifiés contre les JSON afin d’éviter les traductions dupliquées à la main.
-- Les textes de l’interface passent par un module frontend unique (`js/i18n.js`) : `t('section.key', params)`. Les pages déclarent les clés par attributs `data-i18n` (et équivalents pour placeholder, title et aria-label); le module applique les traductions au chargement et au changement de langue.
+- Les textes de l’interface passent par un module frontend unique (`js/i18n.js`) : `t('section.key', params)`. Les pages déclarent les clés par attributs `data-i18n`, `data-i18n-title`, `data-i18n-aria-label`, `data-i18n-placeholder` et `data-i18n-tooltip`; le module applique les traductions au chargement et au changement de langue.
 - Langue choisie persistée dans `localStorage`; à défaut, détection du navigateur parmi les langues supportées, puis repli sur `fr`. Ne jamais persister une valeur non supportée.
 - Les réponses API gardent champs métier, statuts, codes et forme JSON inchangés; leurs messages visibles restent en anglais par défaut et proviennent de `server/locales/en.json`. Aucune négociation de langue n’est ajoutée maintenant : le paramètre de requête `language` est reporté à une évolution ultérieure; la langue choisie dans l’interface ne modifie donc pas les messages serveur en v1.
 - Ne pas dupliquer les traductions dans les pages, les routes, ni les chaînes de test. Pas de dépendance i18n, de bundler ou de traduction automatique à l’exécution.
@@ -26,7 +26,7 @@ L’inventaire de l’interface web a commencé. Les deux pages produit sont `in
 | 0.5. Résumé anglais des commentaires d’entrée | Faible | Résumés courts bilingues dans les pages produit et leurs bootstraps JS | Changements limités aux commentaires; résumé anglais ajouté sans supprimer/altérer les commentaires français ni le code |
 | 1. Contrat des ressources | Moyen | JSON web FR/EN et JSON serveur EN dans des répertoires distincts | Contrôle séparé des catalogues web, validité du catalogue serveur et présence de toutes ses clés API |
 | 2. Moteur frontend et choix de langue | Moyen | `js/i18n.js`, sélecteur, persistance et mise à jour dynamique | Tests : détection, persistance, fallback FR, interpolation, changement à chaud et chargement des JSON en HTTP(S) comme en `file://` |
-| 3. Raccordement des pages | Moyen | Traduction de l’interface produit, sans modifier les libellés DJ déjà en anglais | Parcours FR/EN sur `index.html` et `sequencer.html`; aucun texte UI manquant |
+| 3. Raccordement des pages | Moyen | Traduction de l’interface produit, en priorité les tooltips/infobulles et textes accessibles, sans modifier les libellés DJ déjà en anglais | Parcours FR/EN sur `index.html` et `sequencer.html`; aucun tooltip utilisateur créé par l’application ne reste en français en EN; aucun texte UI manquant |
 | 4. Messages API anglais par défaut | Moyen | Messages API extraits dans `server/locales/en.json`, sans négociation de langue | Tests confirment messages anglais et contrat/status/codes inchangés; aucun paramètre `language` accepté en v1 |
 | 5. Skill et garde-fous | Faible | `skills/add-language/SKILL.md` et validation/scaffold des catalogues concernés | Ajout d’une locale web de test validé; contrôle distinct des ressources web et serveur |
 | 6. Régression et documentation | Moyen | Tests complets, aide du sélecteur et documentation | `npm test`, vérifications syntaxiques et parcours manuel FR/EN réussis |
@@ -37,7 +37,7 @@ L’inventaire de l’interface web a commencé. Les deux pages produit sont `in
 ### Phase 0 — Inventorier avant d’éditer
 
 1. Relever les pages HTML et leurs scripts, l’ordre de chargement et les libellés injectés par JavaScript.
-2. Lister les chaînes visibles, y compris boutons, titres, placeholders, tooltips, textes aria, états vides, erreurs et dialogues; pour chaque contrôle DJ, relever le libellé exact et sa casse. Conserver sans traduction tous ceux qui sont déjà en anglais, notamment les libellés relevés dans la capture de référence.
+2. Inventorier explicitement chaque tooltip/infobulle et description accessible : attributs HTML `title`, `data-tooltip` et `aria-label`, plus leurs équivalents assignés ou modifiés en JavaScript; distinguer le texte explicatif de l’étiquette visible. Pour les contrôles DJ, conserver exactement le libellé anglais déjà visible, mais traduire séparément les tooltips/ARIA actuellement en français.
 3. Cartographier les réponses des routes API : séparer les données métier des messages lisibles par l’utilisateur. Les erreurs existantes doivent conserver leur statut HTTP et leurs champs contractuels.
 4. Repérer CSP/allowlist statique et tests qui vérifient les textes ou les réponses. Confirmer la convention de modules Node avant de partager le chargeur JSON entre serveur et navigateur.
 
@@ -62,7 +62,7 @@ L’inventaire de l’interface web a commencé. Les deux pages produit sont `in
 
 ### Phase 2 — Service frontend
 
-- Exposer une petite API stable : `I18n.init()`, `I18n.t(key, params)`, `I18n.setLanguage(code)`, `I18n.getLanguage()` et un événement de changement pour les composants dynamiques.
+- Exposer une petite API stable : `I18n.init()`, `I18n.t(key, params)`, `I18n.setLanguage(code)`, `I18n.getLanguage()`, `I18n.apply(root)` et `I18n.bindAttribute(node, attribute, key, params)` pour lier un tooltip dynamique à sa clé et ses paramètres; émettre un événement de changement pour les composants dynamiques.
 - En HTTP(S), charger `locales/web/<code>.json` depuis une route statique autorisée; exclure strictement `server/locales/`. En `file://`, charger `locales/web/generated/<code>.js`, produit par `scripts/generate-i18n-file-resources.js` à partir du même JSON; `npm run i18n:check` détecte tout registre périmé.
 - Le sélecteur et les deux langues restent disponibles en HTTP(S) et en `file://`; ne pas masquer le sélecteur ni intégrer une seconde copie manuelle des catalogues dans les pages.
 - Le sélecteur affiche les noms de langues dans leur forme native (« Français », « English »), reste accessible au clavier et annonce son libellé avec `aria-label` traduit.
@@ -71,6 +71,10 @@ L’inventaire de l’interface web a commencé. Les deux pages produit sont `in
 
 ### Phase 3 — Traduire toutes les surfaces
 
+- [x] Passe prioritaire terminée : les tooltips HTML recensés initialement sur `index.html` et `sequencer.html` sont liés à des clés des catalogues; les valeurs françaises redondantes ont été retirées du markup pour que les JSON restent la source de traduction. Les tooltips dynamiques des decks, recherche, playlist, lecture en cours, sauvegarde locale et séquenceur utilisent `I18n.bindAttribute`. Les noms/titres de fichiers et pistes fournis par l’utilisateur restent des données, pas des libellés à traduire.
+- Déclarer les tooltips statiques par `data-i18n-title` / `data-i18n-tooltip` et leurs noms accessibles par `data-i18n-aria-label`; les chaînes dynamiques utilisent `I18n.bindAttribute(node, attribute, key, params)`, qui conserve la clé/les paramètres pour être réappliquée au changement de langue.
+- Ne pas traduire le libellé visible DJ déjà en anglais pour corriger son tooltip français : les deux surfaces ont des clés/règles séparées.
+- Verrou de sortie tooltip : test statique qui échoue sur tout `title`/`data-tooltip` non localisé dans les pages produit, tests de changement FR→EN pour les tooltips statiques et dynamiques, et aucun texte français écrit par l’application restant dans un tooltip en EN.
 - Migrer d’abord shell, navigation et contrôles communs, puis les pages et composants propres aux decks, recherche, playlist et paramètres.
 - Dans les modules JS, remplacer les chaînes littérales UI par `I18n.t(...)`; pour HTML, utiliser les attributs de traduction définis dans le contrat.
 - Couvrir aussi les chaînes créées après interaction : erreurs, confirmations, états de chargement, contenu dynamique, dialogues et labels accessibles.
@@ -108,6 +112,7 @@ Le validateur compare récursivement les clés uniquement entre `locales/web/fr.
 ### Phase 6 — Régression
 
 - Tests du module web en environnement DOM simulé : locale initiale, sélection persistée, détection navigateur, locale/clés inconnues, placeholders, changement de langue et attributs `lang`/`data-i18n`; vérifier que les libellés DJ déjà en anglais gardent texte et casse en FR/EN.
+- [x] Audit de sortie des tooltips : les déclarations `data-i18n-title`, `data-i18n-tooltip` et `data-i18n-aria-label` des pages produit sont vérifiées contre les deux catalogues; les tooltips créés en JavaScript utilisent les clés et paramètres du module. Les tests vérifient le rendu FR→EN et laissent les titres/noms de pistes fournis par les sources inchangés.
 - Tests des routes serveur : messages issus du catalogue anglais, statuts, codes et données inchangés; la langue web ne modifie pas la réponse API.
 - Recherche de chaînes UI visibles restantes dans les pages et modules; ne pas confondre texte d’interface, données externes, logs et commentaires de code.
 - Parcours manuel FR/EN des deux pages produit en HTTP(S), y compris textes longs, playlist, dialogues et lecteurs d’écran; vérifier également en `file://` le changement de langue et le chargement des mêmes JSON web.

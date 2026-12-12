@@ -222,8 +222,10 @@
     npDescClose.type = 'button';
     npDescClose.className = 'np-desc-close';
     npDescClose.textContent = '✕';
-    npDescClose.setAttribute('aria-label', 'Fermer la description');
-    npDescClose.title = 'Fermer';
+    if (window.I18n) {
+      window.I18n.bindAttribute(npDescClose, 'aria-label', 'tooltips.nowPlaying.closeDescriptionAria');
+      window.I18n.bindAttribute(npDescClose, 'title', 'tooltips.nowPlaying.closeDescription');
+    }
     npDescClose.addEventListener('click', function () { hideDesc(c); });
     npDescHead.appendChild(npDescClose);
 
@@ -264,8 +266,10 @@
         ytBtn.href = isSoundCloud ? info.url : 'https://www.youtube.com/watch?v=' + encodeURIComponent(info.id);
         ytBtn.target = '_blank';
         ytBtn.rel = 'noopener noreferrer';
-        ytBtn.setAttribute('aria-label', 'Ouvrir ' + info.id + ' sur ' + site);
-        ytBtn.title = 'Ouvrir sur ' + site + ' : ' + info.id;
+        if (window.I18n) {
+          window.I18n.bindAttribute(ytBtn, 'aria-label', 'tooltips.search.openExternal', { site: site, id: info.id });
+          window.I18n.bindAttribute(ytBtn, 'title', 'tooltips.search.openExternal', { site: site, id: info.id });
+        }
         ytBtn.innerHTML = '<span class="youtube-play-icon" aria-hidden="true">▶</span>';
         if (!isSoundCloud) ytBtn.addEventListener('click', function (e) {
           if (!window.confirm('Ouvrir cette vidéo YouTube dans un nouvel onglet ?\n\nID : ' + info.id)) {
@@ -279,8 +283,10 @@
           infoBtn.type = 'button';
           infoBtn.className = 'np-info-btn';
           infoBtn.textContent = '!';
-          infoBtn.setAttribute('aria-label', 'Afficher la description');
-          infoBtn.title = 'Afficher la description';
+          if (window.I18n) {
+            window.I18n.bindAttribute(infoBtn, 'aria-label', 'tooltips.nowPlaying.showDescription');
+            window.I18n.bindAttribute(infoBtn, 'title', 'tooltips.nowPlaying.showDescription');
+          }
           infoBtn.addEventListener('click', function () { toggleDesc(c); });
           act.appendChild(infoBtn);
           c.els.npInfoBtn = infoBtn;

@@ -12,8 +12,8 @@
   <header class="app-header">
     <h1>🎵 YT Music Web Mixer</h1>
     <div class="header-actions">
-      <button id="queue-open-btn" class="header-btn" type="button" title="Ouvrir la playlist" data-i18n-title="header.playlistOpenTitle" aria-haspopup="dialog" aria-controls="queue-modal">♫ Playlist<span id="queue-open-count" class="header-btn-count" hidden></span></button>
-      <a href="sequencer.html" class="header-btn" title="Séquenceur de batterie" data-i18n-title="header.sequencerTitle" target="_blank"><span aria-hidden="true">🥁</span> <span data-i18n="header.sequencer">Séquenceur</span></a>
+      <button id="queue-open-btn" class="header-btn" type="button" data-i18n-title="header.playlistOpenTitle" aria-haspopup="dialog" aria-controls="queue-modal">♫ Playlist<span id="queue-open-count" class="header-btn-count" hidden></span></button>
+      <a href="sequencer.html" class="header-btn" data-i18n-title="header.sequencerTitle" target="_blank"><span aria-hidden="true">🥁</span> <span data-i18n="header.sequencer">Séquenceur</span></a>
       <div class="player-mode-control">
         <button id="player-mode-btn" class="header-btn player-mode-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="player-mode-menu">YouTube ▾</button>
         <div id="player-mode-menu" class="player-mode-menu" role="menu" aria-label="Mode de lecture" data-i18n-aria-label="header.modeMenu" hidden>
@@ -93,12 +93,12 @@
     <div class="modal-content" role="document">
       <header class="modal-header">
         <h2 id="queue-title">♫ Playlist</h2>
-        <button id="queue-mix-toggle" class="queue-file-btn queue-mix-btn" type="button" aria-pressed="false" title="Jouer la playlist en alternant A et B, avec un fondu entre chaque morceau" aria-label="Lancer le mix automatique de la playlist">▶ Lancer le mix</button>
-        <button id="queue-folder-link" class="queue-file-btn" type="button" hidden title="Associer le dossier des MP3 (une seule fois, sans toucher à la playlist)" aria-label="Associer le dossier des MP3 à la playlist">📂 Associer le dossier</button>
-        <button id="queue-folder-json" class="queue-file-btn" type="button" title="Créer une playlist depuis un dossier de MP3 et enregistrer playlist.json dedans" aria-label="Créer une playlist depuis un dossier de MP3">📁 Depuis dossier</button>
-        <button id="queue-save-json" class="queue-file-btn" type="button" title="Sauvegarder la playlist en JSON" aria-label="Sauvegarder la playlist en JSON">⬇ Save</button>
-        <button id="queue-load-json" class="queue-file-btn" type="button" title="Charger une playlist JSON (ajoute à la liste)" aria-label="Charger une playlist JSON (ajoute à la liste)">⬆ Load</button>
-        <button id="queue-clear" class="queue-file-btn queue-clear-btn" type="button" title="Vider la playlist en un clic" aria-label="Vider la playlist">🗑 Clear</button>
+        <button id="queue-mix-toggle" class="queue-file-btn queue-mix-btn" type="button" aria-pressed="false" data-i18n-title="tooltips.playlist.mixStart" aria-label="Lancer le mix automatique de la playlist" data-i18n-aria-label="tooltips.playlist.mixStart">▶ Lancer le mix</button>
+        <button id="queue-folder-link" class="queue-file-btn" type="button" hidden data-i18n-title="tooltips.playlist.linkFolder" aria-label="Associer le dossier des MP3 à la playlist" data-i18n-aria-label="tooltips.playlist.linkFolderAria">📂 Associer le dossier</button>
+        <button id="queue-folder-json" class="queue-file-btn" type="button" data-i18n-title="tooltips.playlist.createFromFolder" aria-label="Créer une playlist depuis un dossier de MP3" data-i18n-aria-label="tooltips.playlist.createFromFolderAria">📁 Depuis dossier</button>
+        <button id="queue-save-json" class="queue-file-btn" type="button" data-i18n-title="tooltips.playlist.exportJson" aria-label="Sauvegarder la playlist en JSON" data-i18n-aria-label="tooltips.playlist.exportJson">⬇ Save</button>
+        <button id="queue-load-json" class="queue-file-btn" type="button" data-i18n-title="tooltips.playlist.importJson" aria-label="Charger une playlist JSON (ajoute à la liste)" data-i18n-aria-label="tooltips.playlist.importJson">⬆ Load</button>
+        <button id="queue-clear" class="queue-file-btn queue-clear-btn" type="button" data-i18n-title="tooltips.playlist.clear" aria-label="Vider la playlist" data-i18n-aria-label="tooltips.playlist.clearAria">🗑 Clear</button>
         <input id="queue-load-input" type="file" accept=".json,application/json" hidden />
         <span id="queue-totals" class="queue-totals"></span>
         <button class="modal-close" type="button" data-close-modal="queue" aria-label="Fermer la playlist">✕</button>
@@ -215,21 +215,21 @@
         <div class="setting-group">
           <label for="cfg-max-duration">
             Durée max des pistes (secondes)
-            <span class="tooltip-icon" tabindex="0" aria-label="Aide" data-tooltip="Limite maximale acceptée pour l'extraction complète. Ex: 14400 pour 4h, 1800 pour 30min.">ℹ️</span>
+            <span class="tooltip-icon" tabindex="0" aria-label="Aide" data-i18n-aria-label="common.help" data-i18n-tooltip="tooltips.settings.maxDuration">ℹ️</span>
           </label>
           <input type="number" id="cfg-max-duration" min="60" max="86400" step="60" placeholder="14400">
         </div>
         <div class="setting-group">
           <label for="cfg-ytdlp-timeout">
             Timeout yt-dlp (millisecondes)
-            <span class="tooltip-icon" tabindex="0" aria-label="Aide" data-tooltip="Délai maximum alloué à l'extraction yt-dlp avant abandon. Ex: 600000 pour 10 min.">ℹ️</span>
+            <span class="tooltip-icon" tabindex="0" aria-label="Aide" data-i18n-aria-label="common.help" data-i18n-tooltip="tooltips.settings.ytdlpTimeout">ℹ️</span>
           </label>
           <input type="number" id="cfg-ytdlp-timeout" min="10000" max="3600000" step="1000" placeholder="600000">
         </div>
         <div class="setting-group">
           <label for="cfg-scratch-max-duration">
             Durée max scratch (secondes)
-            <span class="tooltip-icon" tabindex="0" aria-label="Aide" data-tooltip="Durée max pour le décodage intégral du buffer AudioContext pour le scratch vinyle. Ex: 600 pour 10 min.">ℹ️</span>
+            <span class="tooltip-icon" tabindex="0" aria-label="Aide" data-i18n-aria-label="common.help" data-i18n-tooltip="tooltips.settings.scratchDuration">ℹ️</span>
           </label>
           <input type="number" id="cfg-scratch-max-duration" min="60" max="7200" step="60" placeholder="600">
         </div>
@@ -254,7 +254,7 @@
       <div class="deck-search">
         <input type="search" class="search-input" data-deck="A" placeholder="Rechercher un morceau…" aria-label="Recherche voie A" />
         <button class="search-btn" type="button" data-deck="A">🔍</button>
-        <button class="deck-results-clear" type="button" data-deck="A" aria-label="Effacer la recherche de la voie A" title="Effacer la recherche" hidden>✕</button>
+        <button class="deck-results-clear" type="button" data-deck="A" aria-label="Effacer la recherche de la voie A" data-i18n-aria-label="tooltips.deck.clearSearch" data-i18n-title="tooltips.deck.clearSearch" hidden>✕</button>
       </div>
 
       <div class="deck-search-mode">
@@ -269,7 +269,7 @@
           <span class="deck-msg-cue"></span>
         </button>
         <span class="deck-msg-count" data-deck="A" hidden></span>
-        <button class="deck-queue-btn" type="button" data-deck="A" title="Voir la playlist" aria-label="Ouvrir la playlist" hidden>
+        <button class="deck-queue-btn" type="button" data-deck="A" data-i18n-title="tooltips.deck.openPlaylist" aria-label="Ouvrir la playlist" data-i18n-aria-label="tooltips.playlist.open" hidden>
           <span class="deck-queue-icon" aria-hidden="true">☰</span>
           <span class="deck-queue-badge">0</span>
         </button>
@@ -290,9 +290,9 @@
       </div>
 
       <div class="deck-local-row">
-        <button id="deck-load-local-a" class="deck-local-btn" type="button" title="Ouvrir un fichier audio local (MP3, WAV, M4A…)">📁 Load local</button>
-        <button id="deck-save-local-a" class="deck-local-btn" type="button" title="Sauvegarder le morceau en cours sur le disque" disabled>💾 Save local</button>
-        <button class="deck-local-btn deck-msg-send" type="button" data-deck="A" title="Ajouter la piste en cours à la playlist, au point de cue actuel" disabled>+ playlist</button>
+        <button id="deck-load-local-a" class="deck-local-btn" type="button" data-i18n-title="tooltips.deck.loadLocal">📁 Load local</button>
+        <button id="deck-save-local-a" class="deck-local-btn" type="button" data-i18n-title="tooltips.deck.saveLocal" disabled>💾 Save local</button>
+        <button class="deck-local-btn deck-msg-send" type="button" data-deck="A" data-i18n-title="tooltips.deck.addToPlaylist" disabled>+ playlist</button>
       </div>
 
       <div class="deck-player">
@@ -335,33 +335,33 @@
         <div class="dj-gain">
           <input class="dj-gain-fader" type="range" min="-10" max="10" value="0" step="0.1" orient="vertical" aria-label="Gain de voie" />
           <span class="dj-gain-value">+0.0 dB</span>
-          <button class="dj-reset" type="button" data-reset="gain" aria-label="RAZ gain" title="RAZ">↺</button>
+          <button class="dj-reset" type="button" data-reset="gain" aria-label="RAZ gain" data-i18n-aria-label="tooltips.dj.resetGain" data-i18n-title="tooltips.dj.reset">↺</button>
           <span class="dj-band-label">GAIN</span>
         </div>
         <div class="dj-eq">
           <div class="dj-band" data-band="low">
             <input class="dj-fader" type="range" min="-12" max="12" value="0" step="0.5" orient="vertical" aria-label="EQ graves (Low)" />
             <span class="dj-band-value">+0.0 dB</span>
-            <button class="dj-reset" type="button" data-reset="eq-low" aria-label="RAZ EQ graves" title="RAZ">↺</button>
+            <button class="dj-reset" type="button" data-reset="eq-low" aria-label="RAZ EQ graves" data-i18n-aria-label="tooltips.dj.resetLow" data-i18n-title="tooltips.dj.reset">↺</button>
             <span class="dj-band-label">LOW</span>
           </div>
           <div class="dj-band" data-band="mid">
             <input class="dj-fader" type="range" min="-12" max="12" value="0" step="0.5" orient="vertical" aria-label="EQ médiums (Mid)" />
             <span class="dj-band-value">+0.0 dB</span>
-            <button class="dj-reset" type="button" data-reset="eq-mid" aria-label="RAZ EQ médiums" title="RAZ">↺</button>
+            <button class="dj-reset" type="button" data-reset="eq-mid" aria-label="RAZ EQ médiums" data-i18n-aria-label="tooltips.dj.resetMid" data-i18n-title="tooltips.dj.reset">↺</button>
             <span class="dj-band-label">MID</span>
           </div>
           <div class="dj-band" data-band="high">
             <input class="dj-fader" type="range" min="-12" max="12" value="0" step="0.5" orient="vertical" aria-label="EQ aigus (High)" />
             <span class="dj-band-value">+0.0 dB</span>
-            <button class="dj-reset" type="button" data-reset="eq-high" aria-label="RAZ EQ aigus" title="RAZ">↺</button>
+            <button class="dj-reset" type="button" data-reset="eq-high" aria-label="RAZ EQ aigus" data-i18n-aria-label="tooltips.dj.resetHigh" data-i18n-title="tooltips.dj.reset">↺</button>
             <span class="dj-band-label">HIGH</span>
           </div>
         </div>
         <div class="dj-filter">
           <input class="dj-knob" type="range" min="-100" max="100" value="0" step="1" orient="vertical" aria-label="Filtre DJ" />
           <span class="dj-band-value">OFF</span>
-          <button class="dj-reset" type="button" data-reset="filter" aria-label="RAZ filtre DJ" title="RAZ">↺</button>
+          <button class="dj-reset" type="button" data-reset="filter" aria-label="RAZ filtre DJ" data-i18n-aria-label="tooltips.dj.resetFilter" data-i18n-title="tooltips.dj.reset">↺</button>
           <span class="dj-band-label">FILTER</span>
         </div>
         <!-- Pitch / Tempo (phase 7) : slider vertical, plage pilotée par
@@ -369,12 +369,12 @@
         <div class="dj-pitch">
           <input class="dj-pitch-fader" type="range" min="-15" max="15" value="0" step="0.1" orient="vertical" aria-label="Pitch / Tempo" />
           <span class="dj-pitch-value">0.0%</span>
-          <button class="dj-reset" type="button" data-reset="pitch" aria-label="RAZ pitch" title="RAZ">↺</button>
+          <button class="dj-reset" type="button" data-reset="pitch" aria-label="RAZ pitch" data-i18n-aria-label="tooltips.dj.resetPitch" data-i18n-title="tooltips.dj.reset">↺</button>
           <span class="dj-band-label">PITCH</span>
         </div>
         <!-- BPM détecté (phase 9) : badge + BPM effectif (tenant compte du pitch) -->
         <div class="dj-bpm" data-deck="A">
-          <span class="dj-bpm-value" title="BPM effectif (tenant compte du pitch)">—</span>
+          <span class="dj-bpm-value" data-i18n-title="tooltips.dj.effectiveBpm">—</span>
           <span class="dj-band-label">BPM</span>
         </div>
         <!-- SYNC B→A (phase 9) : bouton beatmatch (déplacé vers la barre de mixage) -->
@@ -392,7 +392,7 @@
         <button class="cl-btn cl-beat-loop" type="button" data-deck="A" data-beats="8" aria-label="Loop 8 beats">8</button>
         <button class="cl-btn cl-loop-toggle" type="button" data-deck="A" aria-pressed="false" aria-label="Activer/désactiver la boucle">🔁 LOOP</button>
         <button class="cl-btn cl-loop-clear" type="button" data-deck="A" aria-label="Effacer la boucle">✕</button>
-        <button class="cl-btn cl-save-loop" type="button" data-deck="A" title="Enregistrer la boucle IN/OUT en MP3" disabled>⬇ Save loop</button>
+        <button class="cl-btn cl-save-loop" type="button" data-deck="A" data-i18n-title="tooltips.dj.saveLoop" disabled>⬇ Save loop</button>
       </div>
 
       <div class="deck-error" data-deck="A" hidden></div>
@@ -409,7 +409,7 @@
       <div class="deck-search">
         <input type="search" class="search-input" data-deck="B" placeholder="Rechercher un morceau…" aria-label="Recherche voie B" />
         <button class="search-btn" type="button" data-deck="B">🔍</button>
-        <button class="deck-results-clear" type="button" data-deck="B" aria-label="Effacer la recherche de la voie B" title="Effacer la recherche" hidden>✕</button>
+        <button class="deck-results-clear" type="button" data-deck="B" aria-label="Effacer la recherche de la voie B" data-i18n-aria-label="tooltips.deck.clearSearch" data-i18n-title="tooltips.deck.clearSearch" hidden>✕</button>
       </div>
 
       <div class="deck-search-mode">
@@ -424,7 +424,7 @@
           <span class="deck-msg-cue"></span>
         </button>
         <span class="deck-msg-count" data-deck="B" hidden></span>
-        <button class="deck-queue-btn" type="button" data-deck="B" title="Voir la playlist" aria-label="Ouvrir la playlist" hidden>
+        <button class="deck-queue-btn" type="button" data-deck="B" data-i18n-title="tooltips.deck.openPlaylist" aria-label="Ouvrir la playlist" data-i18n-aria-label="tooltips.playlist.open" hidden>
           <span class="deck-queue-icon" aria-hidden="true">☰</span>
           <span class="deck-queue-badge">0</span>
         </button>
@@ -445,9 +445,9 @@
       </div>
 
       <div class="deck-local-row">
-        <button id="deck-load-local-b" class="deck-local-btn" type="button" title="Ouvrir un fichier audio local (MP3, WAV, M4A…)">📁 Load local</button>
-        <button id="deck-save-local-b" class="deck-local-btn" type="button" title="Sauvegarder le morceau en cours sur le disque" disabled>💾 Save local</button>
-        <button class="deck-local-btn deck-msg-send" type="button" data-deck="B" title="Ajouter la piste en cours à la playlist, au point de cue actuel" disabled>+ playlist</button>
+        <button id="deck-load-local-b" class="deck-local-btn" type="button" data-i18n-title="tooltips.deck.loadLocal">📁 Load local</button>
+        <button id="deck-save-local-b" class="deck-local-btn" type="button" data-i18n-title="tooltips.deck.saveLocal" disabled>💾 Save local</button>
+        <button class="deck-local-btn deck-msg-send" type="button" data-deck="B" data-i18n-title="tooltips.deck.addToPlaylist" disabled>+ playlist</button>
       </div>
 
       <div class="deck-player">
@@ -489,33 +489,33 @@
         <div class="dj-gain">
           <input class="dj-gain-fader" type="range" min="-10" max="10" value="0" step="0.1" orient="vertical" aria-label="Gain de voie" />
           <span class="dj-gain-value">+0.0 dB</span>
-          <button class="dj-reset" type="button" data-reset="gain" aria-label="RAZ gain" title="RAZ">↺</button>
+          <button class="dj-reset" type="button" data-reset="gain" aria-label="RAZ gain" data-i18n-aria-label="tooltips.dj.resetGain" data-i18n-title="tooltips.dj.reset">↺</button>
           <span class="dj-band-label">GAIN</span>
         </div>
         <div class="dj-eq">
           <div class="dj-band" data-band="low">
             <input class="dj-fader" type="range" min="-12" max="12" value="0" step="0.5" orient="vertical" aria-label="EQ graves (Low)" />
             <span class="dj-band-value">+0.0 dB</span>
-            <button class="dj-reset" type="button" data-reset="eq-low" aria-label="RAZ EQ graves" title="RAZ">↺</button>
+            <button class="dj-reset" type="button" data-reset="eq-low" aria-label="RAZ EQ graves" data-i18n-aria-label="tooltips.dj.resetLow" data-i18n-title="tooltips.dj.reset">↺</button>
             <span class="dj-band-label">LOW</span>
           </div>
           <div class="dj-band" data-band="mid">
             <input class="dj-fader" type="range" min="-12" max="12" value="0" step="0.5" orient="vertical" aria-label="EQ médiums (Mid)" />
             <span class="dj-band-value">+0.0 dB</span>
-            <button class="dj-reset" type="button" data-reset="eq-mid" aria-label="RAZ EQ médiums" title="RAZ">↺</button>
+            <button class="dj-reset" type="button" data-reset="eq-mid" aria-label="RAZ EQ médiums" data-i18n-aria-label="tooltips.dj.resetMid" data-i18n-title="tooltips.dj.reset">↺</button>
             <span class="dj-band-label">MID</span>
           </div>
           <div class="dj-band" data-band="high">
             <input class="dj-fader" type="range" min="-12" max="12" value="0" step="0.5" orient="vertical" aria-label="EQ aigus (High)" />
             <span class="dj-band-value">+0.0 dB</span>
-            <button class="dj-reset" type="button" data-reset="eq-high" aria-label="RAZ EQ aigus" title="RAZ">↺</button>
+            <button class="dj-reset" type="button" data-reset="eq-high" aria-label="RAZ EQ aigus" data-i18n-aria-label="tooltips.dj.resetHigh" data-i18n-title="tooltips.dj.reset">↺</button>
             <span class="dj-band-label">HIGH</span>
           </div>
         </div>
         <div class="dj-filter">
           <input class="dj-knob" type="range" min="-100" max="100" value="0" step="1" orient="vertical" aria-label="Filtre DJ" />
           <span class="dj-band-value">OFF</span>
-          <button class="dj-reset" type="button" data-reset="filter" aria-label="RAZ filtre DJ" title="RAZ">↺</button>
+          <button class="dj-reset" type="button" data-reset="filter" aria-label="RAZ filtre DJ" data-i18n-aria-label="tooltips.dj.resetFilter" data-i18n-title="tooltips.dj.reset">↺</button>
           <span class="dj-band-label">FILTER</span>
         </div>
         <!-- Pitch / Tempo (phase 7) : slider vertical, plage pilotée par
@@ -523,12 +523,12 @@
         <div class="dj-pitch">
           <input class="dj-pitch-fader" type="range" min="-15" max="15" value="0" step="0.1" orient="vertical" aria-label="Pitch / Tempo" />
           <span class="dj-pitch-value">0.0%</span>
-          <button class="dj-reset" type="button" data-reset="pitch" aria-label="RAZ pitch" title="RAZ">↺</button>
+          <button class="dj-reset" type="button" data-reset="pitch" aria-label="RAZ pitch" data-i18n-aria-label="tooltips.dj.resetPitch" data-i18n-title="tooltips.dj.reset">↺</button>
           <span class="dj-band-label">PITCH</span>
         </div>
         <!-- BPM détecté (phase 9) : badge + BPM effectif (tenant compte du pitch) -->
         <div class="dj-bpm" data-deck="B">
-          <span class="dj-bpm-value" title="BPM effectif (tenant compte du pitch)">—</span>
+          <span class="dj-bpm-value" data-i18n-title="tooltips.dj.effectiveBpm">—</span>
           <span class="dj-band-label">BPM</span>
         </div>
       </div>
@@ -545,7 +545,7 @@
         <button class="cl-btn cl-beat-loop" type="button" data-deck="B" data-beats="8" aria-label="Loop 8 beats">8</button>
         <button class="cl-btn cl-loop-toggle" type="button" data-deck="B" aria-pressed="false" aria-label="Activer/désactiver la boucle">🔁 LOOP</button>
         <button class="cl-btn cl-loop-clear" type="button" data-deck="B" aria-label="Effacer la boucle">✕</button>
-        <button class="cl-btn cl-save-loop" type="button" data-deck="B" title="Enregistrer la boucle IN/OUT en MP3" disabled>⬇ Save loop</button>
+        <button class="cl-btn cl-save-loop" type="button" data-deck="B" data-i18n-title="tooltips.dj.saveLoop" disabled>⬇ Save loop</button>
       </div>
 
       <div class="deck-error" data-deck="B" hidden></div>
@@ -557,19 +557,19 @@
     <div class="mixer-group mixer-voiceover">
       <button id="voiceover-toggle" class="mixer-btn mixer-btn-toggle" type="button" aria-pressed="false" aria-label="Micro Voice-Over">🎤</button>
       <input id="voiceover-fade" class="crossfade-slider voiceover-slider" type="range" min="0" max="100" value="50" step="1" aria-label="Balance musique vers micro" hidden />
-      <select id="voiceover-effect" class="voiceover-effect-select" aria-label="Effet vocal" title="Effet vocal" hidden>
+      <select id="voiceover-effect" class="voiceover-effect-select" aria-label="Effet vocal" data-i18n-aria-label="tooltips.mixer.voiceEffect" data-i18n-title="tooltips.mixer.voiceEffect" hidden>
         <option value="off">🎙️ Off</option>
         <option value="pitch">🎵 Pitch</option>
         <option value="distortion">📻 Radio</option>
         <option value="both">🤖 Robot</option>
       </select>
-      <input id="voiceover-pitch" class="voiceover-param-slider" type="range" min="-12" max="12" value="0" step="1" aria-label="Pitch vocal (demi-tons)" hidden title="Pitch (±12 demi-tons)" />
-      <input id="voiceover-dist" class="voiceover-param-slider" type="range" min="0" max="100" value="50" step="1" aria-label="Distortion vocale" hidden title="Distortion (0-100%)" />
+      <input id="voiceover-pitch" class="voiceover-param-slider" type="range" min="-12" max="12" value="0" step="1" aria-label="Pitch vocal (demi-tons)" data-i18n-aria-label="tooltips.mixer.voicePitch" hidden data-i18n-title="tooltips.mixer.voicePitch" />
+      <input id="voiceover-dist" class="voiceover-param-slider" type="range" min="0" max="100" value="50" step="1" aria-label="Distortion vocale" data-i18n-aria-label="tooltips.mixer.voiceDistortion" hidden data-i18n-title="tooltips.mixer.voiceDistortion" />
     </div>
     <div class="mixer-group mixer-transport">
       <button id="play-both" class="mixer-btn" type="button">▶️ Play both</button>
       <button id="pause-both" class="mixer-btn" type="button">⏸️ Pause both</button>
-      <label class="mixer-check" title="Crossfade progressif : le slider atteint sa cible par paliers (palier/intervalle des Paramètres)">
+      <label class="mixer-check" data-i18n-title="tooltips.mixer.autoCrossfade">
         <input id="auto-xf" type="checkbox" aria-label="Crossfade progressif automatique" />
         <span>🔄 Auto XF</span>
       </label>
@@ -583,7 +583,7 @@
 
     <div class="mixer-group mixer-sync">
       <button id="sync-ba" class="mixer-btn" type="button">🔗 Sync B → A</button>
-      <button id="sync-bpm" class="mixer-btn" type="button" title="Ajuste le tempo de B pour matcher le BPM de A">🎚️ SYNC BPM</button>
+      <button id="sync-bpm" class="mixer-btn" type="button" data-i18n-title="tooltips.mixer.syncBpm">🎚️ SYNC BPM</button>
       <button id="resync-toggle" class="mixer-btn mixer-btn-toggle" type="button" aria-pressed="false">🔁 Sync continu: OFF</button>
       <span id="sync-status" class="mixer-sync-status" hidden></span>
     </div>

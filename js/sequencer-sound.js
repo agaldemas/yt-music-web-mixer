@@ -165,7 +165,7 @@ function buildTrackSoundToggle(track) {
     b.className = 'track-sound-toggle';
     b.dataset.note = track.note;
     b.dataset.mode = cfg.mode;
-    b.title = 'Cliquer pour choisir le son (synth ou sample)';
+    if (window.I18n) window.I18n.bindAttribute(b, 'title', 'tooltips.sequencer.chooseSound');
     updateToggleLabel(b, cfg);
 
     const menu = document.createElement('div');

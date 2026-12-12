@@ -1298,7 +1298,7 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 43 | 28.7 | Boutons ▶/■, ligne d'état, entrée locale dans la popup | 🟢 Interface | ✅ |
 | 44 | 28.8 | Durée de fade configurable + cas d'erreur | 🟢 Faible | ✅ |
 | 45 | 28.9 | Tests unitaires (mix, dossier, store) + passe navigateur | 🟡 Validation réelle | ✅ |
-| 46 | 29 | Internationalisation FR/EN : sélecteur, catalogues JSON, messages API et mini-skill d’ajout de langue — tâches détaillées dans `il8n-plan-fr-en.md` | 🟡 Transverse (interface/API) | [ ] |
+| 46 | 29 | Internationalisation FR/EN : sélecteur, catalogues JSON, messages API et mini-skill d’ajout de langue — tâches détaillées dans `il8n-plan-fr-en.md` | 🟡 Transverse (interface/API) | [~] |
 
 ---
 
@@ -1805,8 +1805,8 @@ liste. `path=../etc/passwd` et `path=notes.txt` → 404, `01 - Intro.mp3` → 20
 
 Le découpage exécutable, les décisions, les validations et le mini-skill d’ajout d’une langue sont centralisés dans [`il8n-plan-fr-en.md`](il8n-plan-fr-en.md). Ce fichier est la référence des tâches de ce chantier; ne pas dupliquer ici ses phases ni ses checklists.
 
-- [ ] Exécuter le plan référencé : commencer par les résumés anglais bilingues des commentaires dans les pages/bootstraps JS; séparer ensuite JSON web FR/EN et JSON serveur EN (sans paramètre `language` en v1), conserver les libellés DJ déjà anglais, puis compléter la passe de commentaires source en anglais.
-- [ ] À la fin, vérifier les parcours FR et EN et les tests prévus dans le plan; mettre à jour le statut de la phase 46 au §20.
+- [~] En cours : sélecteur et première tranche des catalogues web en place; la passe prioritaire des tooltips HTML/JavaScript FR/EN est réalisée et testée. Voir `il8n-plan-fr-en.md` pour les critères et l’état détaillé.
+- [ ] Reste à traduire/raccorder les autres textes UI, migrer les messages API en anglais, livrer le mini-skill/validateur d’ajout de langue et compléter la régression manuelle FR/EN avant de passer la phase 46 à [x].
 
 ---
 

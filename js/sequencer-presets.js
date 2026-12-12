@@ -89,7 +89,7 @@ function initRythmesMenu() {
                 const deleteBtn = document.createElement('span');
                 deleteBtn.className = 'user-preset-delete';
                 deleteBtn.textContent = '×';
-                deleteBtn.title = 'Supprimer ce rythme';
+                if (window.I18n) window.I18n.bindAttribute(deleteBtn, 'title', 'tooltips.sequencer.deletePreset');
                 deleteBtn.addEventListener('click', (e) => {
                     e.stopPropagation();
                     e.preventDefault();

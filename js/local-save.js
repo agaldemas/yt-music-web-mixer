@@ -51,7 +51,8 @@
       btn.classList.toggle('is-converting', converting);
       btn.setAttribute('aria-busy', 'true');
       btn.disabled = true;
-      btn.title = check.label || (converting ? 'Encodage MP3…' : 'Mise en cache du MP3… ' + pct);
+      if (window.I18n) window.I18n.bindAttribute(btn, 'title', converting ? 'tooltips.localSave.encoding' : 'tooltips.localSave.caching',
+        converting ? undefined : { percent: pct });
       return;
     }
     btn.classList.remove('is-downloading');
@@ -59,10 +60,11 @@
     btn.removeAttribute('aria-busy');
     if (btn.innerHTML !== '💾 Save local') btn.textContent = '💾 Save local';
     btn.disabled = busy || !check || !check.ready;
-    btn.title = busy ? 'Sauvegarde en cours…'
-      : !check ? 'Aucune piste distante chargée'
-      : check.ready ? 'Sauvegarder le MP3 en cache'
-      : 'MP3 pas encore disponible dans le cache local';
+    var titleKey = busy ? 'tooltips.localSave.saving'
+      : !check ? 'tooltips.localSave.noRemoteTrack'
+      : check.ready ? 'tooltips.localSave.saveCached'
+      : 'tooltips.localSave.notReady';
+    if (window.I18n) window.I18n.bindAttribute(btn, 'title', titleKey);
   }
 
   // Interroge /api/progress jusqu'à ce que le MP3 soit prêt (ou abandonne).
@@ -247,10 +249,12 @@
     var hasLoop = typeof a === 'number' && typeof b === 'number' && b > a;
     var busy = loopSaving.has(deck);
     btn.disabled = busy || !hasLoop || !check || !check.ready;
-    btn.title = busy ? 'Export de la boucle en cours…'
-      : !hasLoop ? 'Poser IN et OUT sur la voie ' + deck
-      : !check || !check.ready ? 'MP3 pas encore disponible dans le cache local'
-      : 'Enregistrer la boucle IN/OUT en MP3';
+    var titleKey = busy ? 'tooltips.localSave.exportingLoop'
+      : !hasLoop ? 'tooltips.localSave.needLoopCues'
+      : !check || !check.ready ? 'tooltips.localSave.notReady'
+      : 'tooltips.localSave.saveLoop';
+    if (window.I18n) window.I18n.bindAttribute(btn, 'title', titleKey,
+      titleKey === 'tooltips.localSave.needLoopCues' ? { deck: deck } : undefined);
   }
 
   function saveLoop(deck) {

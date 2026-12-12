@@ -219,12 +219,7 @@
     const thumbs = video.thumbnails || {};
     const thumb = thumbs.medium || thumbs.high || thumbs.default || {};
     const thumbUrl = safeImgUrl(thumb.url);
-    let ariaLabel = video.title;
-    if (video.uploaderName) ariaLabel += ' — ' + video.uploaderName;
-    if (video.isLive) ariaLabel += ' [EN DIRECT]';
-    else if (video.duration) ariaLabel += ' (' + video.duration + ')';
-    if (video.views) ariaLabel += ' — ' + formatViews(video.views);
-    selectBtn.setAttribute('aria-label', 'Charger ' + ariaLabel);
+    if (window.I18n) window.I18n.bindAttribute(selectBtn, 'aria-label', 'tooltips.search.loadTrack', { track: video.title || '' });
 
     let html = thumbUrl
       ? '<img class="search-result-thumb" src="' + thumbUrl + '" alt="" loading="lazy" />'
@@ -244,8 +239,10 @@
     youtubeLink.href = isSC ? video.url : 'https://www.youtube.com/watch?v=' + encodeURIComponent(video.id);
     youtubeLink.target = '_blank';
     youtubeLink.rel = 'noopener noreferrer';
-    youtubeLink.setAttribute('aria-label', 'Ouvrir ' + video.id + ' sur ' + site);
-    youtubeLink.title = 'Ouvrir sur ' + site + ' : ' + video.id;
+    if (window.I18n) {
+      window.I18n.bindAttribute(youtubeLink, 'aria-label', 'tooltips.search.openExternal', { site: site, id: video.id });
+      window.I18n.bindAttribute(youtubeLink, 'title', 'tooltips.search.openExternal', { site: site, id: video.id });
+    }
     youtubeLink.innerHTML = '<span class="youtube-play-icon" aria-hidden="true">▶</span>';
 
     card.appendChild(selectBtn);
@@ -867,7 +864,7 @@
     const confirmEl = document.createElement('div');
     confirmEl.className = 'search-result-confirm';
     confirmEl.setAttribute('role', 'group');
-    confirmEl.setAttribute('aria-label', 'Confirmer la lecture du direct');
+    if (window.I18n) window.I18n.bindAttribute(confirmEl, 'aria-label', 'tooltips.search.confirmLive');
     confirmEl.hidden = true;
     panelEl.before(confirmEl);
 
@@ -958,16 +955,20 @@
       var prevBtn = document.createElement('button');
       prevBtn.type = 'button';
       prevBtn.className = 'deck-nav-btn deck-nav-prev';
-      prevBtn.setAttribute('aria-label', 'Résultats précédents');
-      prevBtn.title = 'Résultats précédents';
+      if (window.I18n) {
+        window.I18n.bindAttribute(prevBtn, 'aria-label', 'tooltips.search.previous');
+        window.I18n.bindAttribute(prevBtn, 'title', 'tooltips.search.previous');
+      }
       prevBtn.innerHTML = SVG_PREV;
       prevBtn.addEventListener('click', function () { loadPage('prev'); });
 
       var nextBtn = document.createElement('button');
       nextBtn.type = 'button';
       nextBtn.className = 'deck-nav-btn deck-nav-next';
-      nextBtn.setAttribute('aria-label', 'Résultats suivants');
-      nextBtn.title = 'Résultats suivants';
+      if (window.I18n) {
+        window.I18n.bindAttribute(nextBtn, 'aria-label', 'tooltips.search.next');
+        window.I18n.bindAttribute(nextBtn, 'title', 'tooltips.search.next');
+      }
       nextBtn.innerHTML = SVG_NEXT;
       nextBtn.addEventListener('click', function () { loadPage('next'); });
 
@@ -991,8 +992,11 @@
       popup.hidden = collapsed;
       toggleBtn.textContent = collapsed ? '▼' : '▲';
       toggleBtn.setAttribute('aria-expanded', String(!collapsed));
-      toggleBtn.title = (collapsed ? 'Afficher' : 'Masquer') + ' les résultats de la voie ' + deck;
-      toggleBtn.setAttribute('aria-label', toggleBtn.title);
+      if (window.I18n) {
+        var toggleTooltipKey = collapsed ? 'tooltips.search.showResults' : 'tooltips.search.hideResults';
+        window.I18n.bindAttribute(toggleBtn, 'title', toggleTooltipKey, { deck: deck });
+        window.I18n.bindAttribute(toggleBtn, 'aria-label', toggleTooltipKey, { deck: deck });
+      }
     }
 
     function syncToolbar(state) {
@@ -1399,9 +1403,10 @@
       modeBtnEl.hidden = !catalogToggle;
       if (!catalogToggle) return;
       modeBtnEl.textContent = catalog === 'soundcloud' ? 'SC' : 'YT';
-      modeBtnEl.title = 'Catalogue de recherche : ' + (catalog === 'soundcloud' ? 'SoundCloud' : 'YouTube') + '. Cliquer pour changer.';
+      var catalogName = catalog === 'soundcloud' ? 'SoundCloud' : 'YouTube';
+      if (window.I18n) window.I18n.bindAttribute(modeBtnEl, 'title', 'tooltips.search.catalogToggle', { catalog: catalogName });
       modeBtnEl.setAttribute('aria-pressed', catalog === 'soundcloud' ? 'true' : 'false');
-      modeBtnEl.setAttribute('aria-label', modeBtnEl.title);
+      if (window.I18n) window.I18n.bindAttribute(modeBtnEl, 'aria-label', 'tooltips.search.catalogToggle', { catalog: catalogName });
     }
 
     function syncPipedButton() {
@@ -1411,16 +1416,12 @@
       pipedBtnEl.hidden = !hasKey;
       pipedBtnEl.setAttribute('aria-pressed', forced ? 'true' : 'false');
       if (!hasKey) return;
-      if (forced) {
-        pipedBtnEl.textContent = '🟢 Recherche Piped';
-        pipedBtnEl.title = 'Recherche via l\'API Piped (sans quota Google). '
-          + 'Cliquez pour revenir à l\'API YouTube Data.';
-      } else {
-        pipedBtnEl.textContent = '⚪ YouTube API';
-        pipedBtnEl.title = 'Recherche via l\'API YouTube Data officielle. '
-          + 'Cliquez pour forcer la recherche via Piped (préserve le quota).';
+      pipedBtnEl.textContent = forced ? '🟢 Recherche Piped' : '⚪ YouTube API';
+      if (window.I18n) {
+        var pipedTooltipKey = forced ? 'tooltips.search.pipedApi' : 'tooltips.search.youtubeApi';
+        window.I18n.bindAttribute(pipedBtnEl, 'title', pipedTooltipKey);
+        window.I18n.bindAttribute(pipedBtnEl, 'aria-label', pipedTooltipKey);
       }
-      pipedBtnEl.setAttribute('aria-label', pipedBtnEl.title);
     }
 
     // Nom historique conservé : `app.js` et les tests appellent syncModeButton().

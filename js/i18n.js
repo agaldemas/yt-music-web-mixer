@@ -64,19 +64,44 @@
     });
   }
 
+  function paramsFor(node, target) {
+    const raw = node.getAttribute('data-i18n-' + target + '-params');
+    if (!raw) return undefined;
+    try {
+      const params = JSON.parse(raw);
+      return params && typeof params === 'object' && !Array.isArray(params) ? params : undefined;
+    } catch (_) { return undefined; }
+  }
+
   function apply(root) {
     const scope = root || document;
+    const selector = '[data-i18n], [data-i18n-title], [data-i18n-aria-label], [data-i18n-placeholder], [data-i18n-tooltip]';
     const nodes = [];
-    if (scope.nodeType === 1 && scope.matches('[data-i18n], [data-i18n-title], [data-i18n-aria-label], [data-i18n-placeholder]')) nodes.push(scope);
-    if (scope.querySelectorAll) nodes.push.apply(nodes, scope.querySelectorAll('[data-i18n], [data-i18n-title], [data-i18n-aria-label], [data-i18n-placeholder]'));
+    if (scope.nodeType === 1 && scope.matches(selector)) nodes.push(scope);
+    if (scope.querySelectorAll) nodes.push.apply(nodes, scope.querySelectorAll(selector));
     nodes.forEach(function (node) {
       const textKey = node.getAttribute('data-i18n');
       if (textKey) node.textContent = translate(textKey);
-      [['title', 'title'], ['aria-label', 'aria-label'], ['placeholder', 'placeholder']].forEach(function (pair) {
-        const key = node.getAttribute('data-i18n-' + pair[0]);
-        if (key) node.setAttribute(pair[1], translate(key));
+      [['title', 'title'], ['aria-label', 'aria-label'], ['placeholder', 'placeholder'], ['data-tooltip', 'tooltip']].forEach(function (pair) {
+        const key = node.getAttribute('data-i18n-' + pair[1]);
+        if (key) node.setAttribute(pair[0], translate(key, paramsFor(node, pair[1])));
       });
     });
+  }
+
+  function bindAttribute(node, attribute, key, params) {
+    const target = { title: 'title', 'aria-label': 'aria-label', placeholder: 'placeholder', 'data-tooltip': 'tooltip' }[attribute];
+    if (!node || !target || !normalizeLanguage(language) || typeof key !== 'string' || !key) return false;
+    const keyAttribute = 'data-i18n-' + target;
+    node.setAttribute(keyAttribute, key);
+    const paramsAttribute = keyAttribute + '-params';
+    if (params && typeof params === 'object' && Object.keys(params).length) {
+      node.setAttribute(paramsAttribute, JSON.stringify(params));
+    } else {
+      node.removeAttribute(paramsAttribute);
+    }
+    apply(node);
+    return true;
   }
 
   function persist(code) {
@@ -118,5 +143,6 @@
     setLanguage: setLanguage,
     getLanguage: function () { return language; },
     apply: apply,
+    bindAttribute: bindAttribute,
   };
 })();

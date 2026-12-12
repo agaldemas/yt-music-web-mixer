@@ -268,7 +268,7 @@
       iframe.setAttribute('allow', 'autoplay; encrypted-media');
       iframe.setAttribute('scrolling', 'no');
       iframe.setAttribute('frameborder', 'no');
-      iframe.title = 'Lecteur SoundCloud';
+      if (window.I18n) window.I18n.bindAttribute(iframe, 'title', 'tooltips.nowPlaying.soundcloudPlayer');
       iframe.src = buildEmbedUrl(trackUrl, opts.color);
       containerEl.appendChild(iframe);
       widget = window.SC.Widget(iframe);

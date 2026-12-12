@@ -6,6 +6,7 @@ const { JSDOM } = require('jsdom');
 
 const root = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+const lookup = (catalog, key) => key.split('.').reduce((value, part) => value && value[part], catalog);
 const catalogs = {
   fr: JSON.parse(read('locales/web/fr.json')),
   en: JSON.parse(read('locales/web/en.json')),
@@ -15,6 +16,7 @@ const html = '<!doctype html><html lang="fr"><body>' +
   '<select id="language-select" data-i18n-aria-label="common.language"><option value="fr">Français</option><option value="en">English</option></select>' +
   '<button id="playlist" title="Ouvrir la playlist" data-i18n-title="header.playlistOpenTitle">Playlist</button>' +
   '<button id="settings" data-i18n="header.settings">Paramètres</button>' +
+  '<span id="tooltip-help" data-tooltip="Aide" data-i18n-tooltip="common.help"></span>' +
   '</body></html>';
 
 function createDom(url, fileMode) {
@@ -57,8 +59,15 @@ function createDom(url, fileMode) {
     const win = dom.window;
     win.localStorage.setItem('ytwm.language', 'fr');
     await win.I18n.init();
+    const cueTooltip = win.document.createElement('button');
+    win.document.body.appendChild(cueTooltip);
+    win.I18n.bindAttribute(cueTooltip, 'title', 'tooltips.playlist.loadCue', { deck: 'A', cue: '1:20' });
+    win.I18n.bindAttribute(cueTooltip, 'data-tooltip', 'tooltips.playlist.loadCue', { deck: 'A', cue: '1:20' });
     assert.equal(win.document.documentElement.lang, 'fr');
     assert.equal(win.document.querySelector('#settings').textContent, 'Paramètres');
+    assert.equal(win.document.querySelector('#tooltip-help').getAttribute('data-tooltip'), 'Aide');
+    assert.equal(cueTooltip.title, 'Charger dans la voie A, en pause à 1:20 — retire la piste de la playlist');
+    assert.equal(cueTooltip.getAttribute('data-tooltip'), cueTooltip.title);
     assert.equal(win.document.querySelector('#playlist').title, 'Ouvrir la playlist');
     assert.equal(win.document.querySelector('#language-select').getAttribute('aria-label'), 'Langue');
     win.document.querySelector('#language-select').value = 'en';
@@ -66,6 +75,9 @@ function createDom(url, fileMode) {
     await new Promise(resolve => setTimeout(resolve, 0));
     assert.equal(win.document.documentElement.lang, 'en');
     assert.equal(win.document.querySelector('#settings').textContent, 'Settings');
+    assert.equal(win.document.querySelector('#tooltip-help').getAttribute('data-tooltip'), 'Help');
+    assert.equal(cueTooltip.title, 'Load on deck A paused at 1:20 — remove the track from the playlist');
+    assert.equal(cueTooltip.getAttribute('data-tooltip'), cueTooltip.title);
     assert.equal(win.document.querySelector('#playlist').title, 'Open playlist');
     assert.equal(win.localStorage.getItem('ytwm.language'), 'en');
     dom.window.close();
@@ -81,15 +93,55 @@ function createDom(url, fileMode) {
     assert.equal(fileWin._getFileScriptLoadCount(), 2, 'file:// loads each generated locale script on demand');
     dom.window.close();
 
-    const mixerDom = new JSDOM(read('index.html'));
+    const mixerDom = new JSDOM(read('index.html'), { url: 'http://127.0.0.1:5400/', runScripts: 'outside-only' });
+    const sequencerDom = new JSDOM(read('sequencer.html'), { url: 'http://127.0.0.1:5400/sequencer.html', runScripts: 'outside-only' });
     assert.ok(mixerDom.window.document.querySelector('#language-select'), 'Mixer page exposes the language selector');
-    assert.equal(mixerDom.window.document.querySelector('#player-mode-menu').getAttribute('data-i18n-aria-label'), 'header.modeMenu');
-    mixerDom.window.close();
-    const sequencerDom = new JSDOM(read('sequencer.html'));
     assert.ok(sequencerDom.window.document.querySelector('#language-select'), 'Sequencer page exposes the language selector');
+    assert.equal(mixerDom.window.document.querySelector('#player-mode-menu').getAttribute('data-i18n-aria-label'), 'header.modeMenu');
     assert.equal(sequencerDom.window.document.querySelector('h1 [data-i18n]').getAttribute('data-i18n'), 'sequencer.title');
-    sequencerDom.window.close();
-    console.log('I18n web: rendu, changement, persistance HTTP, registre file:// et sélecteurs des pages vérifiés.');
+    const productPages = [mixerDom, sequencerDom];
+    for (const [index, pageDom] of productPages.entries()) {
+      const pageName = index === 0 ? 'Mixer' : 'Sequencer';
+      const productWindow = pageDom.window;
+      const document = productWindow.document;
+      const untranslatedTitles = [...document.querySelectorAll('[title]')]
+        .filter(node => !node.hasAttribute('data-i18n-title'));
+      assert.deepEqual(untranslatedTitles.map(node => node.id || node.className), [], pageName + ' title attributes must use locale keys');
+      for (const node of document.querySelectorAll('[data-i18n-title]')) {
+        const key = node.getAttribute('data-i18n-title');
+        assert.equal(typeof lookup(catalogs.fr, key), 'string', pageName + ' FR title key: ' + key);
+        assert.equal(typeof lookup(catalogs.en, key), 'string', pageName + ' EN title key: ' + key);
+      }
+      for (const node of document.querySelectorAll('[data-i18n-aria-label]')) {
+        const key = node.getAttribute('data-i18n-aria-label');
+        assert.equal(typeof lookup(catalogs.fr, key), 'string', pageName + ' FR aria key: ' + key);
+        assert.equal(typeof lookup(catalogs.en, key), 'string', pageName + ' EN aria key: ' + key);
+      }
+      const untranslatedTooltips = [...document.querySelectorAll('[data-tooltip]')]
+        .filter(node => !node.hasAttribute('data-i18n-tooltip'));
+      assert.deepEqual(untranslatedTooltips.map(node => node.id || node.className), [], pageName + ' data-tooltip values must use locale keys');
+      for (const node of document.querySelectorAll('[data-i18n-tooltip]')) {
+        const key = node.getAttribute('data-i18n-tooltip');
+        assert.equal(typeof lookup(catalogs.fr, key), 'string', pageName + ' FR tooltip key: ' + key);
+        assert.equal(typeof lookup(catalogs.en, key), 'string', pageName + ' EN tooltip key: ' + key);
+      }
+      productWindow.fetch = async requested => ({
+        ok: true,
+        json: async () => catalogs[requested.endsWith('/en.json') ? 'en' : 'fr'],
+      });
+      productWindow.eval(read('js/i18n.js'));
+      await productWindow.I18n.setLanguage('en');
+      if (index === 0) {
+        assert.equal(document.querySelector('#queue-mix-toggle').title, 'Play the playlist alternating between A and B, with a crossfade between tracks');
+        assert.equal(document.querySelector('.tooltip-icon').getAttribute('data-tooltip'), 'Maximum duration accepted for full extraction. Example: 14400 for 4 hours, 1800 for 30 minutes.');
+        assert.equal(document.querySelector('[data-reset="gain"]').getAttribute('aria-label'), 'Reset gain');
+      } else {
+        assert.equal(document.querySelector('#randomize').title, 'Generate a new musically sensible pattern on each click');
+        assert.equal(document.querySelector('#sample-remove').title, 'Remove the audio sample');
+      }
+      productWindow.close();
+    }
+    console.log('I18n web: rendu, changement, persistance HTTP, registre file:// et tooltips FR/EN vérifiés.');
   } catch (error) {
     if (dom) dom.window.close();
     console.error(error);

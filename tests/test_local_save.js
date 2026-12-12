@@ -22,6 +22,9 @@ const { createApp } = require('../server/server');
   });
   try {
     const win = dom.window;
+    win.fetch = (url, options) => fetch(new URL(url, base), options);
+    win.eval(await fs.readFile(path.join(__dirname, '..', 'js', 'i18n.js'), 'utf8'));
+    await win.I18n.setLanguage('en');
     win.state = { backendMode: { A: 'iframe' }, sourceKind: { A: 'youtube' }, videoIds: { A: '' } };
     win.TextEncoder = TextEncoder;
     win.AbortController = AbortController; // Le signal est consommé par fetch de Node.
@@ -137,7 +140,7 @@ const { createApp } = require('../server/server');
     await new Promise(resolve => setTimeout(resolve, 450));
     assert.match(btn.textContent, /MP3/, 'La phase d’encodage MP3 s’affiche au même endroit');
     assert.equal(btn.classList.contains('is-converting'), true, 'Teinte dédiée à la conversion');
-    assert.equal(btn.title, '⏳ Encodage MP3…');
+    assert.equal(btn.title, 'Encoding MP3…');
     await new Promise(resolve => setTimeout(resolve, 600));
     assert.equal(btn.textContent, '💾 Save local', 'Le bouton retrouve son libellé une fois le MP3 prêt');
     assert.equal(btn.disabled, false, 'Save devient actif sans passer par le mode DJ');

@@ -161,9 +161,10 @@
     var cueStart = Number(item.cueAt) || 0;
     var cueEnd = Number(item.cueEndAt) || 0;
     var cue = el('span', 'queue-cue', fmtTime(cueStart) + (cueEnd > cueStart ? ' → ' + fmtTime(cueEnd) : ''));
-    cue.title = cueEnd > cueStart
-      ? 'Extrait : de ' + fmtTime(cueStart) + ' à ' + fmtTime(cueEnd)
-      : 'Cue : position de départ dans le morceau';
+    if (window.I18n) {
+      window.I18n.bindAttribute(cue, 'title', cueEnd > cueStart ? 'tooltips.playlist.cueRange' : 'tooltips.playlist.cueStart',
+        cueEnd > cueStart ? { start: fmtTime(cueStart), end: fmtTime(cueEnd) } : undefined);
+    }
     row.appendChild(cue);
 
     var status = statusLabel(item);
@@ -171,8 +172,11 @@
 
     var del = el('button', 'queue-del', '🗑');
     del.type = 'button';
-    del.title = 'Retirer de la playlist';
-    del.setAttribute('aria-label', 'Retirer « ' + (item.title || 'cette entrée') + ' » de la playlist');
+    if (window.I18n) {
+      window.I18n.bindAttribute(del, 'title', 'tooltips.playlist.removeEntry');
+      window.I18n.bindAttribute(del, 'aria-label', item.title ? 'tooltips.playlist.removeEntryAria' : 'tooltips.playlist.removeEntry',
+        item.title ? { track: item.title } : undefined);
+    }
     del.dataset.index = String(item.index);
     row.appendChild(del);
 
@@ -214,12 +218,11 @@
     if (els.mixToggle) {
       els.mixToggle.textContent = running ? '■ Arrêter le mix' : '▶ Lancer le mix';
       els.mixToggle.setAttribute('aria-pressed', running ? 'true' : 'false');
-      els.mixToggle.setAttribute('aria-label', running
-        ? 'Arrêter le mix automatique de la playlist'
-        : 'Lancer le mix automatique de la playlist');
-      els.mixToggle.title = running
-        ? 'Arrêter l’enchaînement automatique de la playlist'
-        : 'Jouer la playlist en alternant A et B, avec un fondu entre chaque morceau';
+      var mixTooltipKey = running ? 'tooltips.playlist.mixStop' : 'tooltips.playlist.mixStart';
+      if (window.I18n) {
+        window.I18n.bindAttribute(els.mixToggle, 'aria-label', mixTooltipKey);
+        window.I18n.bindAttribute(els.mixToggle, 'title', mixTooltipKey);
+      }
       els.mixToggle.disabled = !running && !state.items.length;
     }
     // Uniquement quand des MP3 de la liste ne sont pas résolubles : bouton

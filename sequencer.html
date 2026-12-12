@@ -46,8 +46,8 @@
                 <button id="play-pause">Play</button>
                 <button id="stop">Stop</button>
                 <button id="clear-grid" type="button" class="btn-clear-grid">🗑 Clear</button>
-                <button id="randomize" type="button" class="btn-randomize" title="Génère un nouveau pattern musicalement sensé à chaque clic">🎲 Randomize</button>
-                <button id="save-preset" type="button" class="btn-save-preset" title="Sauvegarde le rythme courant (grille + BPM) sous un nom">💾 Sauvegarder</button>
+                <button id="randomize" type="button" class="btn-randomize" data-i18n-title="tooltips.sequencer.randomize">🎲 Randomize</button>
+                <button id="save-preset" type="button" class="btn-save-preset" data-i18n-title="tooltips.sequencer.savePreset">💾 Sauvegarder</button>
             </div>
         </div>
     </header>
@@ -86,7 +86,7 @@
                                 <span class="track-sound-toggle">Boucler</span>
                             </label>
                         </fieldset>
-                        <button id="sample-remove" type="button" class="track-sound-toggle" aria-label="Retirer l’échantillon audio" title="Retirer l’échantillon audio" disabled>×</button>
+                        <button id="sample-remove" type="button" class="track-sound-toggle" data-i18n-aria-label="tooltips.sequencer.removeSample" data-i18n-title="tooltips.sequencer.removeSample" disabled>×</button>
                     </div>
                     <p id="sample-status" role="status"></p>
                 </div>
@@ -95,7 +95,7 @@
                     <div id="sample-timeline" role="group" aria-label="Forme d’onde et bornes du passage" hidden>
                         <div class="sample-marker-lane sample-start-lane">
                             <span class="sample-marker-label" id="sample-start-time"></span>
-                            <div id="sample-start" class="sample-marker" title="Déplacer le début" aria-hidden="true"></div>
+                            <div id="sample-start" class="sample-marker" data-i18n-title="tooltips.sequencer.moveSampleStart" aria-hidden="true"></div>
                         </div>
                         <div class="sample-waveform-plot">
                             <svg viewBox="0 0 600 100" preserveAspectRatio="none" aria-hidden="true">
@@ -105,7 +105,7 @@
                             <span id="sample-duration" aria-label="Durée totale"></span>
                         </div>
                         <div class="sample-marker-lane sample-end-lane">
-                            <div id="sample-end" class="sample-marker" title="Déplacer la fin" aria-hidden="true"></div>
+                            <div id="sample-end" class="sample-marker" data-i18n-title="tooltips.sequencer.moveSampleEnd" aria-hidden="true"></div>
                             <span class="sample-marker-label" id="sample-end-time"></span>
                         </div>
                     </div>

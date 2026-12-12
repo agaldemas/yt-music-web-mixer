@@ -313,7 +313,7 @@
       resetBtnA = document.createElement('button');
       resetBtnA.className = 'dj-reset';
       resetBtnA.textContent = '↺';
-      resetBtnA.title = 'Recalculer le BPM';
+      if (window.I18n) window.I18n.bindAttribute(resetBtnA, 'title', 'tooltips.dj.recalculateBpm');
       resetBtnA.style.marginLeft = '5px';
       resetBtnA.addEventListener('click', function () {
         if (!BPMDetector) return;
@@ -338,7 +338,7 @@
       resetBtnB = document.createElement('button');
       resetBtnB.className = 'dj-reset';
       resetBtnB.textContent = '↺';
-      resetBtnB.title = 'Recalculer le BPM';
+      if (window.I18n) window.I18n.bindAttribute(resetBtnB, 'title', 'tooltips.dj.recalculateBpm');
       resetBtnB.style.marginLeft = '5px';
       resetBtnB.addEventListener('click', function () {
         if (!BPMDetector) return;
@@ -1827,15 +1827,14 @@
         cueEl.textContent = formatTime(tcue)
           + (tend > tcue ? ' → ' + formatTime(tend) : '')
           + (Number(top.duration) > 0 ? ' / ' + formatTime(top.duration) : '');
-        btn.title = 'Charger dans la voie ' + deck + ', en pause à ' + formatTime(tcue)
-          + ' — retire la piste de la playlist';
+        if (window.I18n) window.I18n.bindAttribute(btn, 'title', 'tooltips.playlist.loadCue', { deck: deck, cue: formatTime(tcue) });
         countEl.hidden = true;
       } else {
         titleEl.textContent = head.track && head.track.title ? head.track.title : '(piste)';
         var cueTxt = formatTime(head.cueAt || 0);
         var dur = head.track && Number(head.track.duration) > 0 ? ' / ' + formatTime(head.track.duration) : '';
         cueEl.textContent = cueTxt + dur;
-        btn.title = 'Charger dans la voie ' + deck + ', en pause à ' + cueTxt;
+        if (window.I18n) window.I18n.bindAttribute(btn, 'title', 'tooltips.playlist.loadMessage', { deck: deck, cue: cueTxt });
         var others = Math.max(0, (pending || 0) - 1);
         countEl.hidden = others <= 0;
         countEl.textContent = '+' + others;
@@ -1843,7 +1842,7 @@
       if (queueEl) {
         queueEl.hidden = false;
         var n = window.QueuePanel ? window.QueuePanel.count() : 0;
-        queueEl.title = n > 0 ? 'Voir la playlist (' + n + ')' : 'Voir la playlist';
+        if (window.I18n) window.I18n.bindAttribute(queueEl, 'title', n > 0 ? 'tooltips.playlist.openCount' : 'tooltips.playlist.open', n > 0 ? { count: n } : undefined);
       }
     }
 

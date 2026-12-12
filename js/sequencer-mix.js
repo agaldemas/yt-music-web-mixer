@@ -85,22 +85,26 @@ function buildTrackMix(track) {
     vol.className = 'track-volume';
     vol.min = '0'; vol.max = '100'; vol.step = '1'; vol.value = '100';
     vol.dataset.note = track.note;
-    vol.title = 'Volume de la piste (' + track.name + ')';
+    if (window.I18n) window.I18n.bindAttribute(vol, 'title', 'tooltips.sequencer.trackVolume', { track: track.name });
 
     const mute = document.createElement('button');
     mute.type = 'button';
     mute.className = 'track-mute';
     mute.dataset.note = track.note;
-    mute.title = 'Mute (' + track.name + ')';
-    mute.setAttribute('aria-label', 'Mute ' + track.name);
+    if (window.I18n) {
+        window.I18n.bindAttribute(mute, 'title', 'tooltips.sequencer.trackMute', { track: track.name });
+        window.I18n.bindAttribute(mute, 'aria-label', 'tooltips.sequencer.trackMute', { track: track.name });
+    }
     mute.textContent = '\uD83D\uDD0A';
 
     const solo = document.createElement('button');
     solo.type = 'button';
     solo.className = 'track-solo';
     solo.dataset.note = track.note;
-    solo.title = 'Solo (' + track.name + ')';
-    solo.setAttribute('aria-label', 'Solo ' + track.name);
+    if (window.I18n) {
+        window.I18n.bindAttribute(solo, 'title', 'tooltips.sequencer.trackSolo', { track: track.name });
+        window.I18n.bindAttribute(solo, 'aria-label', 'tooltips.sequencer.trackSolo', { track: track.name });
+    }
     solo.textContent = 'S';
 
     vol.addEventListener('input', (e) => setTrackVolume(track.note, Number(e.target.value)));
