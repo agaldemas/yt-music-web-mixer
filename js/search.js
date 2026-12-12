@@ -817,6 +817,7 @@
     const inputEl = document.querySelector('.search-input[data-deck="' + deck + '"]');
     const btnEl = document.querySelector('.search-btn[data-deck="' + deck + '"]');
     const modeBtnEl = document.querySelector('.search-mode-btn[data-deck="' + deck + '"]');
+    const pipedBtnEl = document.querySelector('.search-piped-btn[data-deck="' + deck + '"]');
     const clearResultsBtnEl = document.querySelector('.deck-results-clear[data-deck="' + deck + '"]');
 
     if (!panelEl || !inputEl || !btnEl) {
@@ -1387,45 +1388,57 @@
 
     // ===== Bouton bascule mode PipedSearch =====
     //
-    // Quand une clé API YouTube est présente, ce bouton permet de forcer la
-    // recherche via l'API publique Piped (sans consommer de quota Google).
-    // Visible uniquement quand une clé API est configurée : sans clé, Piped
-    // est déjà le seul chemin, le bouton n'aurait aucun sens.
-    function syncModeButton() {
+    // Deux boutons distincts dans la rangée recherche :
+    //  - `.search-mode-btn`  = catalogue YT ↔ SC (DJ uniquement) ;
+    //  - `.search-piped-btn` = forcer la recherche via l'API Piped même quand
+    //    une clé API YouTube est configurée. Visible seulement avec une clé
+    //    (sans clé, Piped est déjà le seul chemin) et en catalogue YouTube.
+    // Ils coexistent en DJ : le catalogue ne doit pas voler le choix Piped.
+    function syncCatalogButton() {
       if (!modeBtnEl) return;
-      if (catalogToggle) {
-        modeBtnEl.hidden = false;
-        modeBtnEl.textContent = catalog === 'soundcloud' ? 'SC' : 'YT';
-        modeBtnEl.title = 'Catalogue de recherche : ' + (catalog === 'soundcloud' ? 'SoundCloud' : 'YouTube') + '. Cliquer pour changer.';
-        modeBtnEl.setAttribute('aria-pressed', catalog === 'soundcloud' ? 'true' : 'false');
-        modeBtnEl.setAttribute('aria-label', modeBtnEl.title);
-        return;
-      }
-      modeBtnEl.removeAttribute('aria-label');
+      modeBtnEl.hidden = !catalogToggle;
+      if (!catalogToggle) return;
+      modeBtnEl.textContent = catalog === 'soundcloud' ? 'SC' : 'YT';
+      modeBtnEl.title = 'Catalogue de recherche : ' + (catalog === 'soundcloud' ? 'SoundCloud' : 'YouTube') + '. Cliquer pour changer.';
+      modeBtnEl.setAttribute('aria-pressed', catalog === 'soundcloud' ? 'true' : 'false');
+      modeBtnEl.setAttribute('aria-label', modeBtnEl.title);
+    }
+
+    function syncPipedButton() {
+      if (!pipedBtnEl) return;
       const hasKey = catalog === 'youtube' && !!getApiKey();
       const forced = isPipedForced();
-      // Sans clé API : on masque le bouton (Piped est déjà le défaut).
-      modeBtnEl.hidden = !hasKey;
-      modeBtnEl.setAttribute('aria-pressed', forced ? 'true' : 'false');
+      pipedBtnEl.hidden = !hasKey;
+      pipedBtnEl.setAttribute('aria-pressed', forced ? 'true' : 'false');
+      if (!hasKey) return;
       if (forced) {
-        modeBtnEl.textContent = '🟢 Recherche Piped';
-        modeBtnEl.title = 'Recherche via l\'API Piped (sans quota Google). '
+        pipedBtnEl.textContent = '🟢 Recherche Piped';
+        pipedBtnEl.title = 'Recherche via l\'API Piped (sans quota Google). '
           + 'Cliquez pour revenir à l\'API YouTube Data.';
       } else {
-        modeBtnEl.textContent = '⚪ YouTube API';
-        modeBtnEl.title = 'Recherche via l\'API YouTube Data officielle. '
+        pipedBtnEl.textContent = '⚪ YouTube API';
+        pipedBtnEl.title = 'Recherche via l\'API YouTube Data officielle. '
           + 'Cliquez pour forcer la recherche via Piped (préserve le quota).';
       }
+      pipedBtnEl.setAttribute('aria-label', pipedBtnEl.title);
+    }
+
+    // Nom historique conservé : `app.js` et les tests appellent syncModeButton().
+    function syncModeButton() {
+      syncCatalogButton();
+      syncPipedButton();
     }
 
     if (modeBtnEl) {
       modeBtnEl.addEventListener('click', function () {
-        if (catalogToggle) {
-          setCatalog(catalog === 'soundcloud' ? 'youtube' : 'soundcloud', true, canPaste);
-          return;
-        }
+        if (!catalogToggle) return;
+        setCatalog(catalog === 'soundcloud' ? 'youtube' : 'soundcloud', true, canPaste);
+      });
+    }
+    if (pipedBtnEl) {
+      pipedBtnEl.addEventListener('click', function () {
         setPipedForced(!isPipedForced());
-        syncModeButton();
+        syncPipedButton();
       });
     }
     syncModeButton();
