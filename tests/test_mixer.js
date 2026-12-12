@@ -1,3 +1,4 @@
+/* English summary: Verify mixer crossfade, transport, synchronization, and playback-mode behavior. */
 /* Test runner pour mixer.js (crossfader dual mode Piped / IFrame).
  *
  * Valide :

@@ -1,3 +1,4 @@
+/* English summary: Bind local audio file inputs to the existing deck players. */
 /* local-load.js — Binding des boutons d'import de fichiers locaux
  *
  * Branche les boutons « Fichier local » des decks A et B sur le player

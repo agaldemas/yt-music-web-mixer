@@ -1,3 +1,4 @@
+/* English summary: Inspect stream metadata and confirm the presence of an audio track. */
 /* Télécharge 512 Ko du flux et cherche 'mp4a' pour confirmer la piste audio.
  * Un MP4 a une 'moov' box qui contient les trak (audio + video).
  *

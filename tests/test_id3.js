@@ -1,3 +1,4 @@
+/* English summary: Verify ID3 tag parsing and writing for supported versions. */
 'use strict';
 const fs = require('fs');
 const vm = require('vm');

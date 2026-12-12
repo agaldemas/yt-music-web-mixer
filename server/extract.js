@@ -1,3 +1,4 @@
+/* English summary: Extract and cache remote audio while deduplicating requests and reporting progress. */
 /* server/extract.js — Extraction audio YouTube vers cache/audio/<id>.mp3
  *
  * C'est le SEUL module qui appelle `yt-dlp -x`. Il gère :

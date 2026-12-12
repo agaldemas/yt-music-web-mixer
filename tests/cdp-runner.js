@@ -1,3 +1,4 @@
+/* English summary: Run an HTML test in headless Chrome through CDP and capture its logs. */
 /* CDP runner : pilote Chrome headless pour exécuter un test HTML et capturer les logs.
  *
  * Usage: node tests/cdp-runner.js <URL>

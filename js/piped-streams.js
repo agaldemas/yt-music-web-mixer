@@ -1,3 +1,4 @@
+/* English summary: Resolve and cache audio streams from the local backend and Piped instances. */
 /* piped-streams.js — client Piped /streams/{videoId}
  *
  * Module pur vanilla. Expose window.PipedStreams avec :

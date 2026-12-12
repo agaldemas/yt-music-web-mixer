@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* English summary: Scan maintained JavaScript files and report syntax errors. */
 'use strict';
 const fs = require('fs');
 const path = require('path');

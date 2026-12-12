@@ -1,3 +1,4 @@
+/* English summary: Create local API sessions and send authenticated backend requests. */
 /* local-api.js — session et fetch authentifié vers le backend Express local */
 (function () {
   'use strict';

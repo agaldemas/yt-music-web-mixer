@@ -1,3 +1,4 @@
+/* English summary: Map Musicca drum patterns into the sequencer grid. */
 // ============================================================
 // js/musicca-presets.js — Presets « Rythmes » extraits de
 // https://www.musicca.com/fr/boite-a-rythmes (2026-09-03)

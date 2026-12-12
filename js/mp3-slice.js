@@ -1,3 +1,4 @@
+/* English summary: Extract lightweight time slices from MP3 data without decoding the full file. */
 /* mp3-slice.js — Découpeur ultra-léger et instantané de tranches MP3 (pure JS)
  *
  * Permet de découper une fenêtre de quelques minutes (ex: 3 min) directement

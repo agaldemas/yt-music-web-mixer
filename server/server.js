@@ -1,3 +1,4 @@
+/* English summary: Create the Express application, mount its routes, and start the local server. */
 /* server/server.js — Serveur local du mixer (Express)
  *
  * Sert le frontend en statique + les routes API du mode DJ.

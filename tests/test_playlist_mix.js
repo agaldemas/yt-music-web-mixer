@@ -1,3 +1,4 @@
+/* English summary: Verify automatic A/B playlist alternation, preloading, and crossfade timing. */
 // tests/test_playlist_mix.js — Mix autonome de la playlist (js/playlist-mix.js).
 //
 // Vérifie la machine à états sans navigateur ni audio réel : snapshot figé,

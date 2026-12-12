@@ -1,3 +1,4 @@
+/* English summary: Verify SoundCloud search, resolution, caching, Range, authentication, and errors. */
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');

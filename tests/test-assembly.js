@@ -1,3 +1,4 @@
+/* English summary: Probe server assembly of complete audio files from bounded byte-range chunks. */
 // Test : le serveur peut-il assembler un fichier complet en chunks 64K ?
 // On teste plusieurs stratégies pour passer le blocage @960 Ko :
 //   A) chunks 64K séquentiels purs (baseline)

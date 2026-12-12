@@ -1,3 +1,4 @@
+/* English summary: Probe youtubei.js stream extraction and audio replay through HTTP Range. */
 // Test youtubei.js : extraction d'une vidéo + replay de l'URL audio (Range bytes=0-)
 // Valide l'hypothèse critique : les URLs sont-elles replayables par notre serveur ?
 const { Innertube } = require('youtubei.js');

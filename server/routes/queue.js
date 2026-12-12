@@ -1,3 +1,4 @@
+/* English summary: Expose playlist listing, addition, removal, and clearing endpoints. */
 /* server/routes/queue.js — Playlist : lister, ajouter, retirer, vider
  *
  * La file n'a AUCUNE limite d'usage (voir queue-store.js). Ces routes ne

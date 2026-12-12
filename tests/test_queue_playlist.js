@@ -1,3 +1,4 @@
+/* English summary: Verify persistent playlist ordering, mutations, and restart behavior. */
 'use strict';
 // File de lecture persistante : aucune limite de taille, ordre stable,
 // retrait par index, survie au redémarrage.

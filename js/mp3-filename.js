@@ -1,3 +1,4 @@
+/* English summary: Build safe, consistent MP3 download filenames. */
 /* mp3-filename.js — nom de sauvegarde commun au serveur et au navigateur. */
 (function () {
   'use strict';

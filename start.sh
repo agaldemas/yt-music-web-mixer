@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# English summary: Launch the local backend and open the mixer in the default browser.
 # Lance le serveur local (backend Node/Express d'extraction yt-dlp) sur le port
 # déclaré, et ouvre l'app dans le navigateur par défaut. Ctrl+C pour arrêter.
 #

@@ -1,3 +1,4 @@
+/* English summary: Register SoundCloud search, resolution, and preview routes. */
 /* server/routes/soundcloud.js — Recherche, résolution et flags SoundCloud
  *
  * Passe par l'instance partagée de `soundcloud-service.js` : même file

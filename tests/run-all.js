@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* English summary: Run the registered test suites and report their aggregate status. */
 'use strict';
 const path = require('path');
 const { spawnSync } = require('child_process');

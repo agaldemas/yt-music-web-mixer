@@ -1,3 +1,4 @@
+/* English summary: Render real-time spectrum and waveform views from deck analyzers. */
 /* visualizer.js — visualisation temps réel via les AnalyserNode du moteur audio
  *
  * Module de rendering canvas. Deux modes :

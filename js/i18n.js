@@ -1,3 +1,4 @@
+/* English summary: Load static FR/EN catalogs and apply keyed interface copy and accessibility attributes. */
 'use strict';
 (function () {
   const SUPPORTED = ['fr', 'en'];

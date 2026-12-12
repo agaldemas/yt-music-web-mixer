@@ -1,3 +1,4 @@
+/* English summary: Prepare, cache, and download remote tracks as local MP3 files. */
 /* local-save.js — Sauvegarde du MP3 en cache, sans agir sur le lecteur. */
 
 (function () {

@@ -1,3 +1,4 @@
+/* English summary: Render the sequencer step grid and synchronize it with the pattern state. */
 // ============================================================
 // js/sequencer-grid.js — Matrice 9 pistes × 16 pas
 // Rendu du DOM (initGrid), toggle des pas (syncPatternFromDOM),

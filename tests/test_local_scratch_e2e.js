@@ -1,3 +1,4 @@
+/* English summary: Exercise local-file scratch-buffer loading, engagement, and release. */
 const fs = require('fs');
 const path = require('path');
 

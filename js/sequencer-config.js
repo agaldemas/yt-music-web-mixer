@@ -1,3 +1,4 @@
+/* English summary: Expose shared sequencer constants, state, and DOM references before module initialization. */
 // ============================================================
 // js/sequencer-config.js — Constantes globales du séquenceur
 // Chargé EN PREMIER (avant tous les sous-modules) pour que

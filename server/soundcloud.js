@@ -1,3 +1,4 @@
+/* English summary: Search, resolve, and extract SoundCloud audio through yt-dlp. */
 'use strict';
 
 const fs = require('fs').promises;

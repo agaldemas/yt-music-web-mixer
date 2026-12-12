@@ -1,3 +1,4 @@
+/* English summary: Manage per-deck YouTube/Piped search, URL parsing, provider fallback, and selection. */
 /* search.js — recherche YouTube Data API + fallback URL/ID + affichage résultats
  *
  * Module pur vanilla. Expose window.YTSearch avec :

@@ -1,3 +1,4 @@
+/* English summary: Draw SVG waveforms for sequencer samples and DJ transports. */
 // Tracé SVG partagé par la piste audio du séquenceur et les transports DJ.
 (function () {
   'use strict';

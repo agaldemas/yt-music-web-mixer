@@ -1,3 +1,4 @@
+/* English summary: Check sequencer page markup and script wiring against its modules. */
 // tests/validate_sequencer_html.js
 // Vérifie la cohérence de sequencer.html avec le code réel.
 // Mis à jour au 2026-09-01 : Tone.js est servi en local (js/vendor/tone.js),

@@ -1,3 +1,4 @@
+/* English summary: Fetch and cache YouTube video descriptions. */
 /* server/youtube-description.js — Description YouTube + cache mémoire
  *
  * Une description par vidéo, servie depuis cache/meta quand il est déjà

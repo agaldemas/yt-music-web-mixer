@@ -1,3 +1,4 @@
+/* English summary: Define mixer defaults, storage keys, API endpoints, and playback settings. */
 /* config.js — constantes, lecture clé API depuis localStorage */
 window.YT_CONFIG = {
   STORAGE_KEYS: {

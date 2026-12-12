@@ -1,3 +1,4 @@
+/* English summary: Persist and mutate the ordered user playlist. */
 /* server/queue-store.js — File de lecture persistante (playlist)
  *
  * Liste ORDONNÉE de morceaux à jouer/préparer, sans limite de taille : elle

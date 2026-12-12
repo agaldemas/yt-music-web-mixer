@@ -1,3 +1,4 @@
+/* English summary: Adapt HTML audio playback to the shared player interface and Web Audio graph. */
 /* audio-player.js — Lecteur audio Piped (mode DSP)
  *
  * Wrapper <audio> + Web Audio API qui expose la même interface que

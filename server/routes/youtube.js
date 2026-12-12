@@ -1,3 +1,4 @@
+/* English summary: Expose YouTube stream, metadata, description, and prefetch endpoints. */
 /* server/routes/youtube.js — Métadonnées et préchargement YouTube
  *
  * Aucune de ces routes ne télécharge d'audio : elles servent les métadonnées

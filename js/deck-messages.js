@@ -1,3 +1,4 @@
+/* English summary: Manage cross-window DJ messages and expose claim, expiry, and playback actions. */
 /* deck-messages.js — messagerie DJ inter-fenêtres (SSE + POST)
  *
  * Une file FIFO vit côté serveur (server/messages.js). Chaque fenêtre ouvre

@@ -1,3 +1,4 @@
+/* English summary: Probe whether muxed media streams can be replayed through byte ranges. */
 // Test : le flux MUXÉ (video+audio) est-il replayable (Range bytes=0- accepté) ?
 // Hypothèse : le flux muxé contourne les verrous du flux audio-only.
 const { execFileSync } = require('child_process');

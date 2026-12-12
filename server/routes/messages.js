@@ -1,3 +1,4 @@
+/* English summary: Expose the DJ message FIFO through authenticated HTTP and server-sent events. */
 /* server/routes/messages.js — Messagerie DJ inter-fenêtres
  *
  * File FIFO en mémoire, diffusée en SSE. Le store et l'ensemble des flux

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* English summary: Run network-dependent integration checks separately from the default suite. */
 'use strict';
 const path = require('path');
 const { spawnSync } = require('child_process');

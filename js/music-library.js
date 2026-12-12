@@ -1,3 +1,4 @@
+/* English summary: Connect the UI to the server-backed music library and create authorized stream URLs. */
 /* music-library.js — Dossier musique servi par le backend local
  *
  * Le navigateur ne lit pas un chemin disque sans permission ; le serveur local

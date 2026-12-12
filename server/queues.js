@@ -1,3 +1,4 @@
+/* English summary: Share the process-wide extraction queue and audio-cache manager. */
 /* server/queues.js — File d'extraction et gestionnaire de cache (singletons)
  *
  * Ces deux objets sont créés une seule fois par processus et partagés par

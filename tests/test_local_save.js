@@ -1,3 +1,4 @@
+/* English summary: Verify local-track preparation, cache readiness, and MP3 downloads. */
 'use strict';
 const assert = require('node:assert/strict');
 const { randomBytes, randomInt } = require('node:crypto');

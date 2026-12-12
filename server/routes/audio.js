@@ -1,3 +1,4 @@
+/* English summary: Handle audio streaming, scratch slices, downloads, and extraction preparation routes. */
 /* server/routes/audio.js — Service de l'audio : lecture, scratch, export
  *
  * Trois routes partagent la même résolution de source (`audioRequest`) et la

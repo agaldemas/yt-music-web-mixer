@@ -1,3 +1,4 @@
+/* English summary: Expose session, health, readiness, and server-configuration routes. */
 /* server/routes/system.js — Session, santé, progression, configuration
  *
  * Routes d'état : rien n'y télécharge ni n'extrait d'audio. Le client les

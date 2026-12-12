@@ -1,3 +1,4 @@
+/* English summary: Render interactive drum pads and trigger their sounds and animations. */
 // ============================================================
 // js/sequencer-drumkit.js — Batterie vue du dessus
 // Rendu des 8 pads + zone pédale charleston, écouteurs souris/tactile,

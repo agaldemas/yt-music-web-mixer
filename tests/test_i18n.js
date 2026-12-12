@@ -1,3 +1,4 @@
+// English summary: Verify static locale catalogs and FR/EN rendering over HTTP and file://.
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

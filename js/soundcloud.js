@@ -1,3 +1,4 @@
+/* English summary: Wrap the SoundCloud Widget API behind the shared player interface. */
 /* soundcloud.js — wrapper SoundCloud Widget API
  *
  * Remplace YTWrapper en mode « SoundCloud » : même interface que

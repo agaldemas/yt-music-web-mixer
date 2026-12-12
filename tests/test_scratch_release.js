@@ -1,3 +1,4 @@
+/* English summary: Verify scratch release restores the final playback position through the player stack. */
 /* Test ciblé : release du scratch doit repositionner l'audio à la position FINALE.
  *
  * Charge le VRAI code à TOUS les étages :

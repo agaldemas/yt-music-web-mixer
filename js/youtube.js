@@ -1,3 +1,4 @@
+/* English summary: Wrap the YouTube IFrame API behind the shared player interface. */
 /* youtube.js — wrapper YouTube IFrame API (simplifié)
  *
  * Charge l'API IFrame YouTube et expose YTWrapper.createPlayer().

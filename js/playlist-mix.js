@@ -1,3 +1,4 @@
+/* English summary: Run automatic A/B playlist playback with paused preloading and crossfades. */
 /* playlist-mix.js — Mix autonome de la playlist sur les deux voies
  *
  * Enchaîne les entrées de la playlist dans l'ordre en alternant A → B → A,

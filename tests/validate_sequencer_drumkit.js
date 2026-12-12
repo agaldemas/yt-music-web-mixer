@@ -1,3 +1,4 @@
+/* English summary: Check sequencer drumkit artwork and interactive hotspot placement. */
 // tests/validate_sequencer_drumkit.js
 // Vérifie que la vue batterie utilise l'image réelle en fond
 // et que les 8 hotspots interactifs sont présents et positionnés.

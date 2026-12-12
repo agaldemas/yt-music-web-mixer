@@ -1,3 +1,4 @@
+/* English summary: Define server paths, limits, capabilities, and shared configuration state. */
 /* server/config.js — Configuration et état partagé du serveur
  *
  * Regroupe ce que tous les modules ont besoin de connaître : chemins de

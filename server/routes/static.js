@@ -1,3 +1,4 @@
+/* English summary: Serve an explicit frontend allowlist and reject unknown static paths. */
 /* server/routes/static.js — Frontend en statique, liste blanche explicite
  *
  * Jamais `express.static(ROOT)` : chaque page et chaque dossier servi est

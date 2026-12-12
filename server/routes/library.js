@@ -1,3 +1,4 @@
+/* English summary: Expose read-only music-library metadata and confined local-audio streams. */
 /* server/routes/library.js — Dossier musique servi en lecture seule
  *
  *   GET /api/library            → { configured, name, audio: true }

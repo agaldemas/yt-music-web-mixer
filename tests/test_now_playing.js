@@ -1,3 +1,4 @@
+/* English summary: Verify now-playing updates and stale-response handling across player modes. */
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

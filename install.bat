@@ -1,4 +1,5 @@
 @echo off
+REM English summary: Install the required Windows tools and project dependencies.
 REM ============================================================================
 REM install.bat - Installe toutes les dependances de yt-music-web-mixer sur
 REM Windows : Git, Node.js LTS, npm (installe avec Node), yt-dlp et

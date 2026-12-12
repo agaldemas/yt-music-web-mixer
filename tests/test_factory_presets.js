@@ -1,3 +1,4 @@
+/* English summary: Verify sequencer factory preset loading, patterns, and module wiring. */
 // tests/test_factory_presets.js — Vérifie que les 5 presets d'usine
 // sont correctement chargés via jsdom et que 3 chargements successifs
 // produisent 3 grilles différentes (validation manuelle). Vérifie aussi

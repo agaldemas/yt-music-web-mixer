@@ -1,3 +1,4 @@
+/* English summary: Discover a safe local music root and serve confined audio files. */
 /* server/library.js — Bibliothèque de MP3 servie depuis un disque
  *
  * Le navigateur ne peut pas lire un chemin disque sans geste utilisateur ; le

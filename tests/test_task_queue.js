@@ -1,3 +1,4 @@
+/* English summary: Verify bounded task-queue concurrency and scheduling behavior. */
 'use strict';
 const { TaskQueue } = require('../server/task-queue');
 let pass = 0;

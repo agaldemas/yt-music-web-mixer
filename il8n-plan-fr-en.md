@@ -123,9 +123,10 @@ Le validateur compare récursivement les clés uniquement entre `locales/web/fr.
 - Parcours manuel FR/EN des deux pages produit en HTTP(S), y compris textes longs, playlist, dialogues et lecteurs d’écran; vérifier également en `file://` le changement de langue et le chargement des mêmes JSON web.
 - Commandes prévues : `npm run i18n:check`, vérifications syntaxiques du projet et `npm test`. Confirmer les scripts réellement présents avant de les lancer.
 
-### Hors périmètre — Commentaires de code
+### Commentaires de code — résumé anglais seulement
 
-La traduction des commentaires source ne fait pas partie de cette internationalisation UI. La traiter uniquement dans une demande séparée; les ressources traduisibles de ce plan restent les catalogues statiques.
+- [~] Résumés anglais concis ajoutés aux sources maintenues (frontend, serveur, scripts, tests, pages HTML de test et scripts de démarrage); commentaires français conservés sans modification. Les résumés de `js/folder-library.js`, `tests/test_folder_library.js`, `js/queue-panel.js` et `tests/test_queue_panel.js` restent dans des lots fonctionnels en cours et sont exclus de ce commit. Dépendances vendored et ressources générées exclues.
+- Hors périmètre : traduire ou réécrire l’ensemble des commentaires source.
 ## Hors v1
 
 - Paramètre API `language` pour obtenir les messages serveur dans une autre langue : reporté à une évolution ultérieure; en v1, le serveur répond en anglais depuis son propre catalogue JSON.

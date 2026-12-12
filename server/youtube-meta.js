@@ -1,3 +1,4 @@
+/* English summary: Fetch, enrich, and cache YouTube video metadata. */
 /* server/youtube-meta.js — Métadonnées YouTube (oEmbed + yt-dlp) et cache disque
  *
  * Deux niveaux :

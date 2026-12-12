@@ -1,3 +1,4 @@
+/* English summary: Load and manage Musicca and factory sequencer patterns. */
 // ============================================================
 // js/sequencer-presets.js — Menus déroulants "Rythmes" (Musicca) et
 // "🎵 Presets" (Factory). Chargent grille + BPM + swing + label bouton.

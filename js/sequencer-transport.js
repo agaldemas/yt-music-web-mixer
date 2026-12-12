@@ -1,3 +1,4 @@
+/* English summary: Schedule sequencer playback, tempo changes, and step updates with Tone.js. */
 // ============================================================
 // js/sequencer-transport.js — Transport Tone.js : Play / Stop / BPM
 // - pattern[9][16] vit dans sequencer-grid.js (window.SEQUENCER_GRID.pattern).

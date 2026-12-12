@@ -1,3 +1,4 @@
+/* English summary: Trace audio-position writes during the scratch-release snap-back scenario. */
 /* Test DÉTECTIVE : qui écrit audio.currentTime pendant le release du scratch ?
  *
  * Reproduit le scénario complet :

@@ -1,3 +1,4 @@
+/* English summary: Run bounded asynchronous tasks with controlled concurrency. */
 'use strict';
 
 class TaskQueue {

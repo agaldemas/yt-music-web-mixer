@@ -1,3 +1,4 @@
+/* English summary: Verify authenticated metadata prefetch scheduling, deduplication, and caching. */
 'use strict';
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');

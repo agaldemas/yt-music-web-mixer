@@ -1,3 +1,4 @@
+/* English summary: Exercise chunk-relay recovery when an upstream range request fails. */
 // Test : stratégie re-extract-on-403 + reprise des chunks de 64 Ko.
 // Simule ce que ferait le serveur : télécharge par chunks fermés ≤ 64 Ko,
 // et quand le CDN bloque (403), re-extrait une URL neuve et reprend.

@@ -1,3 +1,4 @@
+/* English summary: Estimate deck tempos from audio analysis and support beat matching. */
 /* bpm-detector.js — Détection BPM temps réel + beatmatch (phase 9)
  *
  * Estime le tempo de chaque voie (A / B) en analysant l'AnalyserNode du

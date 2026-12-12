@@ -1,3 +1,4 @@
+/* English summary: Generate file:// JavaScript locale registries from canonical web JSON catalogs. */
 'use strict';
 
 const fs = require('node:fs');

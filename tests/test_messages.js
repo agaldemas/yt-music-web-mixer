@@ -1,3 +1,4 @@
+/* English summary: Verify DJ message FIFO ordering, claim arbitration, validation, expiry, and API protection. */
 'use strict';
 // tests/test_messages.js — Messages DJ inter-fenêtres.
 //

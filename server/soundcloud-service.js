@@ -1,3 +1,4 @@
+/* English summary: Provide the shared SoundCloud client, extraction, and provider error mapping. */
 /* server/soundcloud-service.js — Instance SoundCloud partagée + erreurs HTTP
  *
  * L'instance est un singleton de processus : elle porte sa file d'extraction,

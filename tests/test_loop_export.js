@@ -1,3 +1,4 @@
+/* English summary: Verify full-track MP3 export and cue-bounded loop export. */
 'use strict';
 // Vérifie la variante IN/OUT de GET /api/download/:id sur un vrai MP3.
 // Le fixture est un MP3 de 30 s : 0-10 s à 440 Hz, 10-20 s à 880 Hz, 20-30 s à 220 Hz.

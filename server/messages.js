@@ -1,3 +1,4 @@
+/* English summary: Maintain the in-memory FIFO queue for cross-window DJ messages. */
 'use strict';
 
 /**

@@ -1,3 +1,4 @@
+/* English summary: Apply private-network restrictions, local-token checks, security headers, and request logging. */
 /* server/middleware.js — Middlewares Express communs à toutes les routes
  *
  * Ordre imposé par `createApp()` :

@@ -1,3 +1,4 @@
+/* English summary: Declare drum-kit sample files and map pads to sample notes. */
 // js/sequencer-samples.js
 // Manifest des samples de batterie par kit et par note.
 // Tous les samples sont servis localement depuis /assets/sounds/drums/<kit>/.

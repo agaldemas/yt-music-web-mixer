@@ -1,3 +1,4 @@
+/* English summary: Verify search-panel states, provider fallback, selection, and keyboard dismissal. */
 // tests/test_search_panel.js — Régressions du panneau de recherche.
 //
 // 1) Panneau replié (bouton ▲) puis nouvelle recherche : les résultats

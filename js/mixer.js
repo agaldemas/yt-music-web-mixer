@@ -1,3 +1,4 @@
+/* English summary: Apply crossfade and master volume and coordinate playback synchronization. */
 /* mixer.js — crossfader A↔B + contrôles de transport
  *
  * Volume calculé en equal-power : vA = cos(p·π/2), vB = sin(p·π/2)

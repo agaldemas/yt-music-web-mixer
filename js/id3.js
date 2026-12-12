@@ -1,3 +1,4 @@
+/* English summary: Parse ID3 tags from MP3 files for local metadata display. */
 /* id3.js — parseur ID3v2.3/v2.4 borné, compatible file:// */
 (function () {
   'use strict';

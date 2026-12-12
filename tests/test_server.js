@@ -1,3 +1,4 @@
+/* English summary: Verify Express app isolation, API routes, security, and readiness behavior. */
 'use strict';
 const http = require('http');
 const { createApp } = require('../server/server');

@@ -1,4 +1,5 @@
 @echo off
+REM English summary: Launch the local backend and open the mixer in the default browser.
 REM Lance le serveur local (backend Node/Express d'extraction yt-dlp) sur le
 REM port declare, et ouvre l'app dans le navigateur par defaut. Ctrl+C pour arreter.
 REM

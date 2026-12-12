@@ -1,3 +1,4 @@
+/* English summary: Verify Piped stream selection, caching, fallback, and refresh behavior. */
 'use strict';
 const path = require('path');
 const ROOT = path.resolve(__dirname, '..');

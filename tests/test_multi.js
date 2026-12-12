@@ -1,3 +1,4 @@
+/* English summary: Probe stream fallback and per-video cache isolation across multiple videos. */
 /* Test final multi-vidéos : confirmer que le fallback video-fallback est systématique
  * avec l'instance actuelle, et que le cache isole bien chaque videoId. */
 

@@ -1,3 +1,4 @@
+/* English summary: Manage bounded audio-cache storage and pruning. */
 'use strict';
 
 const fs = require('fs');

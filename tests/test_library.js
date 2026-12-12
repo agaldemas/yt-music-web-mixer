@@ -1,3 +1,4 @@
+/* English summary: Verify music-library root detection, path confinement, and local file streaming. */
 // tests/test_library.js — Dossier musique servi par le serveur (server/library.js).
 //
 // Vérifie la racine (explicite, sinon détection unique et sans nom codé en dur),

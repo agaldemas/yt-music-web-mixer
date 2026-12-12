@@ -1,3 +1,4 @@
+/* English summary: Verify the shared Web Audio graph, crossfade, EQ, filter, and lifecycle. */
 /* Test runner pour audio-engine.js avec un MOCK de Web Audio API.
  *
  * Le mock simule juste assez pour valider :

@@ -1,3 +1,4 @@
+/* English summary: Provide ffmpeg, ID3, MIME, and audio-segment utilities for local media. */
 /* server/media.js — Outils audio locaux : ffmpeg, ID3v2, extensions, découpe
  *
  * Tout ce qui touche au fichier MP3 sur disque, sans connaître YouTube ni

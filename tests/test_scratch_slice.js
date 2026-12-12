@@ -1,3 +1,4 @@
+/* English summary: Verify lightweight scratch-slice HTTP responses for supported audio sources. */
 const fs = require('fs');
 const path = require('path');
 const http = require('http');

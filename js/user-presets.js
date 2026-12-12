@@ -1,3 +1,4 @@
+/* English summary: Persist and restore user-created sequencer patterns. */
 // ============================================================
 // js/user-presets.js — Sauvegarde de patterns utilisateur
 // Format aligné sur js/musicca-presets.js (MUSICA_PRESETS) pour

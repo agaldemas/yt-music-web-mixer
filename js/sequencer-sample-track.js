@@ -1,3 +1,4 @@
+/* English summary: Manage the sequencer local-audio track and its transport callbacks. */
 // Piste audio locale distincte des pads. Les événements du transport Tone
 // fournissent la même horloge Web Audio que les frappes de la batterie.
 (() => {

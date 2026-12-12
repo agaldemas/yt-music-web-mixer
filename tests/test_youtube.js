@@ -1,3 +1,4 @@
+/* English summary: Verify YouTube IFrame wrapper creation, event handling, and disposal. */
 'use strict';
 const path = require('path');
 const ROOT = path.resolve(__dirname, '..');

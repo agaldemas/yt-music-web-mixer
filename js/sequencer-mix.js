@@ -1,3 +1,4 @@
+/* English summary: Control sequencer track volume, mute, and solo settings. */
 // ============================================================
 // js/sequencer-mix.js — Contrôles par piste : Volume / Mute / Solo
 // - DOM : .track-mix (slider + 2 pastilles) injecté dans chaque .track-name-wrap.

@@ -1,3 +1,4 @@
+/* English summary: Track shared extraction progress for YouTube and SoundCloud sources. */
 /* server/progress.js — Progression en direct des extractions audio.
  *
  * Map partagée entre YouTube (`extract.js`) et SoundCloud (`soundcloud.js`) :

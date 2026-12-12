@@ -1,3 +1,4 @@
+/* English summary: Provide built-in drum patterns for the sequencer. */
 // ============================================================
 // js/factory-presets.js — Presets d'usine « 🎵 Presets »
 // 5 styles codés en dur (Rock 4/4, House/Electro, Trap/Hip-hop,

@@ -1,3 +1,4 @@
+/* English summary: Create the shared Web Audio graph and apply crossfade, EQ, filter, and master-volume processing. */
 /* audio-engine.js — moteur Web Audio API partagé (crossfade DSP)
  *
  * Module pur vanilla. Expose window.AudioEngine avec :

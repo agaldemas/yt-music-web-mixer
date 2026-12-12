@@ -1,3 +1,4 @@
+/* English summary: Configure sequencer synth/sample voices and audio routing. */
 // ============================================================
 // js/sequencer-sound.js — Configuration son par pad (synth ou sample)
 // + création paresseuse des Tone.Synth / Tone.Player + helpers.

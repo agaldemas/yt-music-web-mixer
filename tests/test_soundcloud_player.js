@@ -1,3 +1,4 @@
+/* English summary: Verify the SoundCloud widget wrapper matches the shared player interface. */
 'use strict';
 /* test_soundcloud_player.js — wrapper SoundCloud Widget (SDK simulé)
  *

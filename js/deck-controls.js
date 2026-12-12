@@ -1,3 +1,4 @@
+/* English summary: Render and handle per-deck transport controls and now-playing information. */
 /* deck-controls.js — UI de transport par voie (lecture/pause, seek, temps,
  * now-playing) pour le mode Piped Audio ET le mode IFrame.
  *

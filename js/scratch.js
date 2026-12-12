@@ -1,3 +1,4 @@
+/* English summary: Implement bidirectional scratching with streaming audio and decoded buffers. */
 /* scratch.js — Scratch / platine vinyle DJ (phase 11)
  *
  * Approche C — Hybride (recommandée par piped-enhancement-tasks-list.md §11) :

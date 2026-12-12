@@ -1,3 +1,4 @@
+/* English summary: Schedule bounded background metadata prefetch without delaying playback. */
 /* server/prefetch.js — Préchargement des métadonnées en tâche de fond
  *
  * Le client poste les ids d'une page de résultats sur /api/prefetch ; le
