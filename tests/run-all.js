@@ -14,6 +14,7 @@ const TESTS = [
   'test_audio_player.js',
   'test_mixer.js',
   'test_server.js',
+  'test_i18n.js',
   'test_soundcloud_server.js',
   'test_description_prefetch.js',
   'test_scratch_slice.js',

@@ -34,6 +34,7 @@ input { font-family: inherit; }
   font-size: 0.85rem;
 }
 .header-btn:hover { background: #272d3b; }
+.language-select { cursor: pointer; min-width: 88px; }
 
 /* Compteur d'entrées affiché dans le bouton Playlist de l'en-tête */
 .header-btn-count {

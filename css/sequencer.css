@@ -41,6 +41,8 @@ input { font-family: inherit; }
   gap: 4px;
 }
 .back-link:hover { color: #60a5fa; }
+.language-control { display: flex; align-items: center; gap: 6px; color: #9ca3af; font-size: 0.82rem; }
+.language-select { min-width: 90px; padding: 5px 8px; color: #e7e7ea; background: #1f2430; border: 1px solid #2e3444; border-radius: 6px; cursor: pointer; }
 
 .transport-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px clamp(8px, 1.5vw, 22px); min-width: 0; max-width: 100%; }
 .control-group input[type="range"] { min-width: 0; }

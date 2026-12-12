@@ -3,17 +3,24 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Séquenceur & Boîte à Rythmes — YT Music Web Mixer</title>
+    <title data-i18n="sequencer.title">Séquenceur &amp; Boîte à Rythmes — YT Music Web Mixer</title>
     <!-- Tone.js — bundle local (la CSP interdit unpkg) -->
     <script src="js/vendor/tone.js"></script>
     <link rel="stylesheet" href="css/sequencer.css">
 </head>
 <body class="debug-zones">
+    <!-- English overview: A 16-step drum sequencer with BPM and master controls, preset menus, and an optional audio-sample track. -->
 
     <header id="sequencer-header">
         <div class="header-left">
-            <h1>🥁 Séquenceur & Boîte à Rythmes</h1>
-            <a href="index.html" class="back-link">← Retour au Mixer</a>
+            <h1><span aria-hidden="true">🥁</span> <span data-i18n="sequencer.title">Séquenceur &amp; Boîte à Rythmes</span></h1>
+            <a href="index.html" class="back-link" data-i18n="sequencer.back">← Retour au Mixer</a>
+            <label class="language-control" for="language-select"><span data-i18n="common.language">Langue</span>
+                <select id="language-select" class="language-select" aria-label="Langue" data-i18n-aria-label="common.language">
+                    <option value="fr">Français</option>
+                    <option value="en">English</option>
+                </select>
+            </label>
         </div>
         
         <div class="transport-controls">
@@ -130,6 +137,7 @@
     <script src="js/sequencer-transport.js"></script>    <!-- setBpm, togglePlay, stopSequencer -->
     <script src="js/track-waveform.js"></script>         <!-- Tracé partagé avec les voies DJ -->
     <script src="js/sequencer-sample-track.js"></script> <!-- Piste audio locale indépendante -->
+    <script src="js/i18n.js"></script>
 
     <!-- Orchestrateur (doit être chargé EN DERNIER) -->
     <script src="js/sequencer-app.js"></script>

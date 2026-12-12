@@ -7,21 +7,26 @@
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
+  <!-- English overview: Two playback decks for YouTube, SoundCloud, and DJ audio mixing, with search, playlist, and local-track controls. -->
   <!-- En-tête -->
   <header class="app-header">
     <h1>🎵 YT Music Web Mixer</h1>
     <div class="header-actions">
-      <button id="queue-open-btn" class="header-btn" type="button" title="Ouvrir la playlist" aria-haspopup="dialog" aria-controls="queue-modal">♫ Playlist<span id="queue-open-count" class="header-btn-count" hidden></span></button>
-      <a href="sequencer.html" class="header-btn" title="Séquenceur de batterie" target="_blank">🥁 Séquenceur</a>
+      <button id="queue-open-btn" class="header-btn" type="button" title="Ouvrir la playlist" data-i18n-title="header.playlistOpenTitle" aria-haspopup="dialog" aria-controls="queue-modal">♫ Playlist<span id="queue-open-count" class="header-btn-count" hidden></span></button>
+      <a href="sequencer.html" class="header-btn" title="Séquenceur de batterie" data-i18n-title="header.sequencerTitle" target="_blank"><span aria-hidden="true">🥁</span> <span data-i18n="header.sequencer">Séquenceur</span></a>
       <div class="player-mode-control">
         <button id="player-mode-btn" class="header-btn player-mode-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="player-mode-menu">YouTube ▾</button>
-        <div id="player-mode-menu" class="player-mode-menu" role="menu" aria-label="Mode de lecture" hidden>
+        <div id="player-mode-menu" class="player-mode-menu" role="menu" aria-label="Mode de lecture" data-i18n-aria-label="header.modeMenu" hidden>
           <button type="button" role="menuitemradio" aria-checked="true" data-mode="iframe">YouTube</button>
           <button type="button" role="menuitemradio" aria-checked="false" data-mode="soundcloud" hidden>SoundCloud</button>
           <button type="button" role="menuitemradio" aria-checked="false" data-mode="piped">DJ</button>
         </div>
       </div>
-      <button id="settings-btn" class="header-btn" type="button" aria-label="Paramètres">⚙️ Paramètres</button>
+      <button id="settings-btn" class="header-btn" type="button" aria-label="Paramètres" data-i18n-aria-label="header.settings"><span aria-hidden="true">⚙️</span> <span data-i18n="header.settings">Paramètres</span></button>
+      <select id="language-select" class="header-btn language-select" aria-label="Langue" data-i18n-aria-label="common.language">
+        <option value="fr">Français</option>
+        <option value="en">English</option>
+      </select>
     </div>
   </header>
 
@@ -596,6 +601,7 @@
 
   <!-- Scripts (classiques pour compat file://) -->
   <script src="js/config.js"></script>
+  <script src="js/i18n.js"></script>
   <script src="js/local-api.js"></script>
   <script src="js/deck-messages.js"></script>
   <script src="js/queue-panel.js"></script>

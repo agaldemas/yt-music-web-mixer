@@ -98,7 +98,7 @@ yt-music-web-mixer/
 - Naming: `camelCase` for variables/functions, `UPPER_SNAKE` for constants.
 - State: Single global state in `app.js`; modules receive dependencies via arguments.
 - Single shared `AudioContext` for all decks (never create one per deck).
-- Comments in French, code/identifiers in English. No `console.log` in production.
+- Source-code comments in English (JavaScript, HTML and other maintained source); code/identifiers in English. User-facing copy belongs in localization resources as they are introduced. No `console.log` in production.
 
 ## ❌ Forbidden Practices
 

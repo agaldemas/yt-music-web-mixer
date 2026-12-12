@@ -1,3 +1,4 @@
+/* English summary: Bootstrap the dual-deck mixer, resolve one global playback mode for both decks, and wire search, playlist, transport, and DJ controls. */
 /* app.js — bootstrap, câblage événements, état global
  *
  * Modes globaux : YouTube et SoundCloud (volume), DJ (Web Audio DSP).
@@ -2801,6 +2802,7 @@
   // ===== Bootstrap =====
 
   async function init() {
+    if (window.I18n) await window.I18n.init();
     wireMuteButton('A');
     wireMuteButton('B');
     // Reflète l'état mute par défaut (non muté) sur les boutons au démarrage.

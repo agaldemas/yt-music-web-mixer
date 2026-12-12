@@ -9,7 +9,9 @@
     "start": "node server/server.js",
     "test": "node tests/run-all.js",
     "test:network": "node tests/run-network.js",
-    "check:syntax": "node tests/check-syntax.js"
+    "check:syntax": "node tests/check-syntax.js",
+    "i18n:build:file": "node scripts/generate-i18n-file-resources.js",
+    "i18n:check": "node scripts/generate-i18n-file-resources.js --check"
   },
   "engines": {
     "node": "^22.12.0 || ^24.0.0"

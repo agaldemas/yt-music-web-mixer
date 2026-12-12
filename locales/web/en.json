@@ -1,0 +1,16 @@
+{
+  "common": {
+    "language": "Language"
+  },
+  "header": {
+    "playlistOpenTitle": "Open playlist",
+    "sequencer": "Sequencer",
+    "sequencerTitle": "Drum Sequencer",
+    "modeMenu": "Playback mode",
+    "settings": "Settings"
+  },
+  "sequencer": {
+    "title": "Sequencer & Drum Machine",
+    "back": "← Back to Mixer"
+  }
+}

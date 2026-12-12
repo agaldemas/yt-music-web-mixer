@@ -1,0 +1,16 @@
+{
+  "common": {
+    "language": "Langue"
+  },
+  "header": {
+    "playlistOpenTitle": "Ouvrir la playlist",
+    "sequencer": "Séquenceur",
+    "sequencerTitle": "Séquenceur de batterie",
+    "modeMenu": "Mode de lecture",
+    "settings": "Paramètres"
+  },
+  "sequencer": {
+    "title": "Séquenceur & Boîte à Rythmes",
+    "back": "← Retour au Mixer"
+  }
+}

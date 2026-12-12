@@ -1,3 +1,4 @@
+// English summary: Initialize the sequencer modules on DOMContentLoaded and wire the grid, transport, presets, and sample-track controls.
 // ============================================================
 // js/sequencer-app.js — Bootstrap / orchestrateur du Séquenceur
 // - Importe les sous-modules (chargés en <script> AVANT celui-ci dans
@@ -40,7 +41,8 @@ const _CFG = window.SEQUENCER_CFG || {};
 
 // ============================================================
 // --- Démarrage de l'application ---
-window.addEventListener('DOMContentLoaded', () => {
+window.addEventListener('DOMContentLoaded', async () => {
+    if (window.I18n) await window.I18n.init();
     if (_G.initGrid) _G.initGrid();
     if (_M.restoreAllTrackMixStates) _M.restoreAllTrackMixStates();
     if (_D.initDrumKit) _D.initDrumKit();
