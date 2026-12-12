@@ -91,8 +91,8 @@ function detectRoot(forced) {
 function safeRelative(rel) {
   const value = typeof rel === 'string' ? rel.trim() : '';
   if (!value || value.length > 500) return null;
-  if (value.startsWith('/') || value.startsWith('\\')) return null;
-  if (value.includes('..')) return null;
+  if (value.indexOf(String.fromCharCode(92)) !== -1 || /^[A-Za-z]:/.test(value)) return null;
+  if (value.startsWith('/') || value.split('/').some((part) => !part || part === '.' || part === '..')) return null;
   if (/[\u0000-\u001f]/.test(value)) return null;
   if (!AUDIO_RE.test(value)) return null;
   return value;

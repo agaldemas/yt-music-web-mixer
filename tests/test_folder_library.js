@@ -1,3 +1,4 @@
+/* English summary: Verify local folder discovery, file resolution, persistence, and playlist writes. */
 // tests/test_folder_library.js — Dossier de MP3 d'une playlist (js/folder-library.js).
 //
 // Vérifie le résolveur chemin relatif → File : parcours récursif, extensions,
@@ -17,52 +18,44 @@ function ok(cond, label) {
   console.log('FAIL : ' + label);
 }
 
-function fakeFile(name, size) {
+function fakeFile(name, size, text) {
   return {
     name: name,
     size: size,
     type: 'audio/mpeg',
     slice: function () { return this; },
     arrayBuffer: function () { return Promise.resolve(new ArrayBuffer(8)); },
+    text: function () { return Promise.resolve(text || ''); },
   };
 }
 
-function fileHandle(name, size) {
+function fileHandle(name, size, text) {
   return {
     kind: 'file',
     name: name,
-    getFile: function () { return Promise.resolve(fakeFile(name, size)); },
+    getFile: function () { return Promise.resolve(fakeFile(name, size, text)); },
   };
 }
 
-function dirHandle(name, children, written) {
+function dirHandle(name, children) {
   const handle = {
     kind: 'directory',
     name: name,
+    listCalls: 0,
     entries: async function* () {
+      handle.listCalls += 1;
       for (const key of Object.keys(children)) yield [key, children[key]];
     },
-    getFileHandle: function (file, opts) {
-      if (file === 'playlist.json' && opts && opts.create) {
-        return Promise.resolve({
-          createWritable: function () {
-            return Promise.resolve({
-              write: function (text) { written.push(text); },
-              close: function () { return Promise.resolve(); },
-            });
-          },
-        });
-      }
-      // getFileHandle('a/b.mp3') : chemin imbriqué, comme Chrome.
+    getFileHandle: function (file) {
       const parts = String(file).split('/');
       let node = handle;
       for (let i = 0; i < parts.length - 1; i += 1) {
         const next = node.children && node.children[parts[i]];
-        if (!next) return Promise.reject(new Error('introuvable'));
+        if (!next) return Promise.reject(Object.assign(new Error('introuvable'), { name: 'NotFoundError' }));
         node = next;
       }
       const target = node.children && node.children[parts[parts.length - 1]];
-      if (!target) return Promise.reject(new Error('introuvable'));
+      if (!target) return Promise.reject(Object.assign(new Error('introuvable'), { name: 'NotFoundError' }));
       return Promise.resolve(target);
     },
     children: children,
@@ -70,12 +63,33 @@ function dirHandle(name, children, written) {
   return handle;
 }
 
-function makeWindow() {
+function makeWindow(fallbackFiles) {
   const win = {
     console: console,
     showDirectoryPicker: null,
   };
   win.window = win;
+  const body = {
+    appendChild: function (node) { node.parentNode = body; },
+    removeChild: function (node) { node.parentNode = null; },
+  };
+  win.document = {
+    body: body,
+    createElement: function () {
+      const listeners = {};
+      const input = {
+        files: fallbackFiles || [],
+        setAttribute: function (name) { input[name] = true; },
+        addEventListener: function (name, callback) { listeners[name] = callback; },
+        click: function () {
+          const event = fallbackFiles ? 'change' : 'cancel';
+          if (listeners[event]) listeners[event]();
+        },
+      };
+      win.lastPicker = input;
+      return input;
+    },
+  };
   return win;
 }
 
@@ -128,7 +142,7 @@ function fakeIndexedDb(store) {
 
 function loadLibrary(win) {
   const code = fs.readFileSync(path.join(ROOT, 'js/folder-library.js'), 'utf8');
-  const sandbox = { window: win, console: console, Map: Map, Promise: Promise, Array: Array, String: String };
+  const sandbox = { window: win, document: win.document, console: console, Map: Map, Promise: Promise, Array: Array, String: String };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox);
   return win.FolderLibrary;
@@ -136,20 +150,20 @@ function loadLibrary(win) {
 
 (async function () {
   // --- Parcours d'un dossier imbriqué ------------------------------------
-  const written = [];
+  const playlistJson = JSON.stringify({ format: 'ytwm-playlist', version: 2, items: [] });
   const sub = dirHandle('Sub', {
     '02 - Fade.mp3': fileHandle('02 - Fade.mp3', 2000),
     'notes.txt': fileHandle('notes.txt', 10),
     'playlist.json': fileHandle('playlist.json', 10),
-  }, written);
+  });
   const root = dirHandle('Set', {
     '10 - Outro.mp3': fileHandle('10 - Outro.mp3', 3000),
     '02 - Intro.mp3': fileHandle('02 - Intro.mp3', 1000),
     '.hidden.mp3': fileHandle('.hidden.mp3', 5),
     'cover.jpg': fileHandle('cover.jpg', 5),
     'Sub': sub,
-    'playlist.json': fileHandle('playlist.json', 5),
-  }, written);
+    'playlist.json': fileHandle('playlist.json', 5, playlistJson),
+  });
 
   const win = makeWindow();
   const dbStore = { current: null };
@@ -159,16 +173,25 @@ function loadLibrary(win) {
 
   win.showDirectoryPicker = function () { return Promise.resolve(root); };
   const picked = await FL.pick();
-  ok(picked === root && FL.hasFolder(), 'pick() associe le dossier');
+  ok(picked === root && FL.hasFolder() && FL.hasDirectory(), 'pick() associe le dossier');
   ok(FL.folderLabel() === 'Set', 'nom du dossier exposé');
+  ok((await FL.readPlaylist(root)) === playlistJson, 'playlist.json existant lu depuis le dossier');
+  const emptyRoot = dirHandle('NoPlaylist', { '01.mp3': fileHandle('01.mp3', 50) });
+  ok((await FL.readPlaylist(emptyRoot)) === null, 'absence de playlist.json signalée par null');
 
   const rows = await FL.scan();
+  ok(root.listCalls === 1 && sub.listCalls === 1, 'chaque répertoire listé une fois par scan');
   ok(rows.length === 3, 'trois morceaux audio trouvés');
   ok(rows.map((r) => r.path).join('|') === '02 - Intro.mp3|10 - Outro.mp3|Sub/02 - Fade.mp3',
     'chemins relatifs triés naturellement');
-  ok(rows.every((r) => r.size > 0 && r.file && r.file.name), 'taille et File conservés');
+  ok(rows.every((r) => r.size === 0 && r.file === null), 'scan handle ne lit aucun fichier');
   ok(!rows.some((r) => /playlist\.json|notes\.txt|cover\.jpg|\.hidden/.test(r.path)),
     'playlist.json, fichiers non audio et cachés ignorés');
+
+  const rowsAgain = await FL.scan();
+  ok(rowsAgain.map((r) => r.path).join('|') === rows.map((r) => r.path).join('|'),
+    'même dossier rescanné sans perdre les entrées');
+  ok(root.listCalls === 2 && sub.listCalls === 2, 'chaque répertoire relisté exactement une fois');
 
   // --- Résolution d'un chemin -------------------------------------------
   const file = await FL.resolve('Sub/02 - Fade.mp3');
@@ -177,10 +200,6 @@ function loadLibrary(win) {
   ok(again === file, 'résolution mémoïsée');
   ok((await FL.resolve('inconnu.mp3')) === null, 'fichier absent → null');
   ok((await FL.resolve('')) === null, 'chemin vide → null');
-
-  // --- Écriture de playlist.json ----------------------------------------
-  ok((await FL.writePlaylist('{"a":1}', 'playlist.json')) === 'written', 'playlist.json écrit dans le dossier');
-  ok(written.length === 1 && written[0] === '{"a":1}', 'contenu transmis au handle');
 
   // --- Restauration au démarrage (sans sélecteur de dossier) -------------
   ok(dbStore.current === root, 'handle mémorisé après association');
@@ -201,23 +220,34 @@ function loadLibrary(win) {
   ok(await FL4.ensureAccess(), 'handles de fichiers seuls restaurés depuis IndexedDB');
   ok((await FL4.resolve(pickedPath)).name === 'LOVANA.mp3', 'fichier seul résolu après rechargement');
 
-  // --- Repli sans File System Access ------------------------------------
-  const win2 = makeWindow();
-  const FL2 = loadLibrary(win2);
-  ok((await FL2.pick()) === null, 'pick() sans API → null');
-  ok((await FL2.ensureAccess()) === false, 'ensureAccess() sans dossier connu → false');
-  ok((await FL2.writePlaylist('{}')) === 'unavailable', 'écriture impossible signalée, pas levée');
+  // --- Repli dossier via <input webkitdirectory> -------------------------
+  const winNoFolder = makeWindow();
+  const FLNoFolder = loadLibrary(winNoFolder);
+  ok((await FLNoFolder.pick()) === null, 'annulation du sélecteur de secours → null');
+  ok((await FLNoFolder.ensureAccess()) === false, 'ensureAccess() sans dossier connu → false');
 
-  const adopted = FL2.adoptFiles([
+  const fallbackFiles = [
     { name: '01.mp3', webkitRelativePath: 'Album/01.mp3', size: 10, type: 'audio/mpeg' },
-    { name: '02.mp3', webkitRelativePath: 'Album/CD2/02.flac', size: 20, type: 'audio/flac' },
+    { name: '02.flac', webkitRelativePath: 'Album/CD2/02.flac', size: 20, type: 'audio/flac' },
+    { name: 'playlist.json', webkitRelativePath: 'Album/playlist.json', size: 50, type: 'application/json', text: () => Promise.resolve(playlistJson) },
     { name: 'lisezmoi.txt', webkitRelativePath: 'Album/lisezmoi.txt', size: 1, type: 'text/plain' },
-  ]);
-  ok(adopted === true && FL2.folderLabel() === 'Album', 'repli dossier adopté');
-  const fallbackRows = await FL2.scan();
+  ];
+  const win2 = makeWindow(fallbackFiles);
+  const FL2 = loadLibrary(win2);
+  const fallbackHandle = await FL2.pick();
+  ok(!!fallbackHandle && fallbackHandle.fallback && fallbackHandle.name === 'Album',
+    'pick() sans File System Access ouvre le sélecteur de dossier');
+  ok(win2.lastPicker.webkitdirectory && win2.lastPicker.multiple, 'sélecteur de secours accepte un dossier entier');
+  ok(FL2.hasFolder() && FL2.hasDirectory() && FL2.folderLabel() === 'Album', 'dossier de secours adopté');
+  ok((await FL2.readPlaylist(fallbackHandle)) === playlistJson, 'playlist.json lu depuis le FileList');
+  const fallbackRows = await FL2.scan(fallbackHandle);
   ok(fallbackRows.length === 2 && fallbackRows[0].path === '01.mp3' && fallbackRows[1].path === 'CD2/02.flac',
-    'chemins du repli calculés depuis webkitRelativePath');
-  ok((await FL2.resolve('01.mp3')) !== null, 'repli résolvable');
+    'tous les fichiers audio du dossier sont scannés par chemin relatif');
+  ok((await FL2.resolve('01.mp3')) !== null, 'fichier du dossier de secours résolvable');
+  ok(FL2.adoptFiles([{ name: 'notes.txt', webkitRelativePath: 'Empty/notes.txt', size: 1 }]) === false,
+    'dossier sans audio refusé');
+  ok(FL2.folderLabel() === 'Album' && (await FL2.scan()).length === 2,
+    'sélection sans audio ne remplace pas le dossier utilisable');
 
   if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }
   console.log('Dossier local : toutes les assertions passent.');

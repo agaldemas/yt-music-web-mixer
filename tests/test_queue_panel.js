@@ -1,3 +1,4 @@
+// English summary: Verify playlist popup rendering, queue actions, and mix-button labels.
 // tests/test_queue_panel.js — Popup de la file d'attente (js/queue-panel.js).
 //
 // Vérifie le contrat de la vue : une ligne par entrée avec vignette, titre,
@@ -95,12 +96,18 @@ async function waitFor(predicate, label) {
   ];
   const calls = { get: 0, del: [], post: [] };
   const { dom, win } = makeDom();
+  const playedItems = [];
 
   win.fetch = function (url, options) {
     const method = (options && options.method) || 'GET';
     if (method === 'POST') {
-      const body = JSON.parse(options.body);
-      calls.post.push({ url: String(url), body });
+      const raw = String(options.body || '');
+      const body = JSON.parse(raw);
+      const bytes = Buffer.byteLength(raw);
+      calls.post.push({ url: String(url), body, bytes });
+      if (bytes > 256 * 1024) {
+        return Promise.resolve({ ok: false, status: 413, json: () => Promise.resolve({ error: 'Payload Too Large' }) });
+      }
       for (const item of body.items) entries.push(Object.assign({}, item, { cached: false, status: 'queued' }));
       entries = entries.map((entry, i) => Object.assign({}, entry, { index: i }));
       return Promise.resolve({ ok: true, status: 201, json: () => Promise.resolve({ ok: true, added: body.items.length, count: entries.length }) });
@@ -110,6 +117,8 @@ async function waitFor(predicate, label) {
       // DELETE /api/queue (sans index) = vider la playlist.
       if (/\/api\/queue$/.test(urlStr)) {
         calls.clear = (calls.clear || 0) + 1;
+        calls.itemsAtClear = calls.itemsAtClear || [];
+        calls.itemsAtClear.push(win.QueuePanel.items().map((item) => item.path || item.id));
         entries = [];
         return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, removed: 0, count: 0 }) });
       }
@@ -140,12 +149,15 @@ async function waitFor(predicate, label) {
   };
   const mixLabels = { 'playlist.mixStart': 'Lancer le mix', 'playlist.mixStop': 'Arrêter le mix' };
   win.I18n = {
+    t(key) { return key; },
     bindText(node, key) { node.setAttribute('data-i18n', key); node.textContent = mixLabels[key]; },
     bindAttribute(node, attribute, key) { node.setAttribute(attribute, key); },
   };
 
   const badge = win.document.querySelector('.deck-queue-badge');
-  win.QueuePanel.init({});
+  win.QueuePanel.init({
+    onPlayItem(item) { playedItems.push(item); return Promise.resolve(true); },
+  });
   await tick();
   ok(calls.get === 1, 'init lit GET /api/queue');
   ok(win.QueuePanel.count() === 3, 'compte exposé après la lecture');
@@ -184,6 +196,13 @@ async function waitFor(predicate, label) {
   ok(rows[2].querySelector('.queue-thumb').textContent === '♪', 'repli ♪ sans vignette');
   ok(rows[2].querySelector('.queue-duration').textContent === '—', 'durée inconnue affichée en tiret');
   ok(rows[2].querySelector('.queue-del') !== null, 'poubelle sur chaque ligne');
+  const playButton = first.querySelector('.queue-play');
+  ok(playButton && playButton.textContent === '▶', 'triangle play seul sur chaque ligne');
+  ok(playButton.getAttribute('aria-label') === 'tooltips.playlist.playEntryAria', 'bouton play accessible sans texte visible');
+  playButton.click();
+  await waitFor(() => playedItems.length === 1, 'clic play transmis à l’application');
+  ok(playedItems[0].title === 'Alpha' && win.QueuePanel.count() === 3,
+    'la piste joue via callback et reste dans la playlist');
 
   // --- Retrait de la 2e ligne (index 1) --------------------------------
   const getsBefore = calls.get;
@@ -271,41 +290,150 @@ async function waitFor(predicate, label) {
     format: 'ytwm-playlist', version: 2, folder: { name: 'Set' },
     items: [
       { src: 'local', path: 'Sub/01 - Intro.mp3', size: 1234, title: 'Intro' },
+      { src: 'local', path: 'faso/MELKIOR...WEND SAN SAKE.mp3', title: 'MELKIOR...WEND SAN SAKE' },
       { src: 'local', path: '../evade.mp3' },
     ],
   }));
   ok(calls.post.length === postsLocal + 1, 'import local → un POST');
   const localPosted = calls.post[calls.post.length - 1].body.items;
-  ok(localPosted.length === 1, 'chemin remontant refusé');
+  ok(localPosted.length === 2, 'chemin remontant refusé, points dans le nom conservés');
   ok(localPosted[0].id === 'Sub/01 - Intro.mp3' && localPosted[0].path === 'Sub/01 - Intro.mp3',
     'identité locale = chemin relatif');
+  ok(localPosted[1].path === 'faso/MELKIOR...WEND SAN SAKE.mp3', 'nom avec points consécutifs importé');
   win.QueuePanel.open();
-  await waitFor(() => win.document.querySelectorAll('.queue-row').length === 5, 'ligne locale rendue');
+  await waitFor(() => win.document.querySelectorAll('.queue-row').length === 6, 'ligne locale rendue');
   const localRow = [...win.document.querySelectorAll('.queue-row')]
     .find((row) => row.querySelector('.queue-status').textContent === 'Dossier');
   ok(!!localRow, 'badge Dossier sur une entrée locale');
   ok(localRow.querySelector('.queue-artist').textContent === 'Sub/01 - Intro.mp3', 'chemin affiché en second');
   win.QueuePanel.close();
 
+  // --- Vider une playlist serveur avant le mode local ---------------------
+  const serverClearsBefore = calls.clear || 0;
+  const serverCountBefore = entries.length;
+  ok((await win.QueuePanel.clearAll()) === true, 'clearAll serveur réussit');
+  ok((calls.clear || 0) === serverClearsBefore + 1, 'clearAll serveur envoie DELETE');
+  ok(serverCountBefore > 0 && entries.length === 0, 'playlist serveur vidée');
+
+  // --- Create playlist : préfère playlist.json, sinon scanne tout le dossier ---
+  const folderState = { picks: 0, scans: 0, metadataReads: 0, alerts: [] };
+  const fakeAudioFile = (name) => ({ name, slice() { folderState.metadataReads++; throw new Error('unexpected tag read'); } });
+  const folderLib = {
+    hasDirectory: () => true,
+    folderLabel: () => 'Set',
+    pick: () => { folderState.picks += 1; return Promise.resolve({ name: 'Set' }); },
+    readPlaylist: () => Promise.resolve(JSON.stringify({
+      format: 'ytwm-playlist', version: 2,
+      items: [{ id: 'Saved/01.mp3', src: 'local', path: 'Saved/01.mp3', title: 'Saved playlist entry' }],
+    })),
+    scan: () => {
+      folderState.scans += 1;
+      return Promise.resolve([
+        { path: '01.mp3', name: '01.mp3', size: 100, file: fakeAudioFile('01.mp3') },
+        { path: 'CD2/02.mp3', name: '02.mp3', size: 200, file: fakeAudioFile('02.mp3') },
+      ]);
+    },
+  };
+  win.FolderLibrary = folderLib;
+  win.alert = (message) => folderState.alerts.push(message);
+  const folderPosts = calls.post.length;
+  const clearsBeforeJson = calls.clear || 0;
+  win.QueuePanel.open();
+  win.document.getElementById('queue-folder-json').click();
+  await waitFor(() => calls.post.length === folderPosts + 1, 'playlist.json chargée localement puis synchronisée');
+  const savedFolderItems = win.QueuePanel.items();
+  const savedFolderPost = calls.post[calls.post.length - 1];
+  ok(savedFolderItems[0].path === 'Saved/01.mp3' && savedFolderPost.body.items[0].path === 'Saved/01.mp3',
+    'les entrées du playlist.json remplacent la playlist');
+  ok((calls.clear || 0) === clearsBeforeJson + 1 && entries.length === 1 && entries[0].path === 'Saved/01.mp3',
+    'playlist serveur remplacée après chargement local du JSON');
+  ok(calls.itemsAtClear[calls.itemsAtClear.length - 1][0] === 'Saved/01.mp3',
+    'DELETE serveur envoyé seulement après construction locale');
+  ok(folderState.picks === 0 && folderState.scans === 0, 'dossier déjà sélectionné réutilisé, scan évité si JSON présent');
+  ok(folderState.alerts[0] === 'playlist.folderJsonLoaded', 'chargement de playlist.json indiqué à l’utilisateur');
+
+  folderLib.readPlaylist = () => Promise.resolve(null);
+  const scanPosts = calls.post.length;
+  const clearsBeforeScan = calls.clear || 0;
+  win.document.getElementById('queue-folder-json').click();
+  await waitFor(() => calls.post.length === scanPosts + 1, 'morceaux scannés localement puis synchronisés');
+  const scannedFolderItems = win.QueuePanel.items();
+  ok(scannedFolderItems.length === 2 && scannedFolderItems.every((item) => item.src === 'local'),
+    'tous les MP3 scannés remplacent la playlist');
+  ok((calls.clear || 0) === clearsBeforeScan + 1 && entries.length === 2 && entries.every((item) => item.src === 'local'),
+    'playlist serveur remplacée après le scan local');
+  ok(calls.itemsAtClear[calls.itemsAtClear.length - 1].join('|') === '01.mp3|CD2/02.mp3',
+    'DELETE serveur envoyé après construction des chemins locaux');
+  ok(scannedFolderItems.map((item) => item.path).join('|') === '01.mp3|CD2/02.mp3',
+    'chemins relatifs de tous les morceaux conservés');
+  const localDoc = win.QueuePanel.serialize();
+  ok(localDoc.items.map((item) => item.path).join('|') === '01.mp3|CD2/02.mp3',
+    'Save JSON sérialise la playlist du dossier');
+  ok(folderState.scans === 1 && folderState.picks === 0, 'dossier déjà sélectionné réutilisé pour le scan');
+  ok(folderState.metadataReads === 0, 'scan 1278+ pistes ne lit pas les tags ID3 avant affichage');
+  ok(folderState.alerts[1] === 'playlist.folderTracksReplaced', 'remplacement par scan indiqué à l’utilisateur');
+
+  folderLib.scan = () => {
+    folderState.scans++;
+    return Promise.resolve(Array.from({ length: 1800 }, (_, index) => {
+      const name = 'Track-' + String(index).padStart(4, '0') + '.mp3';
+      return { path: 'Album/' + name, name, size: 100, file: fakeAudioFile(name) };
+    }));
+  };
+  const largePostsStart = calls.post.length;
+  const largeClearsStart = calls.clear || 0;
+  win.document.getElementById('queue-folder-json').click();
+  await waitFor(() => calls.post.length >= largePostsStart + 2 && entries.length === 1800,
+    'grand dossier synchronisé en plusieurs requêtes');
+  const largeBatches = calls.post.slice(largePostsStart);
+  const largeRows = largeBatches.flatMap((post) => post.body.items);
+  ok(largeBatches.length > 1 && largeBatches.every((post) => post.bytes < 256 * 1024),
+    'lots sous la limite HTTP');
+  ok(largeRows.length === 1800 && largeRows[0].path === 'Album/Track-0000.mp3'
+    && largeRows[1799].path === 'Album/Track-1799.mp3', 'tous les morceaux du grand dossier gardent leur ordre');
+  ok((calls.clear || 0) === largeClearsStart + 1 && folderState.alerts[2] === 'playlist.folderTracksReplaced',
+    'playlist du grand dossier remplacée et confirmée');
+  ok(folderState.metadataReads === 0, 'même grand dossier synchronisé sans lecture ID3 lente');
+
+  folderLib.readPlaylist = () => Promise.resolve('{bad json');
+  const invalidClears = calls.clear || 0;
+  const invalidPosts = calls.post.length;
+  const invalidRows = win.QueuePanel.count();
+  win.document.getElementById('queue-folder-json').click();
+  await waitFor(() => folderState.alerts.length === 4, 'playlist.json invalide indiqué');
+  ok(folderState.alerts[3] === 'playlist.folderJsonFailed', 'JSON invalide signalé sans remplacement');
+  ok((calls.clear || 0) === invalidClears && calls.post.length === invalidPosts && win.QueuePanel.count() === invalidRows,
+    'JSON invalide ne détruit pas la playlist courante');
+
+  folderLib.readPlaylist = () => Promise.resolve(JSON.stringify({ format: 'ytwm-playlist', version: 2, items: [] }));
+  const emptyClears = calls.clear || 0;
+  const emptyPosts = calls.post.length;
+  win.document.getElementById('queue-folder-json').click();
+  await waitFor(() => (calls.clear || 0) === emptyClears + 1, 'playlist.json vide remplace la playlist');
+  ok(win.QueuePanel.count() === 0 && entries.length === 0 && calls.post.length === emptyPosts,
+    'playlist JSON vide vide aussi la playlist serveur');
+
   const postsInvalid = calls.post.length;
   const res = await win.QueuePanel.importJson('{ pas du json');
   ok(res === null && calls.post.length === postsInvalid, 'JSON illisible ignoré sans requête');
 
-  // --- Vider : action de suppression de la playlist ----------------------
-  entries = [
-    makeEntry(0, { title: 'Delta', uploader: 'Chaîne D' }),
-    makeEntry(1, { title: 'Epsilon', uploader: 'Chaîne E' }),
-  ];
-  win.QueuePanel.open();
-  await waitFor(() => win.QueuePanel.count() === 2, 'deux entrées avant Vider');
+  // --- Vider : action de suppression de la playlist serveur -----------------
+  folderLib.readPlaylist = () => Promise.resolve(null);
+  folderLib.scan = () => Promise.resolve([
+    { path: 'Delta.mp3', name: 'Delta.mp3', size: 100, file: { name: 'Delta.mp3' } },
+    { path: 'Epsilon.mp3', name: 'Epsilon.mp3', size: 200, file: { name: 'Epsilon.mp3' } },
+  ]);
+  const postsBeforeClear = calls.post.length;
+  win.document.getElementById('queue-folder-json').click();
+  await waitFor(() => calls.post.length === postsBeforeClear + 1, 'deux entrées synchronisées avant Vider');
   const clearBtn = win.document.getElementById('queue-clear');
   ok(!!clearBtn, 'bouton Vider présent dans la fenêtre playlist');
   ok(clearBtn.textContent.indexOf('Vider') !== -1, 'libellé Vider en français');
   ok(clearBtn.previousElementSibling && clearBtn.previousElementSibling.id === 'queue-load-json',
     'Vider placé juste à droite de Charger');
   const clearsBefore = calls.clear || 0;
-  ok((await win.QueuePanel.clearAll()) === true, 'clearAll réussit');
-  ok((calls.clear || 0) === clearsBefore + 1, 'un seul DELETE /api/queue');
+  ok((await win.QueuePanel.clearAll()) === true, 'clearAll serveur réussit');
+  ok((calls.clear || 0) === clearsBefore + 1 && entries.length === 0, 'Vider efface aussi la playlist serveur');
   ok(win.QueuePanel.count() === 0, 'playlist vidée');
   ok(win.document.querySelectorAll('.queue-row').length === 0, 'plus aucune ligne après Vider');
   ok(badge.textContent === '0', 'badge remis à zéro');
@@ -328,6 +456,20 @@ async function waitFor(predicate, label) {
   await tick();
   ok(win.document.getElementById('queue-body').textContent.trim() === '', 'serveur absent : rien à afficher, pas d’erreur');
   ok(win.document.querySelectorAll('.queue-row').length === 0, 'aucune ligne sans serveur');
+  const offlinePosts = calls.post.length;
+  const offlineClears = calls.clear || 0;
+  folderLib.scan = () => Promise.resolve([
+    { path: '01.mp3', name: '01.mp3', size: 100, file: { name: '01.mp3' } },
+    { path: 'CD2/02.mp3', name: '02.mp3', size: 200, file: { name: '02.mp3' } },
+  ]);
+  win.document.getElementById('queue-folder-json').click();
+  await waitFor(() => win.QueuePanel.count() === 2 && folderState.alerts[folderState.alerts.length - 1] === 'playlist.folderServerFailed',
+    'playlist locale conservée si la synchronisation serveur échoue');
+  ok(calls.post.length === offlinePosts && (calls.clear || 0) === offlineClears && entries.length === 0,
+    'aucune modification serveur quand il est indisponible');
+  const offlineDownloads = downloads.length;
+  ok(win.QueuePanel.saveJson() === true && downloads.length === offlineDownloads + 1,
+    'playlist locale exportable même si le serveur est indisponible');
   win.QueuePanel.close();
 
   dom.window.close();

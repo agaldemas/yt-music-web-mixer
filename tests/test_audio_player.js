@@ -5,7 +5,7 @@ const ROOT = path.resolve(__dirname, '..');
 let pass = 0, fail = 0;
 function assert(label, cond) { if (cond) { pass++; console.log('✓', label); } else { fail++; console.error('✗', label); } }
 class MockAudioElement {
-  constructor(){ this.src=''; this.volume=1; this.paused=true; this.currentTime=0; this.duration=180; this.error=null; this.style={}; this._listeners={}; this.parentNode=null; }
+  constructor(){ this.src=''; this.volume=1; this.paused=true; this.readyState=0; this.playCalls=0; this.currentTime=0; this.duration=180; this.error=null; this.style={}; this._listeners={}; this.parentNode=null; }
   addEventListener(n,h){(this._listeners[n]||(this._listeners[n]=[])).push(h)}
   removeEventListener(n,h){this._listeners[n]=(this._listeners[n]||[]).filter(x=>x!==h)}
   _emit(n){(this._listeners[n]||[]).slice().forEach(h=>h({target:this}))}
@@ -57,7 +57,16 @@ const AP=window.AudioPlayer;
  streamImpl=id=>Promise.resolve({videoId:id,bestAudio:{stream:{url:'/api/audio/'+id}},scratchEligible:true});
  p.loadVideoById('first00001'); await new Promise(r=>setTimeout(r,0)); p.loadVideoById('second00002'); await new Promise(r=>setTimeout(r,10)); if(resolveFirst)resolveFirst(); await new Promise(r=>setTimeout(r,10));
  assert('chargement obsolète ignoré',p._getAudioElement().src==='blob:mock-2');
- let played=false; p._getAudioElement().play=()=>{played=true;return Promise.resolve()}; p.cueVideoById('cue00000001'); await new Promise(r=>setTimeout(r,10)); assert('cue ne joue pas',!played);
+ const cueAudio = p._getAudioElement();
+ cueAudio.play = () => { cueAudio.playCalls++; cueAudio.paused = false; return Promise.resolve(); };
+ p.cueVideoById('cue00000001'); await new Promise(r=>setTimeout(r,10));
+ assert('cue ne lance pas la lecture sans demande', cueAudio.playCalls === 0);
+ const playAfterLoad = p.playVideo();
+ await new Promise(r=>setImmediate(r));
+ assert('play demandé pendant le chargement attend canplay', cueAudio.playCalls === 0);
+ cueAudio.readyState = 4; cueAudio._emit('canplay');
+ await playAfterLoad; await new Promise(r=>setImmediate(r));
+ assert('la demande play en attente démarre au premier canplay', cueAudio.playCalls === 1 && !cueAudio.paused);
  streamImpl=()=>Promise.resolve({bestAudio:null}); p.loadVideoById('nostream001'); await new Promise(r=>setTimeout(r,10)); assert('erreur sans flux explicite',errors.some(e=>/Aucun flux/.test(e.message)));
 
  // Test chargement fichier local (loadLocalFile)

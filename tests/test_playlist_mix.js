@@ -182,6 +182,45 @@ function ytEntry(id, extra) {
     ok(t.Mix.isRunning() === false, 'dernière piste : arrêt sans fondu vers le vide');
   }
 
+  // --- Manual row play : arrêt du scheduler sans couper la voie active ----
+  {
+    const t = setup([ytEntry('MMMMMMMMMMM'), ytEntry('NNNNNNNNNNN'), ytEntry('OOOOOOOOOOO')]);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t.Mix.setFadeSec(2);
+    await t.Mix.start();
+    const handoff = t.Mix.takeover();
+    ok(handoff && handoff.from === 'A' && handoff.to === 'B' && handoff.fadeSec === 2,
+      'takeover choisit l’autre deck et conserve la durée de fondu');
+    ok(!t.Mix.isRunning() && t.players.A.status === 1,
+      'takeover arrête l’automatisation sans mettre la voie active en pause');
+    t.players.B.status = 1;
+    const resumed = await t.Mix.resumeFrom(Object.assign(ytEntry('NNNNNNNNNNN'), { index: 1 }), 'B');
+    ok(resumed && resumed.running && resumed.index === 1 && resumed.deck === 'B',
+      'le mix reprend sur le morceau choisi et le deck entrant');
+    ok(t.calls.cue.some((c) => c.deck === 'A' && c.id === 'OOOOOOOOOOO'),
+      'la piste suivante est préchargée après la reprise manuelle');
+    t.players.B.cur = 199;
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.Mix.status().index === 2 && t.Mix.status().deck === 'A',
+      'l’enchaînement reprend ensuite sur l’entrée suivante de la liste');
+  }
+
+  // --- Manual row play pendant un fondu ---------------------------------
+  {
+    const t = setup([ytEntry('PPPPPPPPPPP'), ytEntry('QQQQQQQQQQQ')]);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 50, durationTimeoutMs: 30 });
+    t.Mix.setFadeSec(2);
+    await t.Mix.start();
+    t.players.A.cur = 198;
+    t.Mix.tick();
+    const handoff = t.Mix.takeover();
+    ok(handoff && handoff.fading && handoff.from === 'A' && handoff.to === 'B',
+      'takeover pendant un fondu conserve la voie entrante comme cible');
+    ok(!t.Mix.isRunning() && t.players.A.status === 1 && t.players.B.status === 1,
+      'prise de main annule le scheduler sans couper les deux lecteurs');
+  }
+
   // --- Entrée cassée sautée ---------------------------------------------
   {
     const order = [ytEntry('DDDDDDDDDDD'), ytEntry('EEEEEEEEEEE')];

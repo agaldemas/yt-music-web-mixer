@@ -32,6 +32,8 @@
       "loadMessage": "Load on deck {{deck}} paused at {{cue}}",
       "cueRange": "Excerpt: {{start}} to {{end}}",
       "cueStart": "Cue: track start position",
+      "playEntry": "Play “{{track}}” with automatic deck selection and crossfade",
+      "playEntryAria": "Play “{{track}}” with automatic deck selection and crossfade",
       "removeEntry": "Remove from the playlist",
       "removeEntryAria": "Remove “{{track}}” from the playlist",
       "mixStop": "Stop automatic playlist playback"
@@ -204,6 +206,12 @@
     "mixStop": "Stop mix",
     "linkFolder": "Link folder",
     "createFromFolder": "Create playlist",
+    "folderJsonLoaded": "Playlist replaced with the contents of playlist.json.",
+    "folderJsonFailed": "playlist.json was found but could not be loaded.",
+    "folderTracksReplaced": "Playlist replaced: {{count}} tracks from the folder.",
+    "folderNoAudio": "No audio tracks found in this folder.",
+    "folderServerFailed": "Playlist created in the browser, but the server could not be updated.",
+    "folderOperationFailed": "Could not read the selected folder.",
     "saveJson": "Save",
     "loadJson": "Load",
     "clear": "Clear"

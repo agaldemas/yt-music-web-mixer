@@ -2149,7 +2149,7 @@ body.mode-iframe .deck-scratch { display: none; }
 .queue-list { display: flex; flex-direction: column; }
 .queue-row {
   display: grid;
-  grid-template-columns: 26px 96px minmax(0, 1fr) 54px 92px 72px 36px;
+  grid-template-columns: 26px 96px minmax(0, 1fr) 54px 92px 72px 36px 36px;
   align-items: center;
   gap: 10px;
   padding: 7px 4px;
@@ -2217,22 +2217,41 @@ body.mode-iframe .deck-scratch { display: none; }
 /* Mix automatique : la piste en cours et la suivante, teintées par voie. */
 .queue-row.is-mixing { background: rgba(59, 130, 246, 0.10); box-shadow: inset 3px 0 #3b82f6; }
 .queue-row.is-next { background: rgba(236, 72, 153, 0.07); box-shadow: inset 3px 0 #ec4899; }
+.queue-play,
 .queue-del {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: transparent;
-  color: #6b7280;
   border: 1px solid transparent;
   border-radius: 6px;
+  cursor: pointer;
+}
+.queue-play {
+  color: #4ade80;
+  font-size: 1rem;
+  line-height: 1;
+}
+.queue-play:hover {
+  color: #86efac;
+  border-color: #14532d;
+  background: #102117;
+}
+.queue-play:disabled,
+.queue-del:disabled { opacity: 0.5; cursor: default; }
+.queue-del {
+  color: #6b7280;
   padding: 5px 6px;
   font-size: 0.95rem;
   line-height: 1;
-  cursor: pointer;
 }
 .queue-del:hover {
   color: #fca5a5;
   border-color: #7f1d1d;
   background: #2a1414;
 }
-.queue-del:disabled { opacity: 0.5; cursor: default; }
 .queue-empty {
   margin: 0;
   padding: 28px 12px;
@@ -2243,7 +2262,7 @@ body.mode-iframe .deck-scratch { display: none; }
 
 @media (max-width: 720px) {
   .queue-row {
-    grid-template-columns: 20px 64px minmax(0, 1fr) 32px;
+    grid-template-columns: 20px 64px minmax(0, 1fr) 32px 32px;
     align-items: start;
   }
   .queue-thumb, .queue-thumb-wrap { width: 64px; }
@@ -2254,7 +2273,8 @@ body.mode-iframe .deck-scratch { display: none; }
     grid-column: 3;
     text-align: left;
   }
-  .queue-del { grid-column: 4; grid-row: 1 / span 3; }
+  .queue-play { grid-column: 4; grid-row: 1 / span 3; }
+  .queue-del { grid-column: 5; grid-row: 1 / span 3; }
 }
 
 /* Bandeau « prêt au cue » (réutilise .deck-error) */

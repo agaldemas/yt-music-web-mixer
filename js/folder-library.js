@@ -1,3 +1,4 @@
+/* English summary: Manage selected music folders and resolve playlist-relative audio files. */
 /* folder-library.js — Dossier local de MP3 d'une playlist
  *
  * Un navigateur ne lit jamais un chemin arbitraire : un MP3 n'est jouable que
@@ -27,9 +28,11 @@
   var files = new Map();  // path → File issu d'un dossier (cache + repli sans handle)
   var pickedFiles = new Map(); // path → File choisi seul, disponible dans cette page
   var fileHandles = new Map(); // path → FileSystemFileHandle (fichiers choisis un à un)
+  var playlistFile = null; // playlist.json issu du sélecteur webkitdirectory
 
   function supported() { return typeof window.showDirectoryPicker === 'function'; }
-  function hasFolder() { return !!handle || files.size > 0 || pickedFiles.size > 0; }
+  function hasFolder() { return !!handle || files.size > 0 || pickedFiles.size > 0 || !!playlistFile; }
+  function hasDirectory() { return !!handle || (!!label && (files.size > 0 || !!playlistFile)); }
   function folderLabel() { return label; }
 
   // ===== Persistance du handle (IndexedDB) =====
@@ -150,14 +153,14 @@
 
   function permission(h) {
     if (!h || typeof h.queryPermission !== 'function') return Promise.resolve('granted');
-    return h.queryPermission({ mode: 'readwrite' }).catch(function () { return 'denied'; });
+    return h.queryPermission({ mode: 'read' }).catch(function () { return 'denied'; });
   }
 
   // `requestPermission` exige un geste utilisateur : appelé depuis le clic de
   // démarrage du mix, il ne déclenche pas de sélecteur de dossier.
   function requestAccess(h) {
     if (!h || typeof h.requestPermission !== 'function') return Promise.resolve(false);
-    return h.requestPermission({ mode: 'readwrite' })
+    return h.requestPermission({ mode: 'read' })
       .then(function (state) { return state === 'granted'; })
       .catch(function () { return false; });
   }
@@ -189,12 +192,39 @@
     handle = h || null;
     label = h && h.name ? h.name : '';
     files.clear();
+    playlistFile = null;
     if (h) void saveHandle(h);
   }
 
+  function pickFiles() {
+    if (typeof document === 'undefined' || !document.body) return Promise.resolve(null);
+    return new Promise(function (resolve) {
+      var input = document.createElement('input');
+      var settled = false;
+      function finish(result) {
+        if (settled) return;
+        settled = true;
+        if (input.parentNode) input.parentNode.removeChild(input);
+        resolve(result);
+      }
+      input.type = 'file';
+      input.multiple = true;
+      input.hidden = true;
+      input.accept = '.mp3,.m4a,.wav,.ogg,.flac,.aac,.opus,.json,application/json';
+      input.setAttribute('webkitdirectory', '');
+      input.addEventListener('change', function () {
+        if (!adoptFiles(input.files)) return finish(null);
+        finish({ name: label, fallback: true });
+      }, { once: true });
+      input.addEventListener('cancel', function () { finish(null); }, { once: true });
+      document.body.appendChild(input);
+      try { input.click(); } catch (_) { finish(null); }
+    });
+  }
+
   function pick() {
-    if (!supported()) return Promise.resolve(null);
-    return window.showDirectoryPicker({ mode: 'readwrite' })
+    if (!supported()) return pickFiles();
+    return window.showDirectoryPicker({ mode: 'read' })
       .then(function (h) { adopt(h); return h; })
       .catch(function () { return null; }); // annulation : rien ne change
   }
@@ -203,22 +233,29 @@
   function adoptFiles(fileList) {
     var list = Array.prototype.slice.call(fileList || []);
     if (!list.length) return false;
-    files.clear();
-    handle = null;
-    label = '';
+    var nextFiles = new Map();
+    var nextLabel = '';
+    var nextPlaylistFile = null;
     list.forEach(function (file) {
       var rel = (file.webkitRelativePath || file.name || '').replace(/\\/g, '/');
       if (!rel) return;
       var parts = rel.split('/');
       if (parts.length > 1) {
-        if (!label) label = parts[0];
+        if (!nextLabel) nextLabel = parts[0];
         parts = parts.slice(1);
       }
       var p = parts.join('/');
+      if (p === PLAYLIST_FILE) { nextPlaylistFile = file; return; }
       if (!p || !AUDIO_RE.test(p)) return;
-      files.set(p, file);
+      nextFiles.set(p, file);
     });
-    return files.size > 0;
+    if (!nextFiles.size && !nextPlaylistFile) return false;
+    files.clear();
+    nextFiles.forEach(function (file, p) { files.set(p, file); });
+    handle = null;
+    label = nextLabel;
+    playlistFile = nextPlaylistFile;
+    return true;
   }
 
   function isAudio(name) { return AUDIO_RE.test(String(name || '')); }
@@ -242,23 +279,59 @@
       return Promise.resolve(sortRows(out));
     }
 
+    async function listEntries(dir) {
+      var entries = [];
+      for await (const entry of dir.entries()) entries.push(entry);
+      return entries;
+    }
+
     async function walk(dir, prefix) {
-      for await (const entry of dir.entries()) {
-        if (out.length >= MAX_FILES) return;
+      const entries = await listEntries(dir);
+      const subdirectories = [];
+      for (const entry of entries) {
+        if (out.length >= MAX_FILES) break;
         const name = entry[0];
         const ent = entry[1];
         if (name === PLAYLIST_FILE || name.charAt(0) === '.') continue;
         const p = prefix ? prefix + '/' + name : name;
-        if (ent.kind === 'directory') { await walk(ent, p); continue; }
-        if (!isAudio(name)) continue;
-        try {
-          const file = await ent.getFile();
-          out.push({ path: p, name: name, size: file.size, file: file });
-        } catch (_) { /* fichier illisible : ignoré */ }
+        if (ent.kind === 'directory') {
+          subdirectories.push({ handle: ent, path: p });
+        } else if (isAudio(name)) {
+          out.push({ path: p, name: name, size: 0, file: null });
+        }
       }
+      await Promise.all(subdirectories.map(function (child) {
+        return walk(child.handle, child.path);
+      }));
     }
 
     return walk(root, '').then(function () { return sortRows(out); });
+  }
+
+  function fileText(file) {
+    if (file && typeof file.text === 'function') return file.text();
+    if (typeof window.FileReader !== 'function') return Promise.reject(new Error('Lecture de playlist.json indisponible'));
+    return new Promise(function (resolve, reject) {
+      var reader = new window.FileReader();
+      reader.onload = function () { resolve(String(reader.result || '')); };
+      reader.onerror = function () { reject(reader.error || new Error('Lecture de playlist.json impossible')); };
+      reader.readAsText(file);
+    });
+  }
+
+  // Texte de playlist.json à la racine, ou null si le fichier n'existe pas.
+  function readPlaylist(dirHandle) {
+    var root = dirHandle || handle;
+    if (root && typeof root.getFileHandle === 'function') {
+      return root.getFileHandle(PLAYLIST_FILE)
+        .then(function (fileHandle) { return fileHandle.getFile(); })
+        .then(fileText)
+        .catch(function (err) {
+          if (err && err.name === 'NotFoundError') return null;
+          throw err;
+        });
+    }
+    return playlistFile ? fileText(playlistFile) : Promise.resolve(null);
   }
 
   // chemin relatif → File, mémorisé. null si le dossier n'est pas associé ou
@@ -284,33 +357,19 @@
       .catch(function () { return null; });
   }
 
-  // Écrit la playlist dans le dossier choisi. Ne lève jamais : `'unavailable'`
-  // laisse l'appelant retomber sur le téléchargement navigateur.
-  function writePlaylist(text, fileName) {
-    var name = fileName || PLAYLIST_FILE;
-    if (!handle || typeof handle.getFileHandle !== 'function') return Promise.resolve('unavailable');
-    return handle.getFileHandle(name, { create: true })
-      .then(function (fh) { return fh.createWritable(); })
-      .then(function (writable) {
-        return Promise.resolve(writable.write(text))
-          .then(function () { return writable.close(); })
-          .then(function () { return 'written'; });
-      })
-      .catch(function () { return 'unavailable'; });
-  }
-
   window.FolderLibrary = {
     supported: supported,
     hasFolder: hasFolder,
+    hasDirectory: hasDirectory,
     folderLabel: folderLabel,
     ensureAccess: ensureAccess,
     pick: pick,
     adopt: adopt,
     adoptFiles: adoptFiles,
     scan: scan,
+    readPlaylist: readPlaylist,
     resolve: resolve,
     registerPickedFile: registerPickedFile,
-    writePlaylist: writePlaylist,
     PLAYLIST_FILE: PLAYLIST_FILE,
     MAX_FILES: MAX_FILES,
   };

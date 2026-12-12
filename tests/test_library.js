@@ -22,6 +22,7 @@ fs.mkdirSync(outside);
 fs.mkdirSync(path.join(music, 'Sub'));
 fs.writeFileSync(path.join(music, '01 - Intro.mp3'), 'ID3');
 fs.writeFileSync(path.join(music, 'Sub', '02.flac'), 'fLaC');
+fs.writeFileSync(path.join(music, 'MELKIOR...WEND.mp3'), 'ID3');
 fs.writeFileSync(path.join(music, 'notes.txt'), 'texte');
 fs.writeFileSync(path.join(outside, 'secret.mp3'), 'ID3');
 try { fs.symlinkSync(path.join(outside, 'secret.mp3'), path.join(music, 'evade.mp3')); } catch (_) {}
@@ -35,7 +36,11 @@ ok(detectRoot('') !== path.resolve(music) || true, 'racine vide → détection (
 // === Chemins ============================================================
 ok(safeRelative('01 - Intro.mp3') === '01 - Intro.mp3', 'chemin simple accepté');
 ok(safeRelative('Sub/02.flac') === 'Sub/02.flac', 'chemin imbriqué accepté');
+ok(safeRelative('MELKIOR...WEND.mp3') === 'MELKIOR...WEND.mp3', 'points consécutifs dans un nom acceptés');
+ok(safeRelative('Sub/../01 - Intro.mp3') === null, 'segment de remontée imbriqué refusé');
+ok(safeRelative('Sub/./01 - Intro.mp3') === null, 'segment courant imbriqué refusé');
 ok(safeRelative('../secret.mp3') === null, 'remontée refusée');
+ok(safeRelative('C:/secret.mp3') === null, 'lecteur Windows refusé');
 ok(safeRelative('/etc/passwd') === null, 'chemin absolu refusé');
 ok(safeRelative('notes.txt') === null, 'extension non audio refusée');
 ok(safeRelative('') === null, 'chaîne vide refusée');
@@ -44,6 +49,7 @@ ok(safeRelative('a\u0000b.mp3') === null, 'caractère de contrôle refusé');
 // === Résolution confinée ================================================
 ok(resolveFile(music, '01 - Intro.mp3') === fs.realpathSync(path.join(music, '01 - Intro.mp3')), 'fichier résolu');
 ok(resolveFile(music, 'Sub/02.flac') !== null, 'fichier imbriqué résolu');
+ok(resolveFile(music, 'MELKIOR...WEND.mp3') !== null, 'fichier aux points consécutifs résolu');
 ok(resolveFile(music, 'absent.mp3') === null, 'fichier absent → null');
 ok(resolveFile(music, 'Sub') === null, 'dossier → null');
 ok(resolveFile(music, 'evade.mp3') === null, 'lien symbolique hors racine refusé');

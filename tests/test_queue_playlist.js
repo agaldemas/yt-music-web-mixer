@@ -60,17 +60,19 @@ function ok(v, m) { if (!v) throw new Error(m); pass++; }
 
   // MP3 d'un dossier : identité = chemin relatif, provenance conservée, et la
   // ligne survit au redémarrage (sinon un `src` inconnu viderait la playlist).
-  store.add([{ src: 'local', path: 'Sub/01 - Intro.mp3', size: 5123456, title: 'Intro', url: '' }]);
+  store.add([{ src: 'local', path: 'faso/MELKIOR...WEND SAN SAKE - Clip Officiel [q8-gsd3Eho8].mp3', size: 5123456, title: 'Intro', url: '' }]);
   const localRow = store.list().slice(-1)[0];
   ok(localRow.src === 'local', 'entrée locale acceptée');
-  ok(localRow.id === 'Sub/01 - Intro.mp3', 'id local = chemin relatif');
-  ok(localRow.path === 'Sub/01 - Intro.mp3', 'chemin relatif conservé');
+  ok(localRow.id === 'faso/MELKIOR...WEND SAN SAKE - Clip Officiel [q8-gsd3Eho8].mp3', 'id local = chemin relatif');
+  ok(localRow.path === 'faso/MELKIOR...WEND SAN SAKE - Clip Officiel [q8-gsd3Eho8].mp3', 'nom avec points consécutifs conservé');
   ok(localRow.size === 5123456, 'taille conservée');
   // Un chemin absolu ou remontant est refusé, sans casser la file.
-  const badPath = store.add([{ src: 'local', path: '../etc/passwd' }]);
-  ok(badPath.added === 0 && badPath.skipped[0].reason === 'invalid', 'chemin remontant refusé');
+  const badPath = store.add([{ src: 'local', path: 'Sub/../etc/passwd' }]);
+  ok(badPath.added === 0 && badPath.skipped[0].reason === 'invalid', 'segment de remontée refusé');
   const absPath = store.add([{ src: 'local', path: '/tmp/x.mp3' }]);
   ok(absPath.added === 0, 'chemin absolu refusé');
+  const drivePath = store.add([{ src: 'local', path: 'C:/tmp/x.mp3' }]);
+  ok(drivePath.added === 0, 'chemin avec lecteur Windows refusé');
 
   // Persistance : le fichier survit et se relit à l'identique.
   await new Promise((r) => setTimeout(r, 120));
@@ -79,7 +81,7 @@ function ok(v, m) { if (!v) throw new Error(m); pass++; }
   const reloaded = createQueueStore({ file });
   ok(reloaded.list().length === 61, 'rechargement après redémarrage');
   ok(reloaded.list()[60].src === 'local', 'entrée locale rechargée');
-  ok(reloaded.list()[60].path === 'Sub/01 - Intro.mp3', 'chemin local rechargé');
+  ok(reloaded.list()[60].path === 'faso/MELKIOR...WEND SAN SAKE - Clip Officiel [q8-gsd3Eho8].mp3', 'nom avec points consécutifs rechargé');
   ok(reloaded.list()[60].size === 5123456, 'taille locale rechargée');
   ok(reloaded.list()[59].src === 'sc', 'ordre conservé au rechargement');
   ok(reloaded.list()[59].cueAt === 37, 'cue conservé au rechargement');

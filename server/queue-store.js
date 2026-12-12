@@ -32,7 +32,8 @@ const SRC_KINDS = ['yt', 'sc', 'local'];
 function normalizePath(raw) {
   const p = typeof raw === 'string' ? raw.trim() : '';
   if (!p || p.length > 500) return '';
-  if (p.startsWith('/') || p.startsWith('\\') || p.includes('..')) return '';
+  if (p.indexOf(String.fromCharCode(92)) !== -1 || /^[A-Za-z]:/.test(p)) return '';
+  if (p.startsWith('/') || p.startsWith('\\') || p.split('/').some((part) => !part || part === '.' || part === '..')) return '';
   if (/[\u0000-\u001f]/.test(p)) return '';
   return p;
 }

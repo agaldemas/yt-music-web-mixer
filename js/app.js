@@ -70,6 +70,7 @@
   };
   const playerEpoch = { A: 0, B: 0 };
   let switching = false;
+  var manualQueuePlayGeneration = 0;
 
   // ===== Helpers UI =====
 
@@ -1942,6 +1943,7 @@
       onCountChange: function () {
         if (messageBarsRender) messageBarsRender();
       },
+      onPlayItem: function (item) { return playQueueItem(item); },
     });
   }
 
@@ -2041,6 +2043,136 @@
       }
       throw new Error('Fichier local introuvable ou accès au fichier refusé.');
     });
+  }
+
+  function otherDeck(deck) { return deck === 'A' ? 'B' : 'A'; }
+
+  function chooseQueuePlayHandoff() {
+    var M = window.PlaylistMix;
+    var status = M && typeof M.status === 'function' ? M.status() : null;
+    if (status && status.running && M && typeof M.takeover === 'function') {
+      var takeover = M.takeover();
+      if (takeover) return takeover;
+    }
+    var playing = ['A', 'B'].filter(function (deck) {
+      var player = state.players[deck];
+      if (!player || typeof player.getPlayerState !== 'function') return false;
+      var playerState = player.getPlayerState();
+      return playerState === STATE.PLAYING || playerState === STATE.BUFFERING;
+    });
+    var from = null;
+    if (playing.length === 1) from = playing[0];
+    else if (playing.length > 1) {
+      var slider = document.getElementById('crossfade');
+      from = Number(slider && slider.value) >= 50 ? 'B' : 'A';
+    }
+    return {
+      from: from,
+      to: from ? otherDeck(from) : 'A',
+      fadeSec: M && typeof M.getFadeSec === 'function' ? M.getFadeSec() : 4,
+      fading: false,
+    };
+  }
+
+  function waitForPlayerPlaying(player, generation) {
+    return new Promise(function (resolve, reject) {
+      var startedAt = Date.now();
+      (function poll() {
+        if (generation !== manualQueuePlayGeneration) return reject(new Error('Lecture remplacée par une autre sélection.'));
+        if (player.getPlayerState() === STATE.PLAYING) return resolve(true);
+        if (Date.now() - startedAt >= 20000) return reject(new Error('La piste ne démarre pas.'));
+        window.setTimeout(poll, 60);
+      })();
+    });
+  }
+
+  function fadeCrossfaderToDeck(deck, seconds, generation) {
+    var target = deck === 'B' ? 1 : 0;
+    var targetPercent = target * 100;
+    var duration = Math.max(0, Number(seconds) || 0);
+    if (state.resolvedMode === 'piped' && AudioEngine && typeof AudioEngine.rampCrossfade === 'function') {
+      AudioEngine.rampCrossfade(target, duration);
+      if (Mixer && typeof Mixer.setCrossfade === 'function') Mixer.setCrossfade(targetPercent, { apply: false });
+      return new Promise(function (resolve) {
+        window.setTimeout(function () { resolve(generation === manualQueuePlayGeneration); }, duration * 1000);
+      });
+    }
+    var slider = document.getElementById('crossfade');
+    var from = Math.max(0, Math.min(100, Number(slider && slider.value) || 0));
+    var steps = Math.max(1, Math.ceil(duration * 25));
+    var step = 0;
+    return new Promise(function (resolve) {
+      (function tick() {
+        if (generation !== manualQueuePlayGeneration) return resolve(false);
+        step += 1;
+        var value = from + (targetPercent - from) * Math.min(1, step / steps);
+        if (Mixer && typeof Mixer.setCrossfade === 'function') Mixer.setCrossfade(value);
+        if (step >= steps) return resolve(true);
+        window.setTimeout(tick, duration * 1000 / steps);
+      })();
+    });
+  }
+
+  function playQueueItem(item) {
+    if (!item) return Promise.resolve(false);
+    var generation = ++manualQueuePlayGeneration;
+    var handoff = chooseQueuePlayHandoff();
+    var from = handoff.from;
+    var deck = handoff.to;
+    var fadeSec = Math.max(0, Number(handoff.fadeSec) || 4);
+    if (from) state.stopAt[from] = null;
+
+    // Unlock DSP in the click stack before directory access or source loading awaits.
+    var unlock = state.resolvedMode === 'piped' || item.src === 'local'
+      ? (AudioEngine && typeof AudioEngine.resume === 'function' ? AudioEngine.resume() : Promise.resolve())
+      : Promise.resolve();
+    if (handoff.fading && from && AudioEngine && typeof AudioEngine.rampCrossfade === 'function') {
+      var sourceP = from === 'B' ? 1 : 0;
+      AudioEngine.rampCrossfade(sourceP, 0.12);
+      if (Mixer && typeof Mixer.setCrossfade === 'function') Mixer.setCrossfade(sourceP * 100, { apply: false });
+    } else if (!from && Mixer && typeof Mixer.setCrossfade === 'function') {
+      Mixer.setCrossfade(deck === 'B' ? 100 : 0);
+    }
+
+    state.stopAt[deck] = null;
+    return Promise.resolve(unlock)
+      .then(function () { return loadQueueItemOnDeck(deck, item); })
+      .then(function (loaded) {
+        if (!loaded) throw new Error('La piste n’a pas pu être chargée.');
+        var player = state.players[deck];
+        if (!player || typeof player.playVideo !== 'function') throw new Error('Lecteur indisponible.');
+        var cueStart = Number(item.cueAt) || 0;
+        var cueEnd = Number(item.cueEndAt) || 0;
+        state.stopAt[deck] = cueEnd > cueStart ? cueEnd : null;
+        if (state.stopAt[deck]) startStopAtWatch();
+        return Promise.resolve(player.playVideo()).then(function () {
+          return waitForPlayerPlaying(player, generation);
+        });
+      })
+      .then(function () {
+        if (generation !== manualQueuePlayGeneration) return false;
+        if (!from) return true;
+        return fadeCrossfaderToDeck(deck, fadeSec, generation).then(function (faded) {
+          if (faded && generation === manualQueuePlayGeneration) {
+            var outgoing = state.players[from];
+            if (outgoing && typeof outgoing.pauseVideo === 'function') outgoing.pauseVideo();
+            var playlistMix = window.PlaylistMix;
+            if (handoff.resumeAutoMix && playlistMix && typeof playlistMix.resumeFrom === 'function') {
+              return Promise.resolve(playlistMix.resumeFrom(item, deck)).then(function (status) {
+                if (!status) throw new Error('Le mix automatique n’a pas pu reprendre après cette piste.');
+                return true;
+              });
+            }
+          }
+          return faded;
+        });
+      })
+      .catch(function (err) {
+        if (generation === manualQueuePlayGeneration) {
+          showDeckError(deck, (err && err.message) || 'Impossible de lire cette piste de la playlist.');
+        }
+        throw err;
+      });
   }
 
   // ===== Cue de fin (playlist) — pause automatique =====
@@ -3008,6 +3140,7 @@
     loadLocalFile: loadLocalFileOnDeck,
     loadLocalUrl: loadLocalUrlOnDeck,
     loadQueuedLocalFile: loadQueuedLocalFileOnDeck,
+    playQueueItem: playQueueItem,
     switchResolvedMode: switchResolvedMode,
     cueTrack: cueTrackOnDeck,
   };

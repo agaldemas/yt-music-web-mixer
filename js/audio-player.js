@@ -646,6 +646,13 @@
       // On retourne la promesse de play() pour que le caller puisse
       // réagir à un échec (ex: bouton play/pause qui ne se met pas à jour).
       playVideo: function () {
+        // A play request can arrive immediately after cueVideoById/loadLocalFile,
+        // before the new source has emitted canplay. Preserve it for the
+        // existing canplay handler instead of calling play() on an empty source.
+        if (!(Number(audio.readyState) >= 3)) {
+          state.pendingPlay = true;
+          return AudioEngine.resume();
+        }
         return AudioEngine.resume().then(function () {
           var pr = audio.play();
           if (pr && typeof pr.catch === 'function') {

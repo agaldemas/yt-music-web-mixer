@@ -1291,8 +1291,8 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 36 | 26.5 | Bouton « ♫ Playlist » dans l'en-tête : ouvrir la popup sans ajout préalable, badge du nombre d'entrées | 🟢 Interface | ✅ |
 | 37 | 28.1 | Playlist : entrées locales (`src:'local'`) + champs `path`/`url`/`size` | 🟡 Un filtre de `load()` viderait la playlist | ✅ |
 | 38 | 28.2 | Playlist : JSON v2, whitelist des champs, `items()` | 🟢 Faible | ✅ |
-| 39 | 28.3 | `js/folder-library.js` : choix de dossier, scan, résolution, écriture de `playlist.json` | 🟡 File System Access | ✅ |
-| 40 | 28.4 | Playlist créée depuis un dossier | 🟢 Interface | ✅ |
+| 39 | 28.3 | `js/folder-library.js` : choix du dossier, scan audio, lecture JSON et résolution des fichiers | 🟡 File System Access | ✅ |
+| 40 | 28.4 | Scanner dans le navigateur, puis synchroniser le remplacement avec la playlist serveur | 🟢 Interface | ✅ |
 | 41 | 28.5 | `AudioEngine.rampCrossfade` + `Mixer.setCrossfade` | 🟡 Courbe audio programmée | ✅ |
 | 42 | 28.6 | `js/playlist-mix.js` : alternance A/B, preload, garde-fous | 🔴 Machine à états + timing | ✅ |
 | 43 | 28.7 | Boutons ▶/■, ligne d'état, entrée locale dans la popup | 🟢 Interface | ✅ |
@@ -1378,7 +1378,7 @@ Au prochain lancement normal, `start.sh` et `start.bat` choisissent le yt-dlp lo
   - `open()` : rendu des lignes, puis rafraîchissement toutes les 3 s tant que la popup est ouverte (progression de cache), arrêté à la fermeture.
   - `add(item)` : `POST /api/queue?duplicates=1` puis relecture immédiate.
   - `top()` / `take(index)` : tête de playlist et dépilement (DELETE + relecture ; les index se décalent).
-  - Ligne : index, vignette 16:9 (repli `♪`), titre, artiste (`uploader`, repli `—`), durée, **cue**, état (`MP3` / `⬇ 42 %` / `—`), poubelle. Rendu par `textContent`/`createElement`, jamais `innerHTML`.
+  - Ligne : index, vignette 16:9 (repli `♪`), titre, artiste (`uploader`, repli `—`), durée, **cue**, état (`MP3` / `⬇ 42 %` / `—`), bouton **▶** sans texte (lance sur l'autre deck et fondu immédiat ; après fondu, reprend l'enchaînement au morceau choisi puis au suivant ; conserve l'entrée), poubelle. Rendu par `textContent`/`createElement`, jamais `innerHTML`.
   - Fermeture : ✕, backdrop, Échap. **Aucun texte d'erreur ni d'état vide** : corps vide et en-tête vide quand il n'y a rien.
 - [x] `js/app.js` : `initQueuePanel()` câblé après `initDeckMessages()` ; `messageBarsRender` redessine les barres à chaque changement de compte ; la barre affiche la tête de playlist (titre, durée, cue) sinon la tête de message ; le clic dépile (chargement en pause au cue + `take`) et consomme le message miroir s'il existe.
 - [x] `css/styles.css` : `.deck-msg-label`, `.deck-queue-btn`/`.deck-queue-icon`/`.deck-queue-badge`, popup `.queue-modal`, grille `.queue-row`, poubelle rouge au survol, empilement des métadonnées sous 720 px.
@@ -1482,8 +1482,10 @@ valeur immédiatement (`setTargetAtTime`, `RAMP_TC`) : rien ne sait ramper sur p
   A → B → A …, avec un crossfade **equal-power de N secondes** (réglage, défaut 4 s, 1–15 s).
 - Chaque entrée peut être un MP3 local (`src: 'local'`, `path` relatif au dossier de la playlist) ;
   au chargement, **priorité au fichier local** sur la référence distante.
-- `📁 Depuis un dossier` : choisit un dossier, scanne les morceaux jouables, crée les entrées dans la
-  playlist et écrit `playlist.json` **dans ce dossier** (téléchargement si l'écriture est refusée).
+- `📁 Depuis dossier` : réutilise le dossier déjà sélectionné (sinon le demande). Si un `playlist.json`
+  existe à sa racine, il charge son contenu ; sinon le navigateur scanne tous les morceaux audio. Une fois
+  construite localement, la liste remplace la playlist serveur ; aucun `playlist.json` n'est exporté sans
+  l'action explicite **⬇ Save**.
 - Le mix ne tourne que dans la fenêtre où il a été lancé, et **uniquement en mode DJ** (`piped`) :
   hors DJ, il bascule d'abord les deux voies (même chemin que `loadLocalFileOnDeck`) ou refuse.
 
@@ -1555,41 +1557,52 @@ manuelle, aucune demande de confirmation.
 
 ### 28.3 Dossier local — nouveau `js/folder-library.js`
 
-Contrainte de départ : le navigateur **ne peut pas lire un chemin arbitraire**. Un MP3 du dossier
-n'est jouable que via un `FileSystemDirectoryHandle` obtenu par un geste utilisateur
-(`showDirectoryPicker`). Le module isole ce point unique.
+Contrainte de départ : le navigateur ne lit pas un chemin arbitraire. Le parcours récursif utilise un
+`FileSystemDirectoryHandle` obtenu par un geste utilisateur (`showDirectoryPicker`). Sans cette API,
+`<input webkitdirectory>` donne les `File` lisibles en session ; aucun fichier n'est écrit dans le dossier.
 
-- [x] `pick()` → `window.showDirectoryPicker({ mode: 'readwrite' })`, `null` si l'API est absente
-      (Safari/Firefox) ou si l'utilisateur annule. Repli sans handle : `<input type="file"
-      webkitdirectory>` (lecture seule, pas d'écriture de `playlist.json`).
+- [x] `pick()` → `window.showDirectoryPicker({ mode: 'read' })` quand l'API existe ; sinon ouvre un
+      `<input type="file" webkitdirectory multiple>` avec audio + JSON et adopte les fichiers via
+      `webkitRelativePath`. Retourne `null` si l'utilisateur annule ou si le dossier ne contient ni audio
+      ni `playlist.json`.
 - [x] `scan(dirHandle)` → parcours récursif de `dirHandle.entries()`, extensions `.mp3 .m4a .wav .ogg
-      .flac .aac`, ignore `playlist.json`, borne à 2000 fichiers, tri naturel par chemin. Retourne
-      `[{ path, name, size, file }]` sans lire le contenu (sauf §28.4 titre).
+      .flac .aac .opus`, ignore `playlist.json`, borne à 2000 fichiers, tri naturel par chemin. Sur un
+      handle, retourne `{ path, name, size: 0, file: null }` sans ouvrir les fichiers ; le fallback
+      `webkitdirectory` garde les `File` déjà fournis par le navigateur.
+- [x] `readPlaylist(dirHandle)` → lit `playlist.json` à la racine du dossier sélectionné, `null` s'il
+      n'existe pas ; lit le `File` capturé par le repli `webkitdirectory` lorsque le handle n'existe pas.
 - [x] `resolve(path)` → `dirHandle.getFile(path)` mémoïsé, `null` si le fichier a disparu. C'est cette
       fonction que la lecture appelle avant toute référence distante.
 - [x] `associate(json)` → réassociation d'un dossier à une playlist importée : `pick()`, vérifie que
       les `path` des entrées s'y résolvent, retient le handle en mémoire pour la session.
-- [x] `writePlaylist(dirHandle, json)` → `getFileHandle('playlist.json', { create: true })` +
-      `createWritable()` → write → close. Échec (`NotAllowedError`, quota) → repli sur le
-      téléchargement `<a download>` déjà utilisé par `⬇ Save`, sans bloquer l'ajout à la playlist.
 - [x] `folderLabel()` → nom du dossier associé (affiché une fois dans l'en-tête, pas par ligne).
 - [x] Handle conservé **en mémoire** ; persistance IndexedDB (`structuredClone` du handle) rendue
       optionnelle en fin de phase, avec repli explicite « Réassocier le dossier » si absente.
 
 ### 28.4 Création d'une playlist depuis un dossier
 
-- [x] **Bouton `📁 Depuis dossier`** dans l'en-tête de `#queue-modal`, à côté de `⬇ Save` / `⬆ Load`
-      (verbe + objet ; « dossier » est l'objet, pas « JSON »).
-- [x] Séquence : `pick()` → `scan()` → entrées `{ src: 'local', id: path, path, size, title, uploader,
-      duration: 0, cueAt: 0, cueEndAt: 0 }` → `POST /api/queue?duplicates=1` (le chargement **ajoute**,
-      comme `⬆ Load`) → `refresh()` → `writePlaylist()`.
-- [x] **Titre/artiste** : lecture du seul en-tête ID3 (`file.slice(0, 512 * 1024)`) via
-      `window.extractAudioMetadata` déjà exposé par `js/local-load.js` ; repli sur le nom de fichier
-      sans extension. Pas de lecture complète de chaque fichier (5 Mo × 100 titres).
+- [x] **Dossier** : réutiliser le dossier déjà sélectionné ; sinon ouvrir `pick()`.
+- [x] **Priorité au JSON existant** : lire `playlist.json` à la racine ; s'il existe, charger son contenu
+      dans la playlist locale en mémoire et l'indiquer. Ne pas scanner les MP3 dans ce cas.
+- [x] **Sans `playlist.json`** : scanner tous les fichiers audio dans le navigateur, construire les entrées
+      `{ src: 'local', id: path, path, size, title, uploader, duration: 0, cueAt: 0, cueEndAt: 0 }`.
+- [x] **Remplacement** : construire et afficher toute la liste côté navigateur d'abord, puis remplacer la
+      playlist persistée du serveur (`DELETE /api/queue`, suivis de POST en lots sous la limite JSON).
+      Une playlist JSON vide valide vide le serveur ; JSON invalide ne le modifie pas.
+- [x] **Pas d'export automatique** : ne pas créer/télécharger `playlist.json` dans le dossier. L'utilisateur
+      choisit **⬇ Save** s'il veut aussi exporter un fichier JSON.
+- [x] **Titre** : prendre le nom de fichier sans extension ; ne pas lire les contenus/ID3 pendant la
+      construction. Avec 1 278 pistes USB, une lecture séquentielle de 512 Ko retarderait l'affichage ;
+      `duration` reste `0` jusqu'au chargement dans un deck.
+- [x] **Chemins locaux** : refuser les segments `.` / `..`, pas une sous-chaîne `..` dans le nom du
+      morceau ; `MELKIOR...WEND.mp3` doit rester une entrée valide, tout en bloquant la traversée.
+- [x] **Repli navigateur** : si `showDirectoryPicker` est absent, le même bouton ouvre le sélecteur
+      `webkitdirectory`, collecte l'audio et un éventuel `playlist.json`, puis applique les mêmes règles.
+      Le JSON existant et les MP3 sont lus en session ; annulation ou dossier sans audio/JSON ne change rien.
 - [x] **Durée laissée à `0`** à la création : elle est renseignée à l'ouverture dans un deck
       (`getDuration()`), le mix ne s'appuie jamais sur `entry.duration`.
-- [x] Aucun message d'erreur dans la popup (règle existante) : dossier annulé ou sans audio → rien ne
-      change, `console.warn` seulement.
+- [x] Résultat toujours visible : confirmation après remplacement par JSON ou scan, alerte si aucun audio
+      ou si la lecture du dossier échoue. Un JSON invalide préserve la liste courante.
 
 ### 28.5 Crossfade programmable — `js/audio-engine.js` + `js/mixer.js`
 
@@ -1681,15 +1694,15 @@ n'est jouable que via un `FileSystemDirectoryHandle` obtenu par un geste utilisa
       puis `serialize()` renvoie `version: 2` avec des `items` **identiques champ pour champ** (plus
       `path: ''`, `url: ''`, `size: 0`), `savedAt` et sans `folder`. Variantes couvertes : tableau nu,
       `version` absente, `version: 3`, entrée v1 mêlée à une entrée locale.
-- [x] `tests/test_folder_library.js` (nouveau) : `scan()` sur un faux handle imbriqué (extensions,
-      `playlist.json` ignoré, tri), `resolve()` mémoïsé, `writePlaylist()` qui appelle
-      `getFileHandle/createWritable`, repli téléchargement quand l'écriture jette.
-- [x] Navigateur (serveur déjà en écoute, `cache/queue.json` sauvegardé puis restauré) : dossier de
-      3 MP3 + 2 pistes YouTube en cache → `📁 Depuis dossier`, `playlist.json` écrit dans le dossier,
-      `▶ Lancer le mix` enchaîne A→B→A sans coupure audible, le crossfader suit, `■ Arrêter le mix`
-      coupe proprement. ⚠️ Un Chromium headless ne décode pas le MP3 (pitfall connu) : l'audibilité et
-      l'absence de coupure se vérifient à l'oreille dans un vrai navigateur, le reste (ordre, timing,
-      gains, état UI) se vérifie dans le harnais.
+- [x] `tests/test_folder_library.js` : scan audio récursif, résolution relative, lecture du `playlist.json`
+      sous forme de handle et de FileList `webkitdirectory`, annulation et dossier vide sans perte de
+      la sélection précédente.
+- [x] `tests/test_queue_panel.js` : le bouton réutilise le dossier sélectionné ; scanne/construit en mémoire
+      avant le DELETE, puis remplace le store serveur par le JSON ou les chemins audio scannés. Le test
+      couvre les lots sous 256 KiB et confirme qu'un JSON invalide ne vide pas la playlist.
+- [x] Navigateur avec arborescence réelle de `MUSIC_DIV3` (1 278 chemins), handle et API factices :
+      `DELETE` n'arrive qu'après la construction complète ; deux POST synchronisent toutes les pistes,
+      zéro `getFile()`/lecture ID3, liste visible en 0,11 s. Le serveur réel et son store restent intacts.
 - [x] `npm run check:syntax` puis `npm test`.
 
 **Vérification réelle (2026-12-05).** `npm run check:syntax` 92/92, `npm test` 25/25 (2 nouveaux
@@ -1706,8 +1719,9 @@ Ce qui n'est pas dans le doc initial et a été tranché à l'implémentation :
   `add()`, pour qu'une entrée relue après redémarrage soit identique à celle écrite en session.
 - **`Mixer.setCrossfade(p, {apply:false})`** : pendant la courbe, la valeur et le slider suivent mais
   les gains ne sont pas réécrits — un `applyVolumes()` écraserait `setValueCurveAtTime`.
-- Le bouton d'en-tête reste `📁 Depuis dossier` ; `playlist.json` est écrit **dans** le dossier choisi,
-  avec repli téléchargement (Firefox/Safari : pas de File System Access).
+- Le bouton d'en-tête reste `📁 Depuis dossier` ; il remplace la playlist par un `playlist.json` valide
+  déjà présent, sinon par les morceaux audio scannés. Aucun fichier n'est écrit automatiquement ; export
+  via `⬇ Save` uniquement.
 
 Navigateur (serveur de test `127.0.0.1:5432`, arrêté par PID ; `cache/queue.json` intact, playlist
 simulée via `LocalAPI.fetch` substitué) : 3 lignes rendues dont une entrée locale avec badge
@@ -1742,9 +1756,8 @@ identifiées et corrigées dans `js/playlist-mix.js` :
 - **Association explicite** : quand des entrées locales ne sont pas résolubles, un bouton
   **📂 Associer le dossier** apparaît à côté de ▶ (`#queue-folder-link`). Il ne fait QUE retenir le
   dossier — aucun scan, aucune entrée ajoutée, aucune écriture — puis ▶ joue la liste existante.
-  `📁 Depuis dossier` garde son rôle (créer la playlist depuis un dossier) et **ne double plus la
-  playlist** : le `POST /api/queue` se fait sans `duplicates=1`, l'identifiant d'une entrée locale étant
-  son chemin relatif.
+  `📁 Depuis dossier` garde son rôle et remplace toute la playlist par le JSON présent ou, sans JSON,
+  par les morceaux scannés ; l'identifiant de chaque entrée locale reste son chemin relatif.
 - Sans dossier connu, `start()` affiche
   « MP3 locaux : associez une fois leur dossier (📂 Associer le dossier), puis ▶ joue la playlist telle
   quelle. » et abandonne après 5 échecs consécutifs plutôt que de parcourir 500 entrées locales.
@@ -1793,7 +1806,7 @@ liste. `path=../etc/passwd` et `path=notes.txt` → 404, `01 - Intro.mp3` → 20
 ### Hors v1
 
 - Durée de fade par entrée, réordonnancement, mix depuis une sélection partielle de la playlist.
-- Fusion d'un `playlist.json` existant (cues/ordre conservés) lors d'un nouveau scan de dossier.
+- Fusionner `playlist.json` avec un scan du dossier : le JSON racine a priorité et remplace la liste ; le scan ne s'exécute qu'en son absence.
 - Lecture d'un `path` hors dossier choisi : aucune route serveur n'expose le disque, et ça n'entre pas
   dans le périmètre du backend.
 

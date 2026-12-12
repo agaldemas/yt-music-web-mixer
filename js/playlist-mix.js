@@ -167,9 +167,11 @@
     var entry = state.order[index];
     var p = player(deck);
     if (!entry || !p) return Promise.resolve(false);
+    var loadGeneration = state.gen;
+    var key = entryKey(entry);
     state.ready[deck] = false;
     state.fin[deck] = 0;
-    state.expected[deck] = entryKey(entry);
+    state.expected[deck] = key;
 
     var cueAt = Math.max(0, Number(entry.cueAt) || 0);
     var FL = window.FolderLibrary;
@@ -216,11 +218,12 @@
       })
       .then(function (ok) { return ok ? waitDuration(deck) : false; })
       .then(function (ok) {
+        if (loadGeneration !== state.gen || !state.running || state.expected[deck] !== key) return false;
         state.ready[deck] = !!ok;
         return !!ok;
       })
       .catch(function () {
-        state.ready[deck] = false;
+        if (loadGeneration === state.gen && state.expected[deck] === key) state.ready[deck] = false;
         return false;
       });
   }
@@ -417,6 +420,7 @@
       state.lastRetryAt = 0;
       state.fin = { A: 0, B: 0 };
       state.gen += 1;
+      var startGeneration = state.gen;
       state.fadeSec = loadFadeSec();
       state.running = true;
       clearPending();
@@ -427,8 +431,11 @@
       // entrées locales quand le dossier n'est pas associé).
       var failures = 0;
       function loadFirst(from) {
-        if (from >= state.order.length || failures >= 5) return Promise.resolve(false);
+        if (!state.running || state.gen !== startGeneration || from >= state.order.length || failures >= 5) {
+          return Promise.resolve(false);
+        }
         return loadEntry(from, 'A').then(function (good) {
+          if (!state.running || state.gen !== startGeneration) return false;
           if (good) { state.idx = from; return true; }
           state.skipped += 1;
           failures += 1;
@@ -437,6 +444,7 @@
       }
 
       return loadFirst(0).then(function (started) {
+        if (!state.running || state.gen !== startGeneration) return null;
         if (!started) {
           // Rien de jouable : on explique pourquoi au lieu de laisser la
           // popup muette (cas typique : MP3 d'un dossier non associé).
@@ -455,6 +463,7 @@
         // disponibilité : sans ça un fondu déclenché tout de suite trouverait
         // une voie vide et arrêterait le mix.
         return loadEntry(state.idx + 1, 'B').then(function () {
+          if (!state.running || state.gen !== startGeneration) return null;
           notify();
           return status();
         });
@@ -482,6 +491,79 @@
     return status();
   }
 
+  function takeover() {
+    if (!state.running) return null;
+    var handoff = {
+      from: state.deck,
+      to: OTHER[state.deck],
+      fadeSec: state.fadeSec,
+      fading: state.fading,
+      resumeAutoMix: true,
+    };
+    state.running = false;
+    state.fading = false;
+    state.gen += 1;
+    state.retrying = false;
+    clearPending();
+    if (state.timer) { window.clearInterval(state.timer); state.timer = null; }
+    // Leave the audible deck running. The caller replaces the other deck and
+    // performs a manual crossfade to it.
+    state.expected = { A: null, B: null };
+    state.ready = { A: false, B: false };
+    notify();
+    return handoff;
+  }
+
+  function resumeFrom(entry, deck) {
+    if (!entry || (deck !== 'A' && deck !== 'B')) return Promise.resolve(null);
+    var key = entryKey(entry);
+    var QP = window.QueuePanel;
+    var currentOrder = QP && typeof QP.items === 'function' ? QP.items() : [];
+    var order = currentOrder.length ? currentOrder : state.order;
+    function locate(rows) {
+      var requested = Number(entry.index);
+      if (Number.isInteger(requested) && requested >= 0 && requested < rows.length
+        && entryKey(rows[requested]) === key) return requested;
+      return rows.findIndex(function (row) { return entryKey(row) === key; });
+    }
+    var index = locate(order);
+    if (index < 0 && order !== state.order) {
+      order = state.order;
+      index = locate(order);
+    }
+    if (index < 0) return Promise.resolve(null);
+
+    state.order = order.map(function (row) { return Object.assign({}, row); });
+    state.idx = index;
+    state.deck = deck;
+    state.fading = false;
+    state.hint = '';
+    state.retrying = false;
+    state.lastRetryAt = 0;
+    state.fin = { A: 0, B: 0 };
+    state.gen += 1;
+    var generation = state.gen;
+    clearPending();
+    if (state.timer) { window.clearInterval(state.timer); state.timer = null; }
+    state.expected = { A: null, B: null };
+    state.ready = { A: false, B: false };
+    state.expected[deck] = entryKey(state.order[index]);
+    state.ready[deck] = true;
+    if (window.state && window.state.stopAt) window.state.stopAt = { A: null, B: null };
+    state.running = true;
+    if (mixer().setCrossfade) mixer().setCrossfade(deck === 'B' ? 100 : 0);
+    state.timer = window.setInterval(tick, timing.tickMs);
+    notify();
+
+    var nextIndex = index + 1;
+    if (nextIndex < state.order.length) {
+      loadEntry(nextIndex, OTHER[deck]).then(function () {
+        if (generation === state.gen && state.running) notify();
+      });
+    }
+    return Promise.resolve(status());
+  }
+
   function init(options) {
     state.onChange = options && typeof options.onChange === 'function' ? options.onChange : null;
     state.fadeSec = loadFadeSec();
@@ -492,6 +574,8 @@
     init: init,
     start: start,
     stop: stop,
+    takeover: takeover,
+    resumeFrom: resumeFrom,
     tick: tick,           // exposé pour les tests (horloge simulée)
     status: status,
     isRunning: function () { return state.running; },
