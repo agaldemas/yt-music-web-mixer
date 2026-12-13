@@ -219,7 +219,28 @@
       playerObj.lastLocalTitle = '';
       playerObj.lastLocalArtist = '';
       playerObj.lastLocalFileName = '';
+      playerObj.lastLocalPath = '';
       playerObj.lastLocalCover = null;
+    }
+
+    // Nom et chemin affichés pour une piste locale servie par le backend :
+    // le chemin relatif voyage dans le paramètre `path` de /api/library/file.
+    function localDisplayFromUrl(url) {
+      var raw = String(url || '');
+      var match = /[?&]path=([^&]*)/.exec(raw);
+      var rel = '';
+      if (match) {
+        try { rel = decodeURIComponent(match[1]); } catch (_) { rel = match[1]; }
+      }
+      if (!rel) {
+        // URL directe (hors route bibliothèque) : au moins le nom du fichier.
+        var tail = raw.split('?')[0].split('/').pop() || '';
+        if (tail && tail !== 'file') {
+          try { rel = decodeURIComponent(tail); } catch (_) { rel = tail; }
+        }
+      }
+      rel = String(rel);
+      return { path: rel, name: rel.split('/').pop() || '' };
     }
 
     function resetSource(options) {
@@ -730,6 +751,17 @@
         if (typeof file === 'string') {
           const operation = beginLoad('local', 'local', false);
           if (!isCurrent(operation.generation)) return Promise.resolve();
+          // Piste locale servie par le serveur : on affiche le nom du fichier
+          // et son chemin relatif au lieu d'un libellé « Fichier local ».
+          var shown = localDisplayFromUrl(file);
+          var urlPlayer = window.state && window.state.players ? window.state.players[deckId] : null;
+          if (urlPlayer) {
+            urlPlayer.lastLocalTitle = shown.name;
+            urlPlayer.lastLocalArtist = '';
+            urlPlayer.lastLocalFileName = shown.name;
+            urlPlayer.lastLocalPath = shown.path;
+            urlPlayer.lastLocalCover = null;
+          }
           audio.src = file;
           audio.load();
           return Promise.resolve();
@@ -765,6 +797,8 @@
             playerObj.lastLocalTitle = meta.title || fileName;
             playerObj.lastLocalArtist = meta.artist || '';
             playerObj.lastLocalFileName = fileName;
+            // Fichier choisi dans le navigateur : aucun chemin relatif à afficher.
+            playerObj.lastLocalPath = '';
             playerObj.lastLocalCover = window.extractCoverImage ? window.extractCoverImage(rawBuf.slice(0), mime) : null;
           }
           if (typeof window.updateNowPlaying === 'function') window.updateNowPlaying(deckId);

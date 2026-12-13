@@ -1299,6 +1299,7 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 44 | 28.8 | Durée de fade configurable + cas d'erreur | 🟢 Faible | ✅ |
 | 45 | 28.9 | Tests unitaires (mix, dossier, store) + passe navigateur | 🟡 Validation réelle | ✅ |
 | 46 | 29 | Internationalisation FR/EN : sélecteur, catalogues JSON, messages API et mini-skill d’ajout de langue — tâches détaillées dans `il8n-plan-fr-en.md` | 🟡 Transverse (interface/API) | [~] |
+| 47 | 28.10 | Lecture manuelle d'une ligne ▶ : verrou pendant la vérification, erreurs locales remontées, nom et chemin affichés, aucune invite de permission | 🟢 Interface | ✅ |
 
 ---
 
@@ -1790,6 +1791,30 @@ Vérifié en vrai navigateur (serveur `PORT=5433 MUSIC_ROOT=/tmp/ytwm-music`, de
 lecture sans panneau de permission ; fondu de 1 s puis bascule sur la voie B (index 1) et arrêt en fin de
 liste. `path=../etc/passwd` et `path=notes.txt` → 404, `01 - Intro.mp3` → 200 `audio/mpeg`,
 `Accept-Ranges: bytes`.
+
+### 28.10 Lecture manuelle d'une ligne ▶ [x]
+
+- [x] Le triangle ▶ d'une ligne lit la piste sur la voie libre (fondu, puis reprise du mix) et **ne
+      dépile pas** l'entrée. Tous les ▶ de la popup sont verrouillés jusqu'à la fin du changement de
+      piste : un second clic pendant la vérification ne remplace pas le morceau en cours.
+- [x] Entrée locale : le chemin est vérifié (`HEAD /api/library/file`) avant chargement. Un 404 donne
+      « Fichier absent de MUSIC_DIVx. Associez le dossier de la playlist. » et rend visible
+      **📂 Associer le dossier** ; une erreur du lecteur (`onError`) interrompt immédiatement l'attente
+      de lecture au lieu de laisser courir le délai de 20 s.
+- [x] Playlist construite depuis un dossier : la liste est relue après les POST et comparée avant
+      d'annoncer la synchronisation ; sinon la liste locale reste affichée avec
+      `playlist.folderServerFailed`.
+- [x] **Affichage** : une piste locale montre le **nom du fichier** en titre et son **chemin relatif**
+      dans la ligne de mode (`Fichier local · Album/01 - Titre.mp3`) au lieu du seul libellé
+      « Fichier local ». Le chemin vient du paramètre `path` de l'URL servie ; un fichier choisi dans
+      le navigateur n'affiche jamais un chemin périmé.
+- [x] **Aucune invite de permission** : `FolderLibrary.ensureAccess({ allowPrompt: false })` est
+      utilisé quand `MusicLibrary` sert déjà les fichiers (lecture d'une ligne et démarrage du mix),
+      pour ne plus déclencher « Voir et modifier les fichiers » sur le dossier associé.
+- [x] Tests : `test_queue_row_play.js` (verrou, erreur locale remontée, association visible),
+      `test_queue_panel.js` (verrou global, readback en échec), `test_audio_player.js` (nom + chemin,
+      pas de chemin périmé), `test_folder_library.js` (zéro `requestPermission` sans backend).
+- [x] `npm run check:syntax` (99/99), `npm test` (29/29), `npm run i18n:check`.
 
 ### Hors v1
 

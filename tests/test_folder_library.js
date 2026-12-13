@@ -226,6 +226,22 @@ function loadLibrary(win) {
   ok((await FLNoFolder.pick()) === null, 'annulation du sélecteur de secours → null');
   ok((await FLNoFolder.ensureAccess()) === false, 'ensureAccess() sans dossier connu → false');
 
+  // --- Aucune invite de permission quand le backend sert les fichiers ------
+  const promptRoot = dirHandle('Set', { '01.mp3': fileHandle('01.mp3', 10) });
+  promptRoot.queryPermission = function () { return Promise.resolve('prompt'); };
+  let promptCalls = 0;
+  promptRoot.requestPermission = function () { promptCalls += 1; return Promise.resolve('granted'); };
+  const winPrompt = makeWindow();
+  winPrompt.showDirectoryPicker = function () { return Promise.resolve(promptRoot); };
+  const dbPrompt = { current: promptRoot };
+  winPrompt.indexedDB = fakeIndexedDb(dbPrompt);
+  const FLPrompt = loadLibrary(winPrompt);
+  ok((await FLPrompt.ensureAccess({ allowPrompt: false })) === false,
+    'ensureAccess({allowPrompt:false}) ne redemande pas l’accès au dossier');
+  ok(promptCalls === 0, 'aucune invite navigateur quand le serveur sait lire le fichier');
+  ok((await FLPrompt.ensureAccess()) === true && promptCalls === 1,
+    'ensureAccess() reste capable de demander l’accès sans backend');
+
   const fallbackFiles = [
     { name: '01.mp3', webkitRelativePath: 'Album/01.mp3', size: 10, type: 'audio/mpeg' },
     { name: '02.flac', webkitRelativePath: 'Album/CD2/02.flac', size: 20, type: 'audio/flac' },

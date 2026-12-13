@@ -436,10 +436,14 @@
 
     if (state.sourceKind[deck] === 'local') {
       if (player) {
-        info.title = player.lastLocalTitle || 'Fichier local';
+        var localPath = player.lastLocalPath || '';
+        var localName = player.lastLocalTitle || player.lastLocalFileName || localPath.split('/').pop() || '';
+        info.title = localName || 'Fichier local';
         info.uploader = player.lastLocalArtist || '';
         info.thumbnailUrl = player.lastLocalCover || FALLBACK_THUMB;
-        info.modeLabel = 'Fichier local' + (player.lastLocalFileName ? ' (' + player.lastLocalFileName + ')' : '');
+        if (localPath.indexOf('/') > 0) info.modeLabel = 'Fichier local · ' + localPath;
+        else if (localPath || !player.lastLocalFileName) info.modeLabel = 'Fichier local';
+        else info.modeLabel = 'Fichier local (' + player.lastLocalFileName + ')';
       }
     } else if (videoId && state.sourceKind[deck] === 'soundcloud') {
       const knownSc = state.videoInfo[deck];
@@ -2027,8 +2031,11 @@
     }
     var FL = window.FolderLibrary;
     var ML = window.MusicLibrary;
+    // Le backend sert déjà les MP3 du dossier : ne pas redemander au navigateur
+    // l'accès au dossier (invite « Voir et modifier vos fichiers »).
+    var serverReady = !!(ML && typeof ML.available === 'function' && ML.available());
     var resolveFile = FL && typeof FL.resolve === 'function'
-      ? Promise.resolve(FL.ensureAccess ? FL.ensureAccess() : true).then(function () { return FL.resolve(item.path); })
+      ? Promise.resolve(FL.ensureAccess ? FL.ensureAccess({ allowPrompt: !serverReady }) : true).then(function () { return FL.resolve(item.path); })
       : Promise.resolve(null);
     return resolveFile.then(function (file) {
       if (file && window.YTMixerApp && typeof window.YTMixerApp.loadQueuedLocalFile === 'function') {

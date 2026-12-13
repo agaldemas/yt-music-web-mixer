@@ -167,7 +167,10 @@
 
   // Dossier utilisable sans intervention : handle déjà en mémoire, ou
   // retrouvé dans IndexedDB avec la permission encore accordée.
-  function ensureAccess() {
+  // `allowPrompt: false` évite l'invite navigateur « Voir et modifier vos
+  // fichiers » quand le backend sait déjà servir le fichier.
+  function ensureAccess(options) {
+    var allowPrompt = !options || options.allowPrompt !== false;
     if (hasFolder()) return Promise.resolve(true);
     return restorePickedFiles().then(function () {
       if (hasFolder()) return true;
@@ -176,7 +179,7 @@
         if (!h) return false;
         return permission(h).then(function (state) {
           if (state === 'granted') { adopt(h); return true; }
-          if (state !== 'prompt') return false;
+          if (state !== 'prompt' || !allowPrompt) return false;
           return requestAccess(h).then(function (ok) {
             if (!ok) return false;
             adopt(h);

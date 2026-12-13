@@ -400,11 +400,14 @@
       : Promise.resolve(false);
     var FL = window.FolderLibrary;
     var needsFolder = order.some(function (e) { return e && e.src === 'local'; });
+    // Le backend sert les MP3 du dossier : on ne demande la permission du
+    // navigateur que si aucune bibliothèque serveur n'est disponible.
     var folderReady = !needsFolder
       ? Promise.resolve(true)
-      : (FL && typeof FL.ensureAccess === 'function'
-        ? Promise.resolve(FL.ensureAccess()).catch(function () { return false; })
-        : Promise.resolve(false));
+      : Promise.resolve(libraryReady).then(function (serverOk) {
+        if (!FL || typeof FL.ensureAccess !== 'function') return false;
+        return Promise.resolve(FL.ensureAccess({ allowPrompt: !serverOk })).catch(function () { return false; });
+      });
     var localReady = Promise.all([libraryReady, folderReady]).then(function (r) { return !!(r[0] || r[1]); });
 
     return Promise.all([ready, localReady]).then(function (results) {

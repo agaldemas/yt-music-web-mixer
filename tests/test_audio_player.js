@@ -90,6 +90,17 @@ const AP=window.AudioPlayer;
  await new Promise(resolve => setImmediate(resolve));
  assert('une URL de MP3 locale introuvable remonte comme erreur de lecture', errors.some(e => e.code === 'local-file'));
 
+ const pNamedLocal = AP.createAudioPlayer('C', {});
+ window.state.players.C = pNamedLocal;
+ await pNamedLocal.loadLocalFile('/api/library/file?path=Album%2F01%20-%20Titre.mp3&t=jeton');
+ assert('une piste locale servie par le serveur affiche son nom de fichier',
+   window.state.players.C.lastLocalTitle === '01 - Titre.mp3');
+ assert('le chemin relatif du fichier local est conservé pour l’affichage',
+   window.state.players.C.lastLocalPath === 'Album/01 - Titre.mp3');
+ await pNamedLocal.loadLocalFile(localMockFile);
+ assert('un fichier choisi dans le navigateur n’affiche pas un ancien chemin',
+   window.state.players.C.lastLocalPath === '');
+
  let resolveOldDecode;
  window.AudioEngine.loadDeckBufferFromBlob = () => new Promise(resolve => { resolveOldDecode = resolve; });
  await pLocal.loadLocalFile(localMockFile);
