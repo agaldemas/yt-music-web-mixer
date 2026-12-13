@@ -7,9 +7,12 @@
  *
  * Aucun nom de volume n'est codé en dur. Racine retenue, par ordre :
  *   1. `limits.musicRoot` (POST /api/config) ou `MUSIC_ROOT` (env) — explicite ;
- *   2. le volume monté qui contient un `playlist.json` (l'app l'écrit elle-même
+ *   2. le volume où se résolvent réellement les chemins locaux de la playlist
+ *      persistée (`cache/queue.json`) — seule information fiable quand
+ *      plusieurs disques contiennent de l'audio ;
+ *   3. le volume monté qui contient un `playlist.json` (l'app l'écrit elle-même
  *      dans le dossier choisi), à condition qu'il n'y en ait qu'un ;
- *   3. sinon, l'unique volume monté dont la racine contient de l'audio.
+ *   4. sinon, l'unique volume monté dont la racine contient de l'audio.
  * Deux candidats = ambigu : on ne devine pas, la route répond « aucun dossier »
  * et l'utilisateur renseigne `MUSIC_ROOT`.
  *
@@ -76,14 +79,55 @@ function hasAudioAtRoot(dir) {
 }
 
 // Racine effective, ou null si indéterminée (aucun volume, ou plusieurs).
-function detectRoot(forced) {
+function detectRoot(forced, hintPaths) {
   if (forced && isDir(forced)) return path.resolve(forced);
+  // Priorité aux chemins réels de la playlist : quand deux volumes contiennent
+  // de l'audio, c'est le seul indice qui désigne le bon disque.
+  const hinted = rootForPaths(hintPaths || queuedLocalPaths());
+  if (hinted) return hinted;
   const mounts = mountRoots();
   const withPlaylist = mounts.filter(hasPlaylist);
   if (withPlaylist.length === 1) return path.resolve(withPlaylist[0]);
   if (withPlaylist.length > 1) return null;
   const withAudio = mounts.filter(hasAudioAtRoot);
   return withAudio.length === 1 ? path.resolve(withAudio[0]) : null;
+}
+
+// Volume où le plus de chemins se résolvent réellement (égalité : le premier
+// montage testé). Aucune supposition sur le nom du disque.
+function rootForPaths(rels, mounts) {
+  const wanted = (rels || []).filter((rel) => safeRelative(rel));
+  if (!wanted.length) return null;
+  let best = null;
+  let bestScore = 0;
+  for (const mount of (mounts || mountRoots())) {
+    let score = 0;
+    for (const rel of wanted) if (resolveFile(mount, rel)) score += 1;
+    if (score > bestScore) { bestScore = score; best = mount; }
+  }
+  return best ? path.resolve(best) : null;
+}
+
+// Chemins locaux de la playlist persistée, relus au plus toutes les 10 s :
+// ils servent uniquement de sonde pour choisir le volume.
+const QUEUE_FILE = path.join(__dirname, '..', 'cache', 'queue.json');
+let queueHint = { at: 0, paths: [] };
+
+function queuedLocalPaths(limit) {
+  if (Date.now() - queueHint.at < 10000) return queueHint.paths;
+  let paths = [];
+  try {
+    const data = JSON.parse(fs.readFileSync(QUEUE_FILE, 'utf8'));
+    const entries = Array.isArray(data) ? data : (data.entries || []);
+    paths = entries
+      .filter((entry) => entry && entry.src === 'local' && entry.path)
+      .slice(0, limit || 8)
+      .map((entry) => entry.path);
+  } catch (_) {
+    paths = [];
+  }
+  queueHint = { at: Date.now(), paths };
+  return paths;
 }
 
 // Chemin relatif valide et sûr, ou null. Aucune normalisation silencieuse :
@@ -115,5 +159,5 @@ function resolveFile(root, rel) {
 }
 
 module.exports = {
-  AUDIO_RE, mimeFor, detectRoot, mountRoots, safeRelative, resolveFile,
+  AUDIO_RE, mimeFor, detectRoot, rootForPaths, mountRoots, safeRelative, resolveFile,
 };
