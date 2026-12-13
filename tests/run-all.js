@@ -12,6 +12,7 @@ const TESTS = [
   'test_soundcloud_player.js',
   'test_soundcloud_modes.js',
   'test_audio_engine.js',
+  'test_audio_engine_voice.js',
   'test_audio_player.js',
   'test_mixer.js',
   'test_server.js',
