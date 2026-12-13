@@ -470,6 +470,18 @@
 
     DeckTransport.setNowPlaying(deck, info.id && !info.title
       ? Object.assign({}, info, { title: 'Titre indisponible' }) : info);
+    // Surligne dans la playlist la ligne qui est chargée sur cette voie.
+    if (window.QueuePanel && typeof window.QueuePanel.setNowPlaying === 'function') {
+      var kind = state.sourceKind[deck];
+      var track = null;
+      if (kind === 'local') {
+        var localPath = (player && player.lastLocalPath) || state.localQueuePaths[deck] || '';
+        if (localPath) track = { src: 'local', path: localPath };
+      } else if (videoId) {
+        track = { src: kind === 'soundcloud' ? 'sc' : 'yt', id: videoId };
+      }
+      window.QueuePanel.setNowPlaying(deck, track);
+    }
     // Synchronise le bouton "Save local" (local-save.js) avec l'état du deck
     if (window.LocalSave && typeof window.LocalSave.updateSaveButtonState === 'function') {
       window.LocalSave.updateSaveButtonState(deck, info);
@@ -2094,21 +2106,6 @@
     };
   }
 
-  function waitForPlayerPlaying(player, deck, generation) {
-    return new Promise(function (resolve, reject) {
-      var startedAt = Date.now();
-      (function poll() {
-        if (generation !== manualQueuePlayGeneration) return reject(new Error('Lecture remplacée par une autre sélection.'));
-        if (state.playbackErrors[deck]) {
-          return reject(new Error(state.playbackErrors[deck].message || 'La piste ne démarre pas.'));
-        }
-        if (player.getPlayerState() === STATE.PLAYING) return resolve(true);
-        if (Date.now() - startedAt >= 20000) return reject(new Error('La piste ne démarre pas.'));
-        window.setTimeout(poll, 60);
-      })();
-    });
-  }
-
   function fadeCrossfaderToDeck(deck, seconds, generation) {
     var target = deck === 'B' ? 1 : 0;
     var targetPercent = target * 100;
@@ -2169,8 +2166,13 @@
         var cueEnd = Number(item.cueEndAt) || 0;
         state.stopAt[deck] = cueEnd > cueStart ? cueEnd : null;
         if (state.stopAt[deck]) startStopAtWatch();
-        return Promise.resolve(player.playVideo()).then(function () {
-          return waitForPlayerPlaying(player, deck, generation);
+        // On demande la lecture sans attendre qu'elle démarre : un échec est
+        // signalé par onError (bandeau de la voie), jamais par un blocage.
+        return Promise.resolve(player.playVideo()).catch(function (err) {
+          if (generation === manualQueuePlayGeneration) {
+            showDeckError(deck, (err && err.message) || 'La piste ne démarre pas.');
+          }
+          return false;
         });
       })
       .then(function () {

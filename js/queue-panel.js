@@ -23,8 +23,9 @@
     inflight: null,
     pendingRefresh: false,
     folderOperation: null,
-    rowPlayPending: false,
     onPlayItem: null,
+    // Clé de l'entrée chargée sur chaque voie : sert à surligner sa ligne.
+    nowPlaying: { A: null, B: null },
     listeners: [],
   };
   var els = { root: null, body: null, totals: null, openBtn: null, openCount: null };
@@ -158,6 +159,50 @@
     return { text: '—', cls: 'is-queued' };
   }
 
+  // ===== Morceau chargé sur une voie (surlignage de sa ligne) =====
+
+  // Identité stable d'une entrée : le chemin relatif pour un MP3 local, l'id
+  // pour une référence distante. C'est la même clé pour la playlist et pour
+  // ce que les decks chargent, donc aucun rapprochement par titre.
+  function entryKey(src, id, path) {
+    if (src === 'local') return path ? 'local:' + path : '';
+    if (!id) return '';
+    return (src === 'sc' ? 'sc:' : 'yt:') + id;
+  }
+
+  function itemKey(item) {
+    return entryKey(item && item.src, item && item.id, item && item.path);
+  }
+
+  // Appelée par app.js à chaque changement de morceau d'une voie.
+  function setNowPlaying(deck, track) {
+    if (deck !== 'A' && deck !== 'B') return;
+    var key = track ? entryKey(track.src, track.id, track.path) : '';
+    state.nowPlaying[deck] = key ? { key: key } : null;
+    applyNowPlaying();
+  }
+
+  // Passe légère sur les lignes déjà rendues : pas de re-rendu complet (une
+  // playlist de 1 278 entrées ne doit pas être reconstruite à chaque morceau).
+  // Réutilise la teinte `.is-mixing` (morceau courant de la liste) : aucune
+  // règle CSS nouvelle. Pendant le mix, c'est `renderMixUi()` qui commande.
+  function applyNowPlaying() {
+    if (!els.body) return;
+    var M = mix();
+    var st = M && typeof M.status === 'function' ? M.status() : null;
+    if (st && st.running) return;
+    var rows = els.body.querySelectorAll('.queue-row');
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var item = state.items[Number(row.dataset.position)];
+      if (!item) continue;
+      var key = itemKey(item);
+      var onDeck = !!(key && ((state.nowPlaying.A && state.nowPlaying.A.key === key)
+        || (state.nowPlaying.B && state.nowPlaying.B.key === key)));
+      row.classList.toggle('is-mixing', onDeck);
+    }
+  }
+
   function buildRow(item, position) {
     var row = el('div', 'queue-row');
     row.dataset.index = String(item.index);
@@ -203,7 +248,6 @@
 
     var play = el('button', 'queue-play', '▶');
     play.type = 'button';
-    play.disabled = state.rowPlayPending;
     if (window.I18n) {
       window.I18n.bindAttribute(play, 'title', 'tooltips.playlist.playEntry', { track: item.title || '' });
       window.I18n.bindAttribute(play, 'aria-label', 'tooltips.playlist.playEntryAria', { track: item.title || '' });
@@ -290,6 +334,8 @@
       rows[i].classList.toggle('is-mixing', running && pos === st.index);
       rows[i].classList.toggle('is-next', running && pos === st.index + 1);
     }
+    // Mix arrêté : c'est le morceau chargé sur une voie qui est surligné.
+    applyNowPlaying();
   }
 
   // Ajout d'une entrée (bouton « Envoyer ») : doublons autorisés — une même
@@ -676,17 +722,6 @@
     });
   }
 
-  function setRowPlayPending(pending, activeButton) {
-    state.rowPlayPending = pending;
-    if (!els.body) return;
-    var buttons = els.body.querySelectorAll('.queue-play');
-    for (var i = 0; i < buttons.length; i += 1) {
-      buttons[i].disabled = pending;
-      if (pending && buttons[i] === activeButton) buttons[i].setAttribute('aria-busy', 'true');
-      else buttons[i].removeAttribute('aria-busy');
-    }
-  }
-
   function onBodyClick(event) {
     var target = event.target;
     if (!target || !target.closest) return;
@@ -694,16 +729,14 @@
     if (play && els.body.contains(play)) {
       var playIndex = Number(play.dataset.index);
       var item = state.items[playIndex];
-      if (state.rowPlayPending || !item || !Number.isInteger(playIndex) || playIndex < 0
+      if (!item || !Number.isInteger(playIndex) || playIndex < 0
         || typeof state.onPlayItem !== 'function') return;
-      setRowPlayPending(true, play);
+      // Aucun verrou : un nouveau clic remplace la piste en cours de
+      // chargement (l'application garde la dernière sélection).
       var result;
       try { result = state.onPlayItem(item); } catch (err) { result = Promise.reject(err); }
-      Promise.resolve(result).then(function () {
-        setRowPlayPending(false);
-      }, function (err) {
+      Promise.resolve(result).catch(function (err) {
         if (window.console) console.warn('queue-panel: lecture de la piste impossible — ' + (err && err.message ? err.message : err));
-        setRowPlayPending(false);
       });
       return;
     }
@@ -852,6 +885,7 @@
     },
     isOpen: isOpen,
     showFolderAssociation: showFolderAssociation,
+    setNowPlaying: setNowPlaying,
     count: function () { return state.count; },
   };
 })();

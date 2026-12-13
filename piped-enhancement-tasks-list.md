@@ -1299,7 +1299,9 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 44 | 28.8 | Durée de fade configurable + cas d'erreur | 🟢 Faible | ✅ |
 | 45 | 28.9 | Tests unitaires (mix, dossier, store) + passe navigateur | 🟡 Validation réelle | ✅ |
 | 46 | 29 | Internationalisation FR/EN : sélecteur, catalogues JSON, messages API et mini-skill d’ajout de langue — tâches détaillées dans `il8n-plan-fr-en.md` | 🟡 Transverse (interface/API) | [~] |
-| 47 | 28.10 | Lecture manuelle d'une ligne ▶ : verrou pendant la vérification, erreurs locales remontées, nom et chemin affichés, aucune invite de permission | 🟢 Interface | ✅ |
+| 47 | 28.10 | Lecture manuelle d'une ligne ▶ : sans verrou, erreurs locales remontées, racine des MP3 résolue depuis la playlist, nom et chemin affichés, aucune invite de permission | 🟢 Interface | ✅ |
+| 48 | 30 | Couverture des tests : outillage V8, attribution jsdom, orchestration `app.js`, moteur audio, serveur — détail et chiffres dans `improve-test-coveraga.md` | 🟡 Transverse (tests) | [~] |
+| 49 | 28.11 | Morceau en cours surligné dans la playlist (▶ manuel compris), sans nouveau CSS | 🟢 Interface | ✅ |
 
 ---
 
@@ -1778,9 +1780,11 @@ bloquant.
   persistée se joue donc dès ▶, **sans sélecteur ni clé USB codée en dur**.
   - `GET /api/library` → `{ configured, name }` ; `GET /api/library/file?path=rel&t=<jeton>` →
     flux avec Range (l'élément `<audio>` ne peut pas porter d'en-tête, d'où `?t` comme pour le SSE).
-  - Racine : `MUSIC_ROOT` / `limits.musicRoot` (POST `/api/config`) sinon détection parmi les volumes
-    montés (`/Volumes`, `/media`, `/run/media`, `/mnt`) — un seul volume contenant un `playlist.json`,
-    sinon un seul volume avec de l'audio à sa racine ; **deux candidats = refus** (aucune supposition).
+  - Racine : `MUSIC_ROOT` / `limits.musicRoot` (POST `/api/config`) sinon le volume où se résolvent
+    réellement les chemins locaux de la playlist persistée (`cache/queue.json`, relu au plus toutes
+    les 10 s — c'est le seul indice fiable quand plusieurs disques contiennent de l'audio), sinon un
+    seul volume contenant un `playlist.json`, sinon un seul volume avec de l'audio à sa racine ;
+    **deux candidats = refus** (aucune supposition, aucun nom de volume codé en dur).
   - Sécurité : chemin relatif obligatoire (ni absolu ni `..`), extensions audio seules, `realpath` pour
     qu'un lien symbolique ne sorte pas de la racine. Tests : `tests/test_library.js` (20 assertions).
   - Le mix essaie le handle navigateur s'il existe, sinon l'URL du serveur. `folderMissing` n'est vrai
@@ -1795,12 +1799,13 @@ liste. `path=../etc/passwd` et `path=notes.txt` → 404, `01 - Intro.mp3` → 20
 ### 28.10 Lecture manuelle d'une ligne ▶ [x]
 
 - [x] Le triangle ▶ d'une ligne lit la piste sur la voie libre (fondu, puis reprise du mix) et **ne
-      dépile pas** l'entrée. Tous les ▶ de la popup sont verrouillés jusqu'à la fin du changement de
-      piste : un second clic pendant la vérification ne remplace pas le morceau en cours.
+      dépile pas** l'entrée. **Aucun verrou** : les ▶ restent cliquables pendant un chargement et un
+      second clic remplace la piste en cours (l'application garde la dernière sélection). Le
+      `waitForPlayerPlaying` de 20 s et le `rowPlayPending` global ont été retirés : une piste qui ne
+      démarre pas s'affiche dans le bandeau de la voie (`onError`), elle ne gèle plus la popup.
 - [x] Entrée locale : le chemin est vérifié (`HEAD /api/library/file`) avant chargement. Un 404 donne
       « Fichier absent de MUSIC_DIVx. Associez le dossier de la playlist. » et rend visible
-      **📂 Associer le dossier** ; une erreur du lecteur (`onError`) interrompt immédiatement l'attente
-      de lecture au lieu de laisser courir le délai de 20 s.
+      **📂 Associer le dossier** ; une erreur du lecteur (`onError`) s'affiche sur-le-champ.
 - [x] Playlist construite depuis un dossier : la liste est relue après les POST et comparée avant
       d'annoncer la synchronisation ; sinon la liste locale reste affichée avec
       `playlist.folderServerFailed`.
@@ -1811,10 +1816,32 @@ liste. `path=../etc/passwd` et `path=notes.txt` → 404, `01 - Intro.mp3` → 20
 - [x] **Aucune invite de permission** : `FolderLibrary.ensureAccess({ allowPrompt: false })` est
       utilisé quand `MusicLibrary` sert déjà les fichiers (lecture d'une ligne et démarrage du mix),
       pour ne plus déclencher « Voir et modifier les fichiers » sur le dossier associé.
-- [x] Tests : `test_queue_row_play.js` (verrou, erreur locale remontée, association visible),
-      `test_queue_panel.js` (verrou global, readback en échec), `test_audio_player.js` (nom + chemin,
+- [x] **Racine des MP3 résolue depuis la playlist** : `detectRoot()` interroge d'abord `rootForPaths()`,
+      qui note chaque volume monté sur le nombre de chemins de `cache/queue.json` réellement résolus
+      (`resolveFile`, donc `realpath` compris) et retient le meilleur. Quand deux disques contiennent de
+      l'audio, le nom du volume ne dit plus rien : c'est la playlist qui désigne la racine. Aucun nom de
+      volume codé en dur, refus inchangé si aucun chemin ne se résout.
+- [x] Tests : `test_queue_row_play.js` (erreur locale remontée, association visible),
+      `test_queue_panel.js` (aucun verrou : les ▶ restent cliquables et un second clic remplace la
+      piste, readback en échec), `test_audio_player.js` (nom + chemin,
       pas de chemin périmé), `test_folder_library.js` (zéro `requestPermission` sans backend).
-- [x] `npm run check:syntax` (99/99), `npm test` (29/29), `npm run i18n:check`.
+- [x] `npm run check:syntax` (100/100), `npm test` (29/29), `npm run i18n:check`.
+
+### 28.11 Morceau en cours surligné dans la playlist [x]
+
+- [x] `QueuePanel.setNowPlaying(deck, track)` : `app.js` l'appelle depuis `updateNowPlaying`, donc la
+      ligne est surlignée aussi bien après un ▶ manuel qu'au démarrage du mix ou au chargement d'un deck.
+      L'identité est le **chemin relatif** pour un MP3 local, l'`id` pour une référence `yt`/`sc` — jamais
+      le titre, qui peut être dupliqué.
+- [x] **Aucun CSS nouveau** : la ligne reprend la teinte existante `.queue-row.is-mixing` (bordure de
+      voie) ; le badge `.queue-now` a été écarté. Pendant le mix, c'est toujours `renderMixUi()` qui
+      commande `is-mixing`/`is-next` (le préchargement de la piste suivante ne doit pas être surligné).
+- [x] Mise à jour sans re-rendu : `applyNowPlaying()` ne parcourt que les `.queue-row` déjà rendues
+      (une playlist de 1 273 entrées n'est pas reconstruite à chaque morceau) et n'agit que si le mix
+      est arrêté.
+- [x] Tests : `test_queue_panel.js` — surlignage d'une ligne par voie, absence de surlignage des autres
+      lignes, retrait quand la voie est vidée.
+- [x] `npm run check:syntax` (100/100), `npm test` (29/29).
 
 ### Hors v1
 
@@ -1845,6 +1872,26 @@ Le découpage exécutable, les décisions, les validations et le mini-skill d’
 
 - [~] En cours : tooltips FR/EN, modal Paramètres et alerte de repli terminés; decks/recherche et boutons de la fenêtre Playlist (dont démarrer/arrêter le mix et tooltips) sont localisés/testés. Voir `il8n-plan-fr-en.md` pour le détail.
 - [ ] Reste : libellés/tooltips UI fixes non traduits, messages d’erreur applicatifs et messages API en anglais, mini-skill/validateur d’ajout de langue et régression manuelle FR/EN. Exclure les résultats, métadonnées et textes construits à partir de données dynamiques avant de passer la phase 46 à [x].
+
+---
+
+## 30. Couverture des tests
+
+L'état mesuré, les zones non couvertes nommées et les phases de travail sont centralisés dans
+[`improve-test-coveraga.md`](improve-test-coveraga.md). Ce fichier est la référence de ce chantier ;
+ne pas dupliquer ici ses chiffres ni ses checklists.
+
+- [x] Phase 1 terminée : `tests/coverage.js` + `npm run cov` (`.cov/` ignoré). Mesure de référence
+      **72,4 %** sur 60 fichiers (11 889/16 424 lignes), reproductible ; `npm test` 29/29 et
+      `npm run check:syntax` 100/100.
+- [ ] À faire : combler les 5 modules jamais chargés (1 002 lignes, dont `js/bpm-detector.js` 520),
+      puis `js/scratch.js` 25,7 %, `server/extract.js` 26,7 %, `js/local-load.js` 26,7 %,
+      `js/audio-engine.js` 66,7 % (voix-off, `rampCrossfade`, scratch) et le reste de `js/app.js`
+      66,6 % (`renderBar`, statuts, `setBeatLoop`). Voir `improve-test-coveraga.md`.
+- [ ] Reste : helper `tests/lib/load-script.js` (facultatif : l'attribution par longueur suffit déjà),
+      tri des 11 fichiers de `tests/` qui ne sont pas dans `tests/run-all.js`, seuil anti-régression.
+      Ne pas promettre de couverture pour ce qui se vérifie seulement en navigateur (audio réel,
+      décodage MP3, permissions de dossier).
 
 ---
 

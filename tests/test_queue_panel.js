@@ -212,6 +212,17 @@ async function waitFor(predicate, label) {
   ok(playedItems[0].title === 'Alpha' && win.QueuePanel.count() === 3,
     'la piste joue via callback et reste dans la playlist');
 
+  // --- Morceau chargé sur une voie : ligne surlignée --------------------
+  win.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'vid00000000' });
+  ok(first.classList.contains('is-mixing'), 'la ligne chargée sur une voie est surlignée');
+  win.QueuePanel.setNowPlaying('B', { src: 'sc', id: 'vid00000002' });
+  ok(rows[2].classList.contains('is-mixing') && rows[1].classList.contains('is-mixing') === false,
+    'chaque voie surligne sa propre ligne');
+  win.QueuePanel.setNowPlaying('A', null);
+  win.QueuePanel.setNowPlaying('B', null);
+  ok(!first.classList.contains('is-mixing') && !rows[2].classList.contains('is-mixing'),
+    'surlignage retiré quand la voie est vidée');
+
   // --- Retrait de la 2e ligne (index 1) --------------------------------
   const getsBefore = calls.get;
   rows[1].querySelector('.queue-del').click();
@@ -497,11 +508,14 @@ async function waitFor(predicate, label) {
 
   dom.window.close();
 
-  // --- Verrou global des boutons play pendant un changement de piste ------
+  // --- Aucun verrou : un nouveau clic remplace la piste en cours ----------
+  // Le playing n'est plus attendu (waitForPlayerPlaying supprimé) : les
+  // boutons restent cliquables pendant un chargement, et le second clic
+  // remplace la sélection. Un échec est signalé par le bandeau de la voie.
   const lockDom = makeDom();
   const lockWin = lockDom.win;
   let playCalls = 0;
-  let finishPlay = null;
+  const finishPlay = [];
   lockWin.LocalAPI = {
     available: () => true,
     fetch: () => Promise.resolve({
@@ -522,20 +536,20 @@ async function waitFor(predicate, label) {
   lockWin.QueuePanel.init({
     onPlayItem() {
       playCalls += 1;
-      return new Promise((resolve) => { finishPlay = resolve; });
+      return new Promise((resolve) => { finishPlay.push(resolve); });
     },
   });
   lockWin.QueuePanel.open();
   await waitFor(() => lockWin.document.querySelectorAll('.queue-play').length === 2, 'fixture isolé prêt');
   const lockButtons = lockWin.document.querySelectorAll('.queue-play');
   lockButtons[0].click();
-  ok([...lockWin.document.querySelectorAll('.queue-play')].every((button) => button.disabled),
-    'toutes les lignes sont verrouillées pendant la vérification');
+  await waitFor(() => playCalls === 1, 'première piste demandée');
+  ok([...lockWin.document.querySelectorAll('.queue-play')].every((button) => !button.disabled),
+    'les lignes restent cliquables pendant le chargement');
   lockButtons[1].click();
-  ok(playCalls === 1, 'un second morceau ne remplace pas le premier pendant la vérification');
-  finishPlay(true);
-  await waitFor(() => [...lockWin.document.querySelectorAll('.queue-play')].every((button) => !button.disabled),
-    'les lignes sont réactivées après la lecture');
+  await waitFor(() => playCalls === 2, 'un second clic remplace la piste en cours de chargement');
+  ok(!lockButtons[1].hasAttribute('aria-busy'), 'aucun état occupé posé sur la ligne cliquée');
+  finishPlay.forEach((resolve) => resolve(true));
   lockWin.QueuePanel.close();
   lockDom.dom.window.close();
 
