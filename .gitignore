@@ -26,6 +26,9 @@ build/
 # Cache audio extrait par le serveur local (yt-dlp -x)
 cache/
 
+# Dumps de couverture V8 (npm run cov)
+.cov/
+
 # Sauvegardes
 *.bak
 *.tmp

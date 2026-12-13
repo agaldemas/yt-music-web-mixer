@@ -8,6 +8,7 @@
   "scripts": {
     "start": "node server/server.js",
     "test": "node tests/run-all.js",
+    "cov": "node tests/coverage.js --run",
     "test:network": "node tests/run-network.js",
     "check:syntax": "node tests/check-syntax.js",
     "i18n:build:file": "node scripts/generate-i18n-file-resources.js",
