@@ -1139,7 +1139,6 @@ function makeDistortionCurve(amount) {
       micDistortion.curve = makeDistortionCurve(voiceDistortionAmount);
       micDistortion.oversample = '2x';
       micDistortion.connect(micPitch);
-      applyVoiceDistortion(voiceDistortionAmount);
     }
 
     micSource = ctx.createMediaStreamSource(micStream);
