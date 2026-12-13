@@ -94,7 +94,7 @@ async function waitFor(predicate, label) {
     makeEntry(1, { status: 'downloading', progress: { percent: 37 }, title: 'Beta', uploader: 'Chaîne B' }),
     makeEntry(2, { src: 'sc', duration: 0, thumbnailUrl: '', title: 'Gamma', uploader: 'Chaîne C', cueAt: 0 }),
   ];
-  const calls = { get: 0, del: [], post: [] };
+  const calls = { get: 0, del: [], post: [], failReadbackAfterPost: false, failNextGet: false };
   const { dom, win } = makeDom();
   const playedItems = [];
 
@@ -110,6 +110,10 @@ async function waitFor(predicate, label) {
       }
       for (const item of body.items) entries.push(Object.assign({}, item, { cached: false, status: 'queued' }));
       entries = entries.map((entry, i) => Object.assign({}, entry, { index: i }));
+      if (calls.failReadbackAfterPost) {
+        calls.failReadbackAfterPost = false;
+        calls.failNextGet = true;
+      }
       return Promise.resolve({ ok: true, status: 201, json: () => Promise.resolve({ ok: true, added: body.items.length, count: entries.length }) });
     }
     if (method === 'DELETE') {
@@ -129,6 +133,10 @@ async function waitFor(predicate, label) {
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, removed: {}, count: entries.length }) });
     }
     calls.get += 1;
+    if (calls.failNextGet) {
+      calls.failNextGet = false;
+      return Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({ error: 'verification unavailable' }) });
+    }
     // Copie : une vraie réponse HTTP ne partage pas le tableau du serveur.
     const snapshot = entries.map((entry) => Object.assign({}, entry));
     const body = {
@@ -413,6 +421,21 @@ async function waitFor(predicate, label) {
   ok(win.QueuePanel.count() === 0 && entries.length === 0 && calls.post.length === emptyPosts,
     'playlist JSON vide vide aussi la playlist serveur');
 
+  // --- Lecture serveur indisponible après POST : garder la liste locale ----
+  win.QueuePanel.close();
+  folderLib.readPlaylist = () => Promise.resolve(null);
+  folderLib.scan = () => Promise.resolve([
+    { path: 'Retry/01.mp3', name: '01.mp3', size: 100, file: { name: '01.mp3' } },
+    { path: 'Retry/02.mp3', name: '02.mp3', size: 200, file: { name: '02.mp3' } },
+  ]);
+  const readbackAlerts = folderState.alerts.length;
+  calls.failReadbackAfterPost = true;
+  win.document.getElementById('queue-folder-json').click();
+  await waitFor(() => folderState.alerts.length === readbackAlerts + 1, 'échec du readback indiqué');
+  ok(folderState.alerts[readbackAlerts] === 'playlist.folderServerFailed', 'readback en échec n’annonce pas de succès');
+  ok(win.QueuePanel.items().map((item) => item.path).join('|') === 'Retry/01.mp3|Retry/02.mp3',
+    'la playlist construite reste visible/localement disponible malgré le GET de vérification en échec');
+
   const postsInvalid = calls.post.length;
   const res = await win.QueuePanel.importJson('{ pas du json');
   ok(res === null && calls.post.length === postsInvalid, 'JSON illisible ignoré sans requête');
@@ -473,6 +496,48 @@ async function waitFor(predicate, label) {
   win.QueuePanel.close();
 
   dom.window.close();
+
+  // --- Verrou global des boutons play pendant un changement de piste ------
+  const lockDom = makeDom();
+  const lockWin = lockDom.win;
+  let playCalls = 0;
+  let finishPlay = null;
+  lockWin.LocalAPI = {
+    available: () => true,
+    fetch: () => Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve({
+        count: 2,
+        totals: { durationSec: 400 },
+        items: [makeEntry(0), makeEntry(1)],
+      }),
+    }),
+  };
+  lockWin.I18n = {
+    t: (key) => key,
+    bindText(node, key) { node.textContent = key; },
+    bindAttribute(node, attr, key) { node.setAttribute(attr, key); },
+  };
+  lockWin.PlaylistMix = { init() {}, status() { return { running: false }; }, isRunning() { return false; } };
+  lockWin.QueuePanel.init({
+    onPlayItem() {
+      playCalls += 1;
+      return new Promise((resolve) => { finishPlay = resolve; });
+    },
+  });
+  lockWin.QueuePanel.open();
+  await waitFor(() => lockWin.document.querySelectorAll('.queue-play').length === 2, 'fixture isolé prêt');
+  const lockButtons = lockWin.document.querySelectorAll('.queue-play');
+  lockButtons[0].click();
+  ok([...lockWin.document.querySelectorAll('.queue-play')].every((button) => button.disabled),
+    'toutes les lignes sont verrouillées pendant la vérification');
+  lockButtons[1].click();
+  ok(playCalls === 1, 'un second morceau ne remplace pas le premier pendant la vérification');
+  finishPlay(true);
+  await waitFor(() => [...lockWin.document.querySelectorAll('.queue-play')].every((button) => !button.disabled),
+    'les lignes sont réactivées après la lecture');
+  lockWin.QueuePanel.close();
+  lockDom.dom.window.close();
 
   if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }
   console.log('Popup file d’attente : toutes les assertions passent.');

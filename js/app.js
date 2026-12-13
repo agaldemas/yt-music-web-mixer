@@ -61,6 +61,7 @@
     // Cue de fin programmé par une entrée de playlist : la voie se met en
     // pause dès que currentTime l'atteint (null = aucune borne).
     stopAt: { A: null, B: null },
+    playbackErrors: { A: null, B: null },
   };
 
   const decks = ['A', 'B'];
@@ -802,6 +803,7 @@
       onReady: function () {
         if (epoch !== playerEpoch[deck]) return;
         state.ready[deck] = true;
+        state.playbackErrors[deck] = null;
         state.backendMode[deck] = backend;
         state.playerType[deck] = state.backendMode[deck];
         const player = state.players[deck];
@@ -874,6 +876,7 @@
       },
       onError: function (err) {
         if (epoch !== playerEpoch[deck]) return;
+        state.playbackErrors[deck] = err || new Error('Erreur de lecture.');
         // En mode Piped, une erreur de lecture non récupérable (URL expirée,
         // instances down, CORS) dégrade le mixage : on propose le fallback
         // global vers IFrame (jamais de mode hybride laissé en place).
@@ -2033,7 +2036,17 @@
       }
       if (ML && ML.available() && window.YTMixerApp && typeof window.YTMixerApp.loadLocalUrl === 'function') {
         return ML.playableUrl(item.path).then(function (url) {
-          return window.YTMixerApp.loadLocalUrl(deck, url, String(item.path || '').split('/').pop());
+          return window.LocalAPI.fetch(url, { method: 'HEAD' }).then(function (res) {
+            if (!res.ok) {
+              var name = ML.folderName && ML.folderName();
+              var err = new Error(res.status === 404
+                ? 'Fichier absent de ' + (name || 'la bibliothèque locale') + '. Associez le dossier de la playlist.'
+                : 'Vérification du fichier local impossible (HTTP ' + res.status + ').');
+              if (res.status === 404) err.code = 'library-no-file';
+              throw err;
+            }
+            return window.YTMixerApp.loadLocalUrl(deck, url, String(item.path || '').split('/').pop());
+          });
         }).then(function () {
           var player = state.players[deck];
           if (player && player.pauseVideo) player.pauseVideo();
@@ -2074,11 +2087,14 @@
     };
   }
 
-  function waitForPlayerPlaying(player, generation) {
+  function waitForPlayerPlaying(player, deck, generation) {
     return new Promise(function (resolve, reject) {
       var startedAt = Date.now();
       (function poll() {
         if (generation !== manualQueuePlayGeneration) return reject(new Error('Lecture remplacée par une autre sélection.'));
+        if (state.playbackErrors[deck]) {
+          return reject(new Error(state.playbackErrors[deck].message || 'La piste ne démarre pas.'));
+        }
         if (player.getPlayerState() === STATE.PLAYING) return resolve(true);
         if (Date.now() - startedAt >= 20000) return reject(new Error('La piste ne démarre pas.'));
         window.setTimeout(poll, 60);
@@ -2135,6 +2151,7 @@
     }
 
     state.stopAt[deck] = null;
+    state.playbackErrors[deck] = null;
     return Promise.resolve(unlock)
       .then(function () { return loadQueueItemOnDeck(deck, item); })
       .then(function (loaded) {
@@ -2146,7 +2163,7 @@
         state.stopAt[deck] = cueEnd > cueStart ? cueEnd : null;
         if (state.stopAt[deck]) startStopAtWatch();
         return Promise.resolve(player.playVideo()).then(function () {
-          return waitForPlayerPlaying(player, generation);
+          return waitForPlayerPlaying(player, deck, generation);
         });
       })
       .then(function () {
@@ -2170,6 +2187,11 @@
       .catch(function (err) {
         if (generation === manualQueuePlayGeneration) {
           showDeckError(deck, (err && err.message) || 'Impossible de lire cette piste de la playlist.');
+          var FL = window.FolderLibrary;
+          if (item.src === 'local' && !(FL && typeof FL.hasFolder === 'function' && FL.hasFolder())
+            && window.QueuePanel && typeof window.QueuePanel.showFolderAssociation === 'function') {
+            window.QueuePanel.showFolderAssociation();
+          }
         }
         throw err;
       });

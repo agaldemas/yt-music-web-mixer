@@ -7,7 +7,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..');
-const calls = { loads: [], plays: [], pauses: [], ramps: [], crossfades: [], resumes: [], takes: 0 };
+const calls = { loads: [], plays: [], pauses: [], ramps: [], crossfades: [], resumes: [], takes: 0, folderAssociation: 0, localProbes: 0, serverLoads: 0 };
 const win = {
   YT_CONFIG: { PLAYER_MODE_DEFAULT: 'piped', STORAGE_KEYS: {} },
   YTWrapper: { STATE: { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 } },
@@ -54,7 +54,11 @@ win.FolderLibrary = {
   resolve(filePath) { return Promise.resolve({ name: filePath.split('/').pop(), size: 1 }); },
 };
 win.MusicLibrary = { available() { return false; } };
-win.QueuePanel = { count() { return 2; }, take() { calls.takes += 1; } };
+win.QueuePanel = {
+  count() { return 2; },
+  take() { calls.takes += 1; },
+  showFolderAssociation() { calls.folderAssociation += 1; },
+};
 win.PlaylistMix = {
   status() { return { running: true, deck: 'B', fading: false, fadeSec: 0.01 }; },
   takeover() { calls.takes += 1; return { from: 'B', to: 'A', fading: false, fadeSec: 0.01, resumeAutoMix: true }; },
@@ -92,7 +96,24 @@ win.YTMixerApp.loadQueuedLocalFile = function (deck, file, filePath, cueAt) {
   assert.deepStrictEqual(calls.ramps[0], { value: 1, seconds: 0.01 });
   assert.strictEqual(calls.pauses.includes('A'), true);
 
-  console.log('Playlist row play: active deck selection, playback, crossfade, and no dequeue verified.');
+  state.players.A.status = 2;
+  state.players.B.status = 2;
+  win.FolderLibrary.resolve = () => Promise.resolve(null);
+  win.MusicLibrary.available = () => true;
+  win.MusicLibrary.folderName = () => 'MUSIC_DIV2';
+  win.MusicLibrary.playableUrl = () => Promise.resolve('/api/library/file?path=missing.mp3');
+  win.LocalAPI = {
+    fetch() { calls.localProbes += 1; return Promise.resolve({ ok: false, status: 404 }); },
+  };
+  win.YTMixerApp.loadLocalUrl = () => { calls.serverLoads += 1; return Promise.resolve(true); };
+  let localError = '';
+  try { await win.YTMixerApp.playQueueItem(row); } catch (error) { localError = error.message; }
+  assert.strictEqual(localError, 'Fichier absent de MUSIC_DIV2. Associez le dossier de la playlist.');
+  assert.strictEqual(calls.localProbes, 1, 'le chemin du serveur est testé une fois avant lecture locale');
+  assert.strictEqual(calls.serverLoads, 0, 'ne pas charger un flux local déjà introuvable');
+  assert.strictEqual(calls.folderAssociation, 1, 'échec du chemin serveur local révèle l’association de dossier');
+
+  console.log('Playlist row play: deck selection, crossfade, automatic resume, and local-file fallback verified.');
 })().catch((error) => {
   console.error(error);
   process.exitCode = 1;

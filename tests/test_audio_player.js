@@ -84,6 +84,12 @@ const AP=window.AudioPlayer;
  await new Promise(resolve => setImmediate(resolve));
  assert('le PCM déjà décodé est transmis au transport B', waveforms.B?.duration === 100 && waveforms.A === null);
 
+ const pUrlLocal = AP.createAudioPlayer('C', { onError: (err) => errors.push(err) });
+ await pUrlLocal.loadLocalFile('/api/library/file?path=missing');
+ pUrlLocal._getAudioElement()._triggerError(4);
+ await new Promise(resolve => setImmediate(resolve));
+ assert('une URL de MP3 locale introuvable remonte comme erreur de lecture', errors.some(e => e.code === 'local-file'));
+
  let resolveOldDecode;
  window.AudioEngine.loadDeckBufferFromBlob = () => new Promise(resolve => { resolveOldDecode = resolve; });
  await pLocal.loadLocalFile(localMockFile);

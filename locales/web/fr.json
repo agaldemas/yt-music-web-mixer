@@ -210,7 +210,7 @@
     "folderJsonFailed": "playlist.json présent, mais impossible de le charger.",
     "folderTracksReplaced": "Playlist remplacée : {{count}} morceaux du dossier.",
     "folderNoAudio": "Aucun morceau audio trouvé dans ce dossier.",
-    "folderServerFailed": "Playlist créée dans le navigateur, mais impossible de mettre à jour le serveur.",
+    "folderServerFailed": "Playlist créée localement, mais la synchronisation du serveur n'a pas pu être confirmée ; la liste locale est conservée.",
     "folderOperationFailed": "Impossible de lire le dossier sélectionné.",
     "saveJson": "Sauvegarder",
     "loadJson": "Charger",

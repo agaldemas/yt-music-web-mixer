@@ -23,6 +23,7 @@
     inflight: null,
     pendingRefresh: false,
     folderOperation: null,
+    rowPlayPending: false,
     onPlayItem: null,
     listeners: [],
   };
@@ -99,6 +100,13 @@
     if (state.open) render();
   }
 
+  function fetchQueueData() {
+    return api().fetch('/api/queue', { cache: 'no-store' }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    });
+  }
+
   function refresh() {
     if (state.ephemeral) return Promise.resolve();
     if (!available()) {
@@ -112,11 +120,7 @@
       return state.inflight || Promise.resolve();
     }
     state.loading = true;
-    state.inflight = api().fetch('/api/queue', { cache: 'no-store' })
-      .then(function (res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        return res.json();
-      })
+    state.inflight = fetchQueueData()
       .then(apply)
       .catch(function (err) {
         setError('Lecture de la playlist impossible : ' + (err && err.message ? err.message : 'erreur réseau'));
@@ -199,6 +203,7 @@
 
     var play = el('button', 'queue-play', '▶');
     play.type = 'button';
+    play.disabled = state.rowPlayPending;
     if (window.I18n) {
       window.I18n.bindAttribute(play, 'title', 'tooltips.playlist.playEntry', { track: item.title || '' });
       window.I18n.bindAttribute(play, 'aria-label', 'tooltips.playlist.playEntryAria', { track: item.title || '' });
@@ -527,6 +532,15 @@
     return batches;
   }
 
+  function persistedItemsMatch(data, items) {
+    if (!data || Number(data.count) !== items.length || !Array.isArray(data.items)
+      || data.items.length !== items.length) return false;
+    for (var i = 0; i < items.length; i += 1) {
+      if (!data.items[i] || JSON.stringify(exportRow(data.items[i])) !== JSON.stringify(exportRow(items[i]))) return false;
+    }
+    return true;
+  }
+
   function persistFolderItems(items, allowDuplicates) {
     if (!available()) return Promise.resolve(null);
     var batches;
@@ -545,8 +559,12 @@
         }, Promise.resolve());
       })
       .then(function () {
-        state.ephemeral = false;
-        return refresh().then(function () { return { ok: true, count: items.length }; });
+        return fetchQueueData().then(function (data) {
+          if (!persistedItemsMatch(data, items)) throw new Error('playlist-verification-failed');
+          state.ephemeral = false;
+          apply(data);
+          return { ok: true, count: items.length };
+        });
       })
       .catch(function (err) {
         if (window.console) console.warn('queue-panel: playlist locale non synchronisée — ' + (err && err.message ? err.message : err));
@@ -658,6 +676,17 @@
     });
   }
 
+  function setRowPlayPending(pending, activeButton) {
+    state.rowPlayPending = pending;
+    if (!els.body) return;
+    var buttons = els.body.querySelectorAll('.queue-play');
+    for (var i = 0; i < buttons.length; i += 1) {
+      buttons[i].disabled = pending;
+      if (pending && buttons[i] === activeButton) buttons[i].setAttribute('aria-busy', 'true');
+      else buttons[i].removeAttribute('aria-busy');
+    }
+  }
+
   function onBodyClick(event) {
     var target = event.target;
     if (!target || !target.closest) return;
@@ -665,18 +694,16 @@
     if (play && els.body.contains(play)) {
       var playIndex = Number(play.dataset.index);
       var item = state.items[playIndex];
-      if (!item || !Number.isInteger(playIndex) || playIndex < 0 || typeof state.onPlayItem !== 'function') return;
-      play.disabled = true;
-      play.setAttribute('aria-busy', 'true');
+      if (state.rowPlayPending || !item || !Number.isInteger(playIndex) || playIndex < 0
+        || typeof state.onPlayItem !== 'function') return;
+      setRowPlayPending(true, play);
       var result;
       try { result = state.onPlayItem(item); } catch (err) { result = Promise.reject(err); }
       Promise.resolve(result).then(function () {
-        play.disabled = false;
-        play.removeAttribute('aria-busy');
-      }).catch(function (err) {
+        setRowPlayPending(false);
+      }, function (err) {
         if (window.console) console.warn('queue-panel: lecture de la piste impossible — ' + (err && err.message ? err.message : err));
-        play.disabled = false;
-        play.removeAttribute('aria-busy');
+        setRowPlayPending(false);
       });
       return;
     }
@@ -713,6 +740,10 @@
     state.open = false;
     els.root.hidden = true;
     stopTimer();
+  }
+
+  function showFolderAssociation() {
+    if (els.folderLink) els.folderLink.hidden = false;
   }
 
   function isOpen() { return state.open; }
@@ -820,6 +851,7 @@
       return state.items.map(function (item) { return Object.assign({}, item); });
     },
     isOpen: isOpen,
+    showFolderAssociation: showFolderAssociation,
     count: function () { return state.count; },
   };
 })();

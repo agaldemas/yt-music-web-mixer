@@ -210,7 +210,7 @@
     "folderJsonFailed": "playlist.json was found but could not be loaded.",
     "folderTracksReplaced": "Playlist replaced: {{count}} tracks from the folder.",
     "folderNoAudio": "No audio tracks found in this folder.",
-    "folderServerFailed": "Playlist created in the browser, but the server could not be updated.",
+    "folderServerFailed": "Playlist built locally, but server sync could not be confirmed; the local list is kept.",
     "folderOperationFailed": "Could not read the selected folder.",
     "saveJson": "Save",
     "loadJson": "Load",

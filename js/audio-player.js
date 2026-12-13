@@ -265,14 +265,20 @@
 
     function reportLoadError(err) {
       if (err && err.name === 'AbortError') return;
-      const message = state.sourceKind === 'soundcloud'
-        ? (err && err.message) || 'Erreur de lecture SoundCloud.'
-        : PipedStreams.classifyError(err).message || (err && err.message) || 'Erreur du mode DJ.';
+      const message = state.sourceKind === 'local'
+        ? (err && err.message) || 'Fichier audio local introuvable ou illisible.'
+        : state.sourceKind === 'soundcloud'
+          ? (err && err.message) || 'Erreur de lecture SoundCloud.'
+          : PipedStreams.classifyError(err).message || (err && err.message) || 'Erreur du mode DJ.';
       if (window.DeckTransport && typeof window.DeckTransport.setDownloadError === 'function') {
         window.DeckTransport.setDownloadError(deckId, message);
       }
       try {
-        onError({ code: state.sourceKind === 'soundcloud' ? (err && err.code) || 'sc-audio' : 0, message: message, originalEvent: err });
+        onError({
+          code: state.sourceKind === 'local' ? 'local-file' : state.sourceKind === 'soundcloud' ? (err && err.code) || 'sc-audio' : 0,
+          message: message,
+          originalEvent: err,
+        });
       } catch (_) {}
     }
 
@@ -464,6 +470,11 @@
       if (!audio.error) return;
       if (state.sourceKind === 'soundcloud') {
         reportLoadError(new Error('Le fichier audio SoundCloud est illisible.'));
+        return;
+      }
+      if (state.sourceKind === 'local') {
+        state.pendingPlay = false;
+        reportLoadError(new Error('Fichier local introuvable ou illisible. Vérifiez le dossier associé ou MUSIC_ROOT.'));
         return;
       }
       if (state.sourceKind !== 'youtube') return;
