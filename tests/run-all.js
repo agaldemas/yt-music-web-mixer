@@ -34,6 +34,11 @@ const TESTS = [
   'test_folder_library.js',
   'test_library.js',
   'test_playlist_mix.js',
+  'test_bpm_detector.js',
+  'test_local_api.js',
+  'test_music_library.js',
+  'test_deck_messages.js',
+  'test_visualizer.js',
 ];
 let failed = 0;
 for (const file of TESTS) {
