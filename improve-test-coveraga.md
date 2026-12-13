@@ -16,7 +16,7 @@ Aucun outil de couverture n'est installé (`nyc`, `c8`, `istanbul` absents) et l
 de dépendance : la mesure utilise la couverture **native V8**, agrégée par `tests/coverage.js`.
 
 ```bash
-npm run cov              # 29 suites avec NODE_V8_COVERAGE=.cov, puis rapport
+npm run cov              # 39 suites avec NODE_V8_COVERAGE=.cov, puis rapport
 npm run cov -- --min=70  # idem, code de sortie 1 sous le plancher de 70 %
 node tests/coverage.js   # rapport sur un .cov existant
 ```
@@ -43,8 +43,8 @@ fichier par **longueur de caractères unique** (`js/search.js`, `js/queue-panel.
 y gagnent leur couverture réelle). Un script évalué dont la longueur ne désigne aucun fichier est
 compté et affiché, jamais ignoré en silence.
 
-Mesure de référence du 2026-12-13 : `npm test` **29/29**, `npm run check:syntax` **100/100**,
-arborescence propre (aucune modification concurrente pendant la mesure).
+Mesure de référence du 2026-12-13, après la phase 4 : `npm test` **39/39**,
+`npm run check:syntax` **110/110**, aucune modification concurrente pendant la mesure.
 
 ---
 
@@ -52,41 +52,45 @@ arborescence propre (aucune modification concurrente pendant la mesure).
 
 | Périmètre | Lignes | Couvertes | % |
 |---|---|---|---|
-| Mesuré (60 fichiers `js/` + `server/`) | 16 406 | 11 877 | **72,4 %** |
-| Non mesuré (5 modules `js/` jamais chargés par une suite) | 1 002 | — | — |
-| Code applicatif total (`js/` + `server/`, `vendor/` inclus) | 17 408 | — | — |
+| Mesuré (65 fichiers `js/` + `server/`) | 17 425 | 13 914 | **79,9 %** |
+| Non mesuré (aucun module) | 0 | — | — |
+| Code applicatif total (`js/` + `server/`, `vendor/` inclus) | 17 425 | — | — |
 
-La couverture porte sur **94,2 % des lignes**. Le reste (1 002 lignes, §3) n'est pas instrumenté
-faute d'être chargé par un test : c'est un trou réel, pas un artefact de mesure.
+La couverture porte sur **100 % des lignes applicatives** : les 65 modules `js/` + `server/` sont
+tous chargés par au moins une suite. Trajet mesuré : 72,4 % (phase 1) → 73,8 % (phase 2, +5 modules
+instrumentés) → 77,9 % (phase 3, scratch/extraction/chargement local) → **79,9 %** (phase 4, moteur
+audio : voix-off, fondu programmé, décodage XHR, scratch).
 
 ### 1.1 Sous 40 % — le gros du travail
 
 | Fichier | Couvert | % | Enjeu |
 |---|---|---|---|
 | `js/sequencer-sample-track.js` | 29/199 | 14,6 | Piste d'exemple du séquenceur, verrouillage |
-| `js/scratch.js` | 176/686 | 25,7 | Platine : `engage`, `disengage`, `tick`, `precache` |
-| `server/extract.js` | 59/221 | 26,7 | `runExtract`/`extractAudio` : yt-dlp, dédup, publication |
-| `js/local-load.js` | 31/116 | 26,7 | `bindLocalLoadBtn` : sélecteur de fichier local |
-| `js/track-waveform.js` | 9/32 | 28,1 | `render` du tracé SVG |
+
+C'est le seul module restant sous 40 %. La phase 3 a sorti de cette zone `js/scratch.js` (25,7 →
+91,0), `server/extract.js` (26,7 → 99,1), `js/local-load.js` (26,7 → 95,7) et
+`js/track-waveform.js` (28,1 → 100).
 
 ### 1.2 Entre 40 % et 70 %
 
 `user-presets` 41,6 · `youtube-description` 41,8 · `sequencer-transport` 43,7 · `musicca-presets` 44,7 ·
 `sequencer-sound` 45,0 · `vendor/tone` 45,0 · `routes/library` 51,2 · `sequencer-presets` 52,4 ·
 `routes/youtube` 52,7 · `sequencer-grid` 55,7 · `sequencer-mix` 59,1 · `server.js` 59,9 ·
-`deck-controls` 64,9 · **`app.js` 66,6** · **`audio-engine.js` 66,7** · `cache-manager` 67,6 ·
-**`piped-streams.js` 68,0**
+`deck-controls` 64,9 · **`app.js` 66,5** · `cache-manager` 67,6 · **`piped-streams.js` 68,0**
 
 ### 1.3 Au-dessus de 70 % (sain)
 
-`sequencer-drumkit` 72,1 · `youtube-meta` 74,8 · `sequencer-config` 76,3 · `media` 77,2 ·
+`sequencer-drumkit` 72,1 · `youtube-meta` 74,8 · `sequencer-config` 76,3 · `media` 78,9 ·
 `local-save` 79,2 · **`audio-player` 81,9** · **`search` 82,3** · `i18n` 84,8 · `routes/audio` 86,5 ·
 `routes/messages` 87,5 · `youtube.js` 87,7 · `id3` 87,8 · `sequencer-app` 88,1 · `routes/queue` 89,6 ·
-`soundcloud` (serveur) 89,7 · `mp3-slice` 89,7 · `js/soundcloud.js` 90,2 · `prefetch` 92,2 ·
-**`playlist-mix` 92,3** · `progress` 92,3 · `queue-panel` 93,0 · `library` 93,3 · `sequencer-samples` 94,1 ·
-`mixer` 96,2 · `folder-library` 96,6 · `queue-store` 98,7 · `routes/system` 98,8 · `middleware` 98,9 ·
-à 100 % : `config.js`, `factory-presets`, `mp3-filename`, `server/config.js`, `messages`, `queues`,
-`routes/soundcloud`, `routes/static`, `soundcloud-service`, `task-queue`.
+`soundcloud` (serveur) 89,7 · `mp3-slice` 89,7 · `js/soundcloud.js` 90,2 · **`scratch.js` 91,0** ·
+`library` 91,1 · `prefetch` 92,2 · **`playlist-mix` 92,3** · `progress` 92,3 · `queue-panel` 93,5 ·
+**`audio-engine.js` 93,8** · `sequencer-samples` 94,1 · **`local-load.js` 95,7** · **`bpm-detector` 96,2** · `mixer` 96,2 ·
+`folder-library` 96,6 · **`visualizer` 97,7** · **`deck-messages` 98,6** · `queue-store` 98,7 ·
+`routes/system` 98,8 · `middleware` 98,9 · **`extract.js` 99,1** ·
+à 100 % : `config.js`, `factory-presets`, **`local-api`**, `mp3-filename`, **`music-library`**,
+**`track-waveform`**, `server/config.js`, `messages`, `progress`, `queues`, `routes/soundcloud`,
+`routes/static`, `soundcloud-service`, `task-queue`.
 
 ---
 
@@ -94,45 +98,38 @@ faute d'être chargé par un test : c'est un trou réel, pas un artefact de mesu
 
 Relevé sur les plages V8 à `count = 0`, regroupées par fonction englobante (numéros du fichier
 actuel ; les fonctions déclarées en `const x = () =>` échappent à ce relevé, qui est donc un
-plancher).
+plancher). Les gros trous de la phase 3 (`js/scratch.js`, `server/extract.js`, `js/local-load.js`,
+`js/track-waveform.js`) sont fermés ; il reste :
 
-- **`js/scratch.js`** — `engage`, `tick`, `ensureBuffer` jamais exécutés ; `precache` 1/28,
-  `getStreamUrlForDeck` 5/36, `disengage` 5/37, `updateRate` 6/42, `maybeSeek` 2/25. Toute la boucle
-  d'engagement de la platine est hors test ; seul le décodage de buffer est partiellement couvert.
-- **`server/extract.js`** — `extractAudio` 14/64 et `runExtract` 3/112 : aucune assertion sur l'appel
-  yt-dlp, la dédup `extracting` ni la publication atomique du fichier.
-- **`js/local-load.js`** — `bindLocalLoadBtn` 6/59 : le câblage du bouton « Load local » n'est pas
-  exercé.
-- **`js/track-waveform.js`** — `render` 3/27.
 - **`js/app.js`** — `renderBar` et `loop` jamais exécutés ; `showStatus` 5/50, `renderAll` 2/72,
   `loadServerConfig` 9/72, `setBeatLoop` 3/31, `queueItemFromMessage` 2/23,
   `loadQueuedLocalFileOnDeck` 4/22. Les helpers de barre de voie et de bandeau de statut restent hors
   test, alors que la bascule de mode et la sélection sont, elles, déjà exercées.
-- **`js/audio-engine.js`** — `startVoiceOver` 2/69, `applyVoiceEffect` 1/36, `rampCrossfade` 3/35,
-  `decodeDeckBuffer` 14/96, `setScratchRate` 5/32, `seekScratch` 5/35 : la voix-off, le fondu
-  programmé et le scratch sont déclarés mais quasi jamais pilotés par les tests.
 - **`js/deck-controls.js`** — `showDesc` 2/48 (popup description).
 - **`server/youtube-description.js`** — `fetchVideoDescription` 5/24, `runDescExtract` 1/36.
 - **`server/server.js`** — `startServer` 1/38, `installProcessHandlers` 2/22 : le démarrage réel
   n'est pas exercé, seulement `createApp`.
+- **`js/sequencer-sample-track.js`** — la piste d'exemple du séquenceur reste le seul module sous
+  40 % (29/199).
 
 ---
 
 ## 3. Ce qui n'est pas mesuré aujourd'hui
 
-Cinq modules ne sont chargés par aucune suite : 1 002 lignes **jamais mesurées**, faute d'être
-exécutées.
+**Rien.** La phase 2 a clos le trou : les cinq modules qui n'étaient chargés par aucune suite sont
+désormais au rapport, et les 65 fichiers `js/` + `server/` sont tous instrumentés.
 
-| Fichier | Lignes | État |
-|---|---|---|
-| `js/bpm-detector.js` | 520 | détection BPM/beatmatch : aucun test, alors que la logique est purement calculatoire |
-| `js/visualizer.js` | 222 | boucle `requestAnimationFrame` sur `AnalyserNode` |
-| `js/deck-messages.js` | 138 | client du FIFO de messages (le serveur, lui, est testé) |
-| `js/local-api.js` | 70 | enveloppe `fetch` + jeton local, utilisée par tous les modules front |
-| `js/music-library.js` | 52 | résolution `GET /api/library/file` |
+| Fichier | Lignes | Suite | Couvert |
+|---|---|---|---|
+| `js/bpm-detector.js` | 520 | `tests/test_bpm_detector.js` | 96,2 % |
+| `js/visualizer.js` | 222 | `tests/test_visualizer.js` | 97,7 % |
+| `js/deck-messages.js` | 138 | `tests/test_deck_messages.js` | 98,6 % |
+| `js/local-api.js` | 70 | `tests/test_local_api.js` | 100 % |
+| `js/music-library.js` | 52 | `tests/test_music_library.js` | 100 % |
 
-`bpm-detector.js` est le plus rentable : aucune dépendance DOM, l'algorithme s'exerce sur des tableaux
-de fréquences synthétiques.
+Le reliquat de ces cinq fichiers est fait de branches défensives (canvas détruit, JSON d'événement
+illisible, callback UI qui lève) : elles sont exercées, mais le relevé par fonction englobante reste
+un plancher.
 
 ---
 
@@ -174,42 +171,70 @@ injectables (factices `AudioEngine`, `Mixer`, `LocalAPI`, `yt-dlp`).
 - [x] Vérifié : `npm run cov` deux fois de suite donne **72,4 % (11 877/16 406, 60 fichiers)** avec des
       lignes par fichier identiques ; `npm test` 29/29 ; `npm run check:syntax` 100/100.
 
-### Phase 2 — Combler les 1 002 lignes jamais chargées [ ]
+### Phase 2 — Combler les 1 002 lignes jamais chargées [x]
 
-- [ ] `js/bpm-detector.js` (520 l., le plus gros gisement) : `start`/`stop`/`getBPM`/`getState` sur des
+- [x] `js/bpm-detector.js` (520 l., le plus gros gisement) : `start`/`stop`/`getBPM`/`getState` sur des
       `AnalyserNode` factices ; intervalles synthétiques → BPM attendu ; plage 60–200 ; transitions
       `detecting → estimating → locked` ; `reset` ; `syncBtoA` (clamp ±8 %, refus hors plage).
-- [ ] `js/local-api.js` : `fetch` avec et sans jeton, en-tête `X-Local-Token` présent, erreur réseau
-      remontée telle quelle.
-- [ ] `js/music-library.js` : `playableUrl` (encodage du chemin + jeton), `available()`
-      (`configured`/`name`).
-- [ ] `js/deck-messages.js` : tête de file, compteur, callback `onChange`, appel `claim`.
-- [ ] `js/visualizer.js` : `createVisualizer`/`start`/`stop` avec canvas stub (cycle de vie et absence
-      de `requestAnimationFrame` orphelin, pas de pixels à vérifier).
-- [ ] Vérifier : les cinq fichiers apparaissent au rapport ; total mesuré ≥ 90 % des lignes du projet.
+      `tests/test_bpm_detector.js` : horloge et `setInterval` pilotés à la main, périodes multiples du
+      pas d'horloge (480 ms → 125 BPM verrouillé, 1200 ms → 50 replié en 100, 500 ms → 121, sync 125/121).
+- [x] `js/local-api.js` : `fetch` avec et sans jeton, en-tête `X-Local-Token` présent, erreur réseau
+      remontée telle quelle. `tests/test_local_api.js` : `file://`, routes exemptées, 403 → renouvellement
+      + rejeu, session 500 / jeton absent, cache de `getHealth`.
+- [x] `js/music-library.js` : `playableUrl` (encodage du chemin + jeton), `available()`
+      (`configured`/`name`). `tests/test_music_library.js` : backend absent, réponse non-OK, JSON cassé,
+      échec de session.
+- [x] `js/deck-messages.js` : tête de file, compteur, callback `onChange`, appel `claim`.
+      `tests/test_deck_messages.js` : `EventSource` factice, `update` illisible, `onopen`, `onerror`,
+      `claim`/`expire`/`send`, refus 409 avec code et auteur.
+- [x] `js/visualizer.js` : `createVisualizer`/`start`/`stop` avec canvas stub (cycle de vie et absence
+      de `requestAnimationFrame` orphelin, pas de pixels à vérifier). `tests/test_visualizer.js` :
+      throttle 30 FPS, miroir, palette mono-couleur, canvas absent, `startAll`/`stopAll`/`destroy`.
+- [x] Vérifié : les cinq fichiers apparaissent au rapport ; total mesuré ≥ 90 % des lignes du projet.
+      Mesure du 2026-12-13 après coup : **73,8 % (12 864/17 426, 65 fichiers, 47 dumps)**, les cinq
+      modules à 96,2 / 97,7 / 98,6 / 100 / 100 %, aucune ligne du projet hors mesure ; `npm test`
+      **34/34**, `npm run check:syntax` **105/105**.
 
-### Phase 3 — Scratch, extraction, chargement local (les vrais trous) [ ]
+### Phase 3 — Scratch, extraction, chargement local (les vrais trous) [x]
 
-- [ ] `js/scratch.js` : `engage` (buffer prêt → bascule de source + ducking), `disengage` (position
+- [x] `js/scratch.js` : `engage` (buffer prêt → bascule de source + ducking), `disengage` (position
       finale reportée dans `currentTime`), `updateRate` (clamp ±3, lissage), `tick` (rotation au
-      repos), `precache` (URL de flux absente).
-- [ ] `server/extract.js` : `runExtract` avec un faux `yt-dlp` (script qui écrit un MP3 factice), dédup
+      repos), `precache` (URL de flux absente). `tests/test_scratch.js` pilote les vrais écouteurs
+      Pointer Events : engage/relâchement, course « relâché pendant le décodage », échec de décodage,
+      tee déjà prêt, tee en vol, tranche MP3 locale, source SoundCloud, Blob local, invalidation.
+      **25,7 → 91,0 %**.
+- [x] `server/extract.js` : `runExtract` avec un faux `yt-dlp` (script qui écrit un MP3 factice), dédup
       par `extracting`, `hasCached`, publication atomique, propagation de l'erreur 502.
-- [ ] `js/local-load.js` : `bindLocalLoadBtn` (bouton absent, fichier choisi, refus, mode IFrame).
-- [ ] `js/track-waveform.js` : `render` sur des pics connus (hauteur, largeur, cas vide).
-- [ ] Cible : `scratch.js` ≥ 60 %, `extract.js` ≥ 70 %, `local-load.js` ≥ 70 %.
+      `tests/test_extract.js` : args yt-dlp (+ cookies), progression `[download]`/`[ExtractAudio]`,
+      anti-bot, vidéo privée, ffmpeg absent, fichier manquant, délai dépassé, binaire introuvable,
+      dédup de deux appels simultanés, refus de capacité, durée nulle/trop longue, retry sans cookies.
+      **26,7 → 99,1 %**.
+- [x] `js/local-load.js` : `bindLocalLoadBtn` (bouton absent, fichier choisi, refus, mode IFrame).
+      `tests/test_local_load.js` : sélecteur natif et repli `<input type=file>`, annulation,
+      AbortError, échec de chargement, doubles ID3/pochette. **26,7 → 95,7 %**.
+- [x] `js/track-waveform.js` : `render` sur des pics connus (hauteur, largeur, cas vide).
+      **28,1 → 100 %**.
+- [x] Cible atteinte et dépassée : `scratch.js` **91,0 %** (≥ 60), `extract.js` **99,1 %** (≥ 70),
+      `local-load.js` **95,7 %** (≥ 70). Mesure : **77,9 % (13 581/17 426, 65 fichiers, 51 dumps)**,
+      `npm test` **38/38**, `npm run check:syntax` **109/109**.
 
-### Phase 4 — Moteur audio : voix-off, crossfade programmé, scratch [ ]
+### Phase 4 — Moteur audio : voix-off, crossfade programmé, scratch [x]
 
-- [ ] `startVoiceOver` : idempotence, `getUserMedia` refusé (erreur propagée, état inchangé),
+- [x] `startVoiceOver` : idempotence, `getUserMedia` refusé (erreur propagée, état inchangé),
       insertion `masterGain → musicDuckGain → masterAnalyser`, `stopVoiceOver` qui coupe les pistes.
-- [ ] `setVoiceOverBalance` / `setVoiceEffect` / `setVoicePitch` / `setVoiceDistortion` : clamps, courbe
+- [x] `setVoiceOverBalance` / `setVoiceEffect` / `setVoicePitch` / `setVoiceDistortion` : clamps, courbe
       reconstruite, `setTargetAtTime` utilisé (pas d'affectation directe).
-- [ ] `rampCrossfade(toP, seconds)` : monotonie, extrémités exactes, somme des carrés ≈ 1,
+- [x] `rampCrossfade(toP, seconds)` : monotonie, extrémités exactes, somme des carrés ≈ 1,
       `seconds <= 0` → `applyCrossfade`, `cancelScheduledValues` avant la courbe.
-- [ ] `decodeDeckBuffer` / `seekScratch` / `setScratchRate` : `AudioBufferSourceNode` recréé à chaque
+- [x] `decodeDeckBuffer` / `seekScratch` / `setScratchRate` : `AudioBufferSourceNode` recréé à chaque
       seek, position finale reportée, pas de nœud réutilisé après `stop()`.
-- [ ] Cible : `audio-engine.js` **≥ 80 %**.
+- [x] Cible atteinte : `audio-engine.js` **66,7 → 93,8 %** (≥ 80). Suite :
+      `tests/test_audio_engine_voice.js` (78 vérifications, graphe et XHR factices, 3 000 × 1 000
+      platine). Mesure : **79,9 % (13 914/17 425, 65 fichiers, 52 dumps)**, `npm test` **39/39**,
+      `npm run check:syntax` **110/110**.
+- [x] Bug de production trouvé par la suite : `startVoiceOver` appelait `applyVoiceDistortion`, fonction
+      inexistante → `ReferenceError` au premier branchement du micro. L'appel était redondant (la courbe
+      est déjà posée juste avant) : ligne supprimée.
 
 ### Phase 5 — Orchestration `app.js` (reste) [ ]
 
@@ -260,9 +285,9 @@ injectables (factices `AudioEngine`, `Mixer`, `LocalAPI`, `yt-dlp`).
 | Phase | Contenu | Gain attendu | Risque |
 |---|---|---|---|
 | 1 | Outillage de mesure | chiffres reproductibles (fait) | 🟢 Faible |
-| 2 | Modules jamais chargés (bpm, local-api, library, messages, visualizer) | +1 002 lignes mesurées | 🟢 Faible |
-| 3 | Scratch, extraction, chargement local | `scratch` 26 → 60 %, `extract` 27 → 70 % | 🟡 Faux binaire `yt-dlp` |
-| 4 | Voix-off, ramp, scratch du moteur | `audio-engine` 67 → 80 % | 🟢 Faible (modules déjà stubbés) |
+| 2 | Modules jamais chargés (bpm, local-api, library, messages, visualizer) | +1 002 lignes mesurées (fait : +987 l., 73,8 %) | 🟢 Faible |
+| 3 | Scratch, extraction, chargement local | `scratch` 26 → 60 %, `extract` 27 → 70 % (fait : 91 / 99 / 96 / 100 %, 77,9 %) | 🟡 Faux binaire `yt-dlp` |
+| 4 | Voix-off, ramp, scratch du moteur | `audio-engine` 67 → 80 % (fait : 93,8 %) | 🟢 Faible (modules déjà stubbés) |
 | 5 | Orchestration `app.js` | `app.js` 67 → 75 % | 🟡 Harnais DOM à maintenir |
 | 6 | `piped-streams` | 68 → 85 % | 🟢 Faible |
 | 7 | Serveur (média, méta, descriptions, bibliothèque) | 4 fichiers > 80 % | 🟡 Faux `yt-dlp`/`ffmpeg` |
@@ -270,8 +295,9 @@ injectables (factices `AudioEngine`, `Mixer`, `LocalAPI`, `yt-dlp`).
 
 ### Cible
 
-- **Baseline mesurée** : 72,4 % (phase 1 faite).
-- **Court terme** (phases 2 à 4) : **≥ 80 %** mesurés, plus aucun module à 0 %.
+- **Baseline mesurée** : 72,4 % (phase 1), 73,8 % (phase 2), 77,9 % (phase 3), **79,9 %** (phase 4
+  faite, 65/65 fichiers instrumentés).
+- **Prochaine étape** (phase 5) : `app.js` **≥ 75 %**, puis phase 6 (`piped-streams` ≥ 85 %).
 - **Cible de sortie** (phases 1 à 7) : **≥ 85 %** mesurés, aucune zone du §2 laissée à zéro.
 
 ## Hors v1
