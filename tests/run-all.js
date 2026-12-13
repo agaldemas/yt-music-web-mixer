@@ -39,6 +39,10 @@ const TESTS = [
   'test_music_library.js',
   'test_deck_messages.js',
   'test_visualizer.js',
+  'test_scratch.js',
+  'test_extract.js',
+  'test_local_load.js',
+  'test_track_waveform.js',
 ];
 let failed = 0;
 for (const file of TESTS) {
