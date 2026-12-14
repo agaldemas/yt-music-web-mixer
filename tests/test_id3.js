@@ -5,7 +5,7 @@ const vm = require('vm');
 const path = require('path');
 let pass = 0;
 function ok(value, message) { if (!value) throw new Error(message); pass += 1; }
-const context = { window: {}, TextDecoder, Uint8Array, URL, Blob };
+const context = { window: {}, TextDecoder, Uint8Array, URL: { createObjectURL: () => 'blob:cover' }, Blob };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/id3.js'), 'utf8'), context);
 function frame(id, body, version) {
@@ -33,4 +33,19 @@ const pic = context.window.ID3.picture(tag([frame('APIC', apic, 4)], 4));
 ok(pic.mime === 'image/png', 'MIME APIC incorrect');
 ok(Buffer.from(pic.bytes).equals(png), 'données APIC incorrectes');
 ok(context.window.ID3.parseTag(Buffer.from('invalid')) === null, 'tag invalide accepté');
+
+// Blob + object URL centralisés : plus de construction dans local-load.js ni
+// dans playlist-covers.js.
+let coverBlob = null;
+const realCreate = context.URL.createObjectURL;
+context.URL.createObjectURL = (blob) => { coverBlob = blob; return 'blob:pochette'; };
+const withArt = tag([frame('APIC', apic, 4)], 4);
+ok(context.window.ID3.pictureUrl(withArt) === 'blob:pochette', 'pictureUrl produit un object URL');
+ok(coverBlob && coverBlob.type === 'image/png', 'pictureUrl conserve le type MIME de la pochette');
+ok(context.window.ID3.pictureUrl(tag([frame('TIT2', title, 3)], 3)) === null, 'sans APIC, pictureUrl renvoie null');
+ok(context.window.ID3.pictureUrl(Buffer.from('invalid')) === null, 'sans tag, pictureUrl renvoie null');
+context.URL.createObjectURL = realCreate;
+
+ok(context.window.ID3.tagLength(withArt) === withArt.length, 'tagLength rend la longueur du tag complet');
+ok(context.window.ID3.tagLength(Buffer.from('invalid')) === 0, 'sans tag, tagLength vaut 0');
 console.log(`ID3: ${pass} assertions passées.`);

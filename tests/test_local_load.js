@@ -183,20 +183,12 @@ const btnB = buttons['deck-load-local-b'];
   ok(tagged.title === 'Tag' && tagged.artist === 'Artiste', 'window.ID3.metadata est utilisé');
   ok(id3Args && id3Args[1] === 'f.mp3', 'le nom de fichier est transmis à ID3');
 
-  ok(win.extractCoverImage(new ArrayBuffer(4), 'audio/mpeg') === null, 'ID3 sans fonction picture → null');
-  win.ID3.picture = () => null;
-  ok(win.extractCoverImage(new ArrayBuffer(4), 'audio/mpeg') === null, 'picture() null → null');
-  win.ID3.picture = () => ({ bytes: new Uint8Array(0), mime: 'image/png' });
-  ok(win.extractCoverImage(new ArrayBuffer(4), 'audio/mpeg') === null, 'image vide → null');
-
-  const keepCreate = globalThis.URL.createObjectURL;
-  let objectUrlBlob = null;
-  globalThis.URL.createObjectURL = (blob) => { objectUrlBlob = blob; return 'blob:pochette'; };
-  win.ID3.picture = () => ({ bytes: new Uint8Array([1, 2, 3]), mime: 'image/jpeg' });
-  const url = win.extractCoverImage(new ArrayBuffer(4), 'audio/mpeg');
-  ok(url === 'blob:pochette', 'une image non vide produit un object URL');
-  ok(objectUrlBlob && objectUrlBlob.type === 'image/jpeg', 'le Blob porte le type MIME de l’image');
-  globalThis.URL.createObjectURL = keepCreate;
+  // Couverture déléguée à `ID3.pictureUrl` (Blob + MIME testés dans test_id3.js).
+  ok(win.extractCoverImage(new ArrayBuffer(4), 'audio/mpeg') === null, 'ID3 sans pictureUrl → null');
+  win.ID3.pictureUrl = () => null;
+  ok(win.extractCoverImage(new ArrayBuffer(4), 'audio/mpeg') === null, 'pictureUrl() null → null');
+  win.ID3.pictureUrl = () => 'blob:pochette';
+  ok(win.extractCoverImage(new ArrayBuffer(4), 'audio/mpeg') === 'blob:pochette', 'l’object URL de ID3.pictureUrl est réutilisé');
 
   console.log('\nLocal load : ' + pass + ' vérifications passées, ' + fail + ' échec(s).');
   if (fail) process.exit(1);

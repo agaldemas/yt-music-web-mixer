@@ -95,5 +95,31 @@
     return { mime: mime, bytes: body.slice(pos) };
   }
 
-  window.ID3 = { parseTag: parseTag, metadata: metadata, picture: picture, decodeText: decodeText };
+  // Longueur totale du tag (en-tête compris), 0 si le fichier n'en a pas.
+  // Sert aux lectures bornées : une vignette de playlist ne lit que le tag.
+  function tagLength(buffer) {
+    var bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer || 0);
+    if (bytes.length < 10 || bytes[0] !== 0x49 || bytes[1] !== 0x44 || bytes[2] !== 0x33) return 0;
+    return 10 + synchsafe(bytes, 6);
+  }
+
+  // Object URL de la pochette (APIC), `null` si le fichier n'en contient pas.
+  // Point unique pour le deck local et les vignettes de playlist.
+  function pictureUrl(buffer) {
+    var pic = picture(buffer);
+    if (!pic || !pic.bytes || !pic.bytes.length) return null;
+    if (typeof Blob === 'undefined' || typeof URL === 'undefined'
+      || typeof URL.createObjectURL !== 'function') return null;
+    return URL.createObjectURL(new Blob([pic.bytes], { type: pic.mime }));
+  }
+
+  window.ID3 = {
+    parseTag: parseTag,
+    metadata: metadata,
+    picture: picture,
+    pictureUrl: pictureUrl,
+    tagLength: tagLength,
+    decodeText: decodeText,
+  };
+
 })();

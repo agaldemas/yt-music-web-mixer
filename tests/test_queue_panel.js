@@ -675,6 +675,57 @@ async function waitFor(predicate, label) {
   searchDom.dom.window.close();
 
 
+  // --- Vignettes des MP3 locaux : la pochette remplace la note ♪ ---------
+  {
+    const coverDom = makeDom();
+    const cWin = coverDom.win;
+    const asked = [];
+    cWin.PlaylistCovers = {
+      get(path) {
+        asked.push(path);
+        return Promise.resolve(path === 'avec-pochette.mp3' ? 'blob:pochette' : null);
+      },
+    };
+    const coverEntries = [
+      makeEntry(0, { src: 'local', id: 'avec-pochette.mp3', path: 'avec-pochette.mp3', title: 'Avec', uploader: '', thumbnailUrl: '' }),
+      makeEntry(1, { src: 'local', id: 'sans-pochette.mp3', path: 'sans-pochette.mp3', title: 'Sans', uploader: '', thumbnailUrl: '' }),
+      makeEntry(2, { title: 'Distante', thumbnailUrl: 'https://x/d.jpg' }),
+    ];
+    cWin.fetch = () => Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({
+        ok: true,
+        count: coverEntries.length,
+        totals: { durationSec: 0 },
+        items: coverEntries.map((entry) => Object.assign({}, entry)),
+      }),
+    });
+    cWin.LocalAPI = { available: () => true, fetch: cWin.fetch };
+    cWin.I18n = win.I18n;
+    cWin.PlaylistMix = win.PlaylistMix;
+    cWin.QueuePanel.init();
+    await tick();
+    cWin.QueuePanel.open();
+    await waitFor(() => cWin.document.querySelectorAll('.queue-row').length === 3, 'rendu des entrées locales');
+    const cRows = () => cWin.document.querySelectorAll('.queue-row');
+    const withCover = cRows()[0];
+    const withoutCover = cRows()[1];
+    const remote = cRows()[2];
+    await waitFor(() => withCover.querySelector('img.queue-thumb') !== null, 'pochette insérée');
+    ok(withCover.querySelector('img.queue-thumb').getAttribute('src') === 'blob:pochette',
+      'la pochette ID3 remplace la note pour un MP3 local');
+    ok(withCover.querySelector('.queue-thumb-empty') === null, 'aucune note ♪ quand une pochette existe');
+    ok(withoutCover.querySelector('.queue-thumb-empty') !== null, 'la note ♪ reste sans pochette dans le fichier');
+    ok(withoutCover.querySelector('img.queue-thumb') === null, 'aucune image sans pochette');
+    ok(remote.querySelector('img.queue-thumb').getAttribute('src') === 'https://x/d.jpg',
+      'une entrée distante garde sa vignette');
+    ok(asked.length === 2 && asked.indexOf('avec-pochette.mp3') !== -1, 'une seule demande par piste locale');
+    cWin.QueuePanel.close();
+    await tick();
+    coverDom.dom.window.close();
+  }
+
   if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }
   console.log('Popup file d’attente : toutes les assertions passent.');
 })().catch((err) => { console.error(err); process.exit(1); });

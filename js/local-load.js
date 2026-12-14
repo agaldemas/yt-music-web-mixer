@@ -114,12 +114,11 @@ function extractAudioMetadata(buf, mime, fileName) {
 
 /**
  * Extraire l'image de cover (ID3 picture frame 'APIC')
+ * Délégué à `ID3.pictureUrl` : une seule implémentation du Blob + object URL.
  */
-function extractCoverImage(buf, mime) {
-  if (!window.ID3 || typeof window.ID3.picture !== 'function') return null;
-  var picture = window.ID3.picture(buf);
-  if (!picture || !picture.bytes || !picture.bytes.length) return null;
-  return URL.createObjectURL(new Blob([picture.bytes], { type: picture.mime }));
+function extractCoverImage(buf) {
+  if (!window.ID3 || typeof window.ID3.pictureUrl !== 'function') return null;
+  return window.ID3.pictureUrl(buf);
 }
 
 // Exposons les fonctions à window pour utilisation depuis audio-player.js

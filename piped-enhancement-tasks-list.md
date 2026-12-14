@@ -1303,6 +1303,7 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 48 | 30 | Couverture des tests : outillage V8, attribution jsdom, orchestration `app.js`, moteur audio, serveur — détail et chiffres dans `improve-test-coveraga.md` | 🟡 Transverse (tests) | [~] |
 | 49 | 28.11 | Morceau en cours surligné dans la playlist (▶ manuel compris), sans nouveau CSS | 🟢 Interface | ✅ |
 | 50 | 31 | Recherche dans la playlist : filtre client (titre, nom de fichier, chemin, ID), compteur, Échap — détail dans `search-playlist-feature.md` | 🟢 Interface | ✅ |
+| 51 | 32 | Vignettes des MP3 locaux : pochette ID3 (APIC) chargée à la demande pour les lignes visibles, note ♪ en repli — `ID3.pictureUrl` partagé | 🟢 Interface | ✅ |
 
 ---
 
@@ -1881,6 +1882,61 @@ ne pas dupliquer ici ses phases ni ses checklists.
       `npm run check:syntax`, `npm test`, `npm run i18n:check` ; passe navigateur à 390 px et 800 px.
 - Hors v1 : recherche par tags ID3 des MP3 locaux (lecture disque évitée en §28.4), surlignage des
   termes, tri par pertinence, filtre par source.
+
+---
+
+## 32. Vignettes des MP3 locaux dans la playlist
+
+**Constat.** Les 1 274 entrées de la playlist sont des MP3 locaux (`src: 'local'`) : aucune n'a de
+`thumbnailUrl`, donc chaque ligne affichait la note ♪. La pochette est pourtant dans le fichier
+(frame APIC du tag ID3) pour 307 d'entre eux.
+
+**Comportement.** La vignette d'une ligne locale est la pochette ID3 du fichier ; la note ♪ ne reste
+que lorsque le fichier n'en contient pas (839 tags sans APIC, 127 fichiers sans tag).
+
+- [x] **Réutilisation, pas de troisième implémentation.** `js/id3.js` expose `pictureUrl(buffer)`
+      (Blob + object URL, MIME de l'APIC) et `tagLength(buffer)` (longueur du tag, pour les lectures
+      bornées). `extractCoverImage` (`js/local-load.js`, déjà utilisé par le lecteur DJ) délègue à
+      `ID3.pictureUrl` au lieu de reconstruire le Blob ; `js/playlist-covers.js` s'appuie dessus.
+- [x] **Nouveau `js/playlist-covers.js`** : `PlaylistCovers.get(path)` → object URL ou `null`.
+      Dossier associé d'abord (`FolderLibrary.resolve`, lecture disque), sinon dossier servi par le
+      backend (`/api/library/file`, HTTP `Range` de 256 Kio, seconde requête bornée à `tagLength` si
+      le tag dépasse le bloc). Une seule lecture par chemin, résultat négatif mis en cache, 3 lectures
+      simultanées au plus, cache LRU de 300 object URLs révoquées à l'éviction.
+- [x] **Chargement paresseux (`js/queue-panel.js`)** : les lignes locales portent
+      `data-cover-path` et sont observées par un unique `IntersectionObserver` (racine `#queue-body`,
+      marge 300 px) ; la pochette n'est lue que pour les lignes visibles. Sans `IntersectionObserver`,
+      les 30 premières lignes seulement. `applyCover` remplace la note par `<img class="queue-thumb">`,
+      l'échec de chargement remet la note.
+- [x] **Plus de reconstruction inutile** : `apply()` compare une signature des entrées (`index:id:src:status:progress:ready:cue…`)
+      et ne rend la liste que si elle change. Le rafraîchissement de 3 s ne détruit plus 1 274 lignes
+      ni les pochettes déjà affichées (et n'accumule plus d'observations).
+- [x] **Aucun CSS nouveau**, aucun changement serveur, aucune clé i18n : `.queue-thumb` existait déjà
+      (96 × 54, `object-fit: cover`).
+- [x] **Tests** : `tests/test_playlist_covers.js` (21 assertions : dossier vs HTTP Range, borne
+      256 Kio, seconde requête sur tag long, absence d'APIC et fichier absent → `null` mis en cache,
+      parallélisme ≤ 3, déduplication, `clear()` révoque les URLs) ; `tests/test_id3.js`
+      (`pictureUrl`, `tagLength`) ; `tests/test_local_load.js` (délégation) ;
+      `tests/test_queue_panel.js` (pochette à la place de ♪, ♪ conservée sans APIC, vignette distante
+      intacte, une demande par piste). `npm test` 45/45, `npm run check:syntax` 119/119.
+- [x] **Vérifié en navigateur** (serveur 5400, playlist réelle) : 18 pochettes affichées après
+      défilement, aucune image cassée, vignettes stables sur plusieurs cycles de 3 s, filtre de
+      recherche conservant la vignette de la ligne trouvée. Couverture réelle des fichiers :
+      307 APIC / 839 tag sans APIC / 127 sans tag.
+- [x] **Second recours : miniature YouTube.** Quand le fichier n'a pas de pochette et que son nom porte un ID
+      entre crochets (cas yt-dlp `Titre [0ygGlPLpraM].mp3`), la vignette est
+      `i.ytimg.com/vi/<id>/mqdefault.jpg` — même format que le bandeau des decks. Aucune requête
+      fichier supplémentaire ; `clear()` ne révoque que les URL `blob:`.
+      `PlaylistCovers.youtubeThumb(path)` est exporté pour les tests. Sur la playlist actuelle ce
+      recours n'ajoute aucune vignette : les 255 fichiers à ID entre crochets ont **tous** une
+      pochette intégrée (52 sans ID ont une pochette, 966 n'ont ni ID ni pochette).
+- [x] **Tests du recours YouTube** : `tests/test_playlist_covers.js` (miniature construite depuis le nom,
+      ID trop court ignoré, APIC prioritaire, `clear()` sans révocation d'une URL http).
+- [x] **Vérifié en navigateur** : `youtubeThumb('[0ygGlPLpraM]')` →
+      `https://i.ytimg.com/vi/0ygGlPLpraM/mqdefault.jpg`, image chargée (320 px), pochette APIC toujours
+      prioritaire, 1 vignette affichée à la même position qu'avant.
+- Hors v1 : extraction serveur avec cache, pochette des MP3 distants, recherche de l'ID YouTube hors
+  crochets (suffixe `- YouTube.mp3`, ID nu).
 
 ---
 

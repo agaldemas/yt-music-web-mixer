@@ -30,10 +30,15 @@
     totalsBase: '',
     // Clé de l'entrée chargée sur chaque voie : sert à surligner sa ligne.
     nowPlaying: { A: null, B: null },
+    signature: null,
     listeners: [],
   };
   var els = { root: null, body: null, totals: null, openBtn: null, openCount: null,
     search: null, searchClear: null, searchCount: null };
+
+  // Vignettes des MP3 locaux : un seul observateur pour le défilement.
+  var coverObserver = null;
+  var COVER_FALLBACK_ROWS = 30; // sans IntersectionObserver, premières lignes seulement
 
   function api() { return window.LocalAPI; }
 
@@ -133,6 +138,17 @@
     }
   }
 
+  function signatureOf(items) {
+    var parts = [];
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      parts.push(item.index + ':' + item.id + ':' + item.src + ':' + item.status + ':'
+        + (item.progress && item.progress.percent) + ':' + item.ready + ':'
+        + item.cueAt + ':' + item.cueEndAt + ':' + item.title);
+    }
+    return parts.join('|');
+  }
+
   function apply(data) {
     if (state.ephemeral) return;
     var items = data && Array.isArray(data.items) ? data.items : [];
@@ -140,7 +156,9 @@
     state.count = data && Number.isFinite(Number(data.count)) ? Number(data.count) : items.length;
     state.totals = (data && data.totals) || null;
     notify();
-    if (state.open) render();
+    // Rien n'a changé : la liste garde ses lignes (et donc les pochettes déjà
+    // chargées). Le rafraîchissement de 3 s ne reconstruit plus 1 274 lignes.
+    if (state.open && signatureOf(items) !== state.signature) render();
   }
 
   // Playlist créée depuis un dossier : construite localement avant synchronisation serveur.
@@ -277,6 +295,50 @@
     }
   }
 
+  // ===== Vignettes des MP3 locaux (js/playlist-covers.js) =====
+
+  function applyCover(wrap, url) {
+    if (!url || !wrap.parentNode) return;
+    var img = document.createElement('img');
+    img.className = 'queue-thumb';
+    img.src = url;
+    img.alt = '';
+    img.loading = 'lazy';
+    img.addEventListener('error', function () {
+      if (img.parentNode) img.parentNode.replaceChild(el('span', 'queue-thumb queue-thumb-empty', '♪'), img);
+    });
+    wrap.textContent = '';
+    wrap.appendChild(img);
+  }
+
+  function loadCover(wrap) {
+    var path = wrap.dataset.coverPath;
+    if (!path || !window.PlaylistCovers) return;
+    window.PlaylistCovers.get(path).then(function (url) { applyCover(wrap, url); })
+      .catch(function () { /* la note ♪ reste */ });
+  }
+
+  // Une pochette n'est lue que pour les lignes qui entrent dans la zone
+  // visible (+ 300 px) : le rendu d'une liste de 1 274 entrées reste immédiat.
+  function coverObserverFor() {
+    if (coverObserver || !els.body || typeof window.IntersectionObserver !== 'function') return coverObserver;
+    coverObserver = new window.IntersectionObserver(function (entries) {
+      for (var i = 0; i < entries.length; i++) {
+        if (!entries[i].isIntersecting) continue;
+        coverObserver.unobserve(entries[i].target);
+        loadCover(entries[i].target);
+      }
+    }, { root: els.body, rootMargin: '300px 0px' });
+    return coverObserver;
+  }
+
+  function observeCover(wrap, path, position) {
+    wrap.dataset.coverPath = path;
+    var observer = coverObserverFor();
+    if (observer) { observer.observe(wrap); return; }
+    if (position < COVER_FALLBACK_ROWS) loadCover(wrap);
+  }
+
   function buildRow(item, position) {
     var row = el('div', 'queue-row');
     row.dataset.index = String(item.index);
@@ -297,6 +359,9 @@
       thumbWrap.appendChild(img);
     } else {
       thumbWrap.appendChild(el('span', 'queue-thumb queue-thumb-empty', '♪'));
+      // MP3 local : la pochette ID3 remplace la note dès que la ligne est
+      // visible (js/playlist-covers.js). Sans pochette, la note reste.
+      if (item.src === 'local' && item.path) observeCover(thumbWrap, item.path, position);
     }
     row.appendChild(thumbWrap);
 
@@ -319,6 +384,17 @@
 
     var status = statusLabel(item);
     row.appendChild(el('span', 'queue-status ' + status.cls, status.text));
+
+    if (item.src === 'local' && /\.mp3$/i.test(String(item.path || ''))) {
+      var identify = el('button', 'queue-identify', '🔎');
+      identify.type = 'button';
+      identify.dataset.position = String(position);
+      if (window.I18n) {
+        window.I18n.bindAttribute(identify, 'title', 'tooltips.playlist.identifyLocal');
+        window.I18n.bindAttribute(identify, 'aria-label', 'tooltips.playlist.identifyLocalAria', { track: item.title || item.path });
+      }
+      row.appendChild(identify);
+    }
 
     var play = el('button', 'queue-play', '▶');
     play.type = 'button';
@@ -345,6 +421,10 @@
   function render() {
     if (!els.body) return;
     els.body.textContent = '';
+    // Les lignes sont reconstruites : l'observateur ne doit plus viser les
+    // anciennes vignettes (les nouvelles sont ré-observées par buildRow).
+    if (coverObserver) coverObserver.disconnect();
+    state.signature = signatureOf(state.items);
     state.keys = state.items.map(searchKey);
 
     var totals = state.totals;
@@ -799,6 +879,15 @@
   function onBodyClick(event) {
     var target = event.target;
     if (!target || !target.closest) return;
+    var identify = target.closest('.queue-identify');
+    if (identify && els.body.contains(identify)) {
+      var identifyPosition = Number(identify.dataset.position);
+      var localItem = state.items[identifyPosition];
+      if (!localItem || localItem.src !== 'local' || !Number.isInteger(identifyPosition)
+        || !window.IdentifySong || typeof window.IdentifySong.identifyPlaylistItem !== 'function') return;
+      try { window.IdentifySong.identifyPlaylistItem(localItem); } catch (_) { /* le module affiche son erreur */ }
+      return;
+    }
     var play = target.closest('.queue-play');
     if (play && els.body.contains(play)) {
       var playIndex = Number(play.dataset.index);
