@@ -36,7 +36,8 @@
       "playEntryAria": "Lire « {{track}} » avec sélection automatique de la voie et fondu",
       "removeEntry": "Retirer de la playlist",
       "removeEntryAria": "Retirer « {{track}} » de la playlist",
-      "mixStop": "Arrêter l’enchaînement automatique de la playlist"
+      "mixStop": "Arrêter l’enchaînement automatique de la playlist",
+      "searchClear": "Effacer la recherche"
     },
     "deck": {
       "clearSearch": "Effacer la recherche",
@@ -214,6 +215,8 @@
     "folderOperationFailed": "Impossible de lire le dossier sélectionné.",
     "saveJson": "Sauvegarder",
     "loadJson": "Charger",
-    "clear": "Vider"
+    "clear": "Vider",
+    "searchPlaceholder": "Rechercher un titre, un fichier, un ID…",
+    "searchAria": "Rechercher dans la playlist"
   }
 }

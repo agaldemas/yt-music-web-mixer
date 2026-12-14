@@ -2127,6 +2127,50 @@ body.mode-iframe .deck-scratch { display: none; }
   border-color: #b91c1c;
   color: #fff;
 }
+/* Recherche dans la playlist : filtre d'affichage uniquement. */
+.queue-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px 0;
+}
+.queue-search-input {
+  flex: 0 1 320px;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 30px 5px 10px;
+  background: #15181f;
+  color: #e7e7ea;
+  border: 1px solid #2c3340;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.queue-search-input::-webkit-search-cancel-button { display: none; }
+.queue-search-input::placeholder { color: #6b7280; }
+.queue-search-input:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
+.queue-search-clear {
+  margin-left: -34px;
+  padding: 2px 6px;
+  background: transparent;
+  border: 0;
+  color: #9ca3af;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.queue-search-clear:hover { color: #fff; }
+.queue-search-clear[hidden] { display: none; }
+.queue-search-count {
+  flex: 0 0 auto;
+  margin-left: 4px;
+  color: #9ca3af;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.queue-row[hidden] { display: none; }
 .queue-mix-status {
   padding: 6px 14px 0;
   color: #93c5fd;

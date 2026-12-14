@@ -1302,6 +1302,7 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 47 | 28.10 | Lecture manuelle d'une ligne ▶ : sans verrou, erreurs locales remontées, racine des MP3 résolue depuis la playlist, nom et chemin affichés, aucune invite de permission | 🟢 Interface | ✅ |
 | 48 | 30 | Couverture des tests : outillage V8, attribution jsdom, orchestration `app.js`, moteur audio, serveur — détail et chiffres dans `improve-test-coveraga.md` | 🟡 Transverse (tests) | [~] |
 | 49 | 28.11 | Morceau en cours surligné dans la playlist (▶ manuel compris), sans nouveau CSS | 🟢 Interface | ✅ |
+| 50 | 31 | Recherche dans la playlist : filtre client (titre, nom de fichier, chemin, ID), compteur, Échap — détail dans `search-playlist-feature.md` | 🟢 Interface | ✅ |
 
 ---
 
@@ -1854,6 +1855,34 @@ liste. `path=../etc/passwd` et `path=notes.txt` → 404, `01 - Intro.mp3` → 20
   `LocalAPI.fetch` substitué le temps du clic) : `DELETE /api/queue` puis `GET /api/queue`, 0 ligne,
   en-tête vide, liste relue après restauration.
 - Aucun changement serveur : `DELETE /api/queue` et `queueStore.clear()` existaient déjà.
+
+---
+
+## 31. Recherche dans la playlist
+
+Le découpage exécutable, les décisions et les validations sont centralisés dans
+[`search-playlist-feature.md`](search-playlist-feature.md). Ce fichier est la référence de ce chantier ;
+ne pas dupliquer ici ses phases ni ses checklists.
+
+- [x] Champ de recherche dans la popup `#queue-modal` (sous l'en-tête, avant `#queue-mix-status`) :
+      filtre les entrées affichées par titre, uploader, nom de fichier, chemin relatif et identifiant
+      (ID YouTube / numérique SoundCloud), insensible à la casse et aux accents, termes en ET.
+- [x] Filtrage **client pur** dans `js/queue-panel.js` (aucune route, aucun champ serveur) : le filtre
+      n'agit que sur l'affichage (`hidden` sur les `.queue-row`), `state.items`, le compteur, l'export
+      JSON et le mix restent sur la playlist complète. `data-index` conserve l'index réel pour ▶ et 🗑.
+- [x] Compteur `shown / total` à droite du champ (`#queue-search-count`, `12 / 1274`), en-tête toujours
+      total + durée, aucun texte quand zéro résultat, requête effacée
+      par ✕ ou Échap (sans fermer la popup) et à la fermeture de la popup. Le filtre survit au
+      rafraîchissement périodique de 3 s sans perdre la saisie ni le focus.
+- [x] Libellés FR/EN dans `locales/web/fr.json` et `en.json` (`playlist.searchPlaceholder`,
+      `playlist.searchAria`, `tooltips.playlist.searchClear` (le compteur réutilise le libellé « morceaux » existant)).
+- [x] Tests : `tests/test_queue_panel.js` (filtre par titre/nom de fichier/chemin/id, ET entre termes,
+      accents, compteur, ▶ et 🗑 sur ligne filtrée, survie au re-polling, playlist locale éphémère) ;
+      `npm run check:syntax`, `npm test`, `npm run i18n:check` ; passe navigateur à 390 px et 800 px.
+- Hors v1 : recherche par tags ID3 des MP3 locaux (lecture disque évitée en §28.4), surlignage des
+  termes, tri par pertinence, filtre par source.
+
+---
 
 ### Hors v1
 

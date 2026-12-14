@@ -36,7 +36,8 @@
       "playEntryAria": "Play “{{track}}” with automatic deck selection and crossfade",
       "removeEntry": "Remove from the playlist",
       "removeEntryAria": "Remove “{{track}}” from the playlist",
-      "mixStop": "Stop automatic playlist playback"
+      "mixStop": "Stop automatic playlist playback",
+      "searchClear": "Clear the search"
     },
     "deck": {
       "clearSearch": "Clear search",
@@ -214,6 +215,8 @@
     "folderOperationFailed": "Could not read the selected folder.",
     "saveJson": "Save",
     "loadJson": "Load",
-    "clear": "Clear"
+    "clear": "Clear",
+    "searchPlaceholder": "Search a title, a file, an ID…",
+    "searchAria": "Search the playlist"
   }
 }

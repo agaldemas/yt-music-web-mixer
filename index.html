@@ -103,6 +103,15 @@
         <span id="queue-totals" class="queue-totals"></span>
         <button id="queue-close" class="modal-close" type="button" data-close-modal="queue" data-i18n-aria-label="common.close">✕</button>
       </header>
+      <div class="queue-search" role="search">
+        <input id="queue-search-input" class="queue-search-input" type="search" autocomplete="off"
+               spellcheck="false" data-i18n-placeholder="playlist.searchPlaceholder"
+               data-i18n-aria-label="playlist.searchAria" />
+        <button id="queue-search-clear" class="queue-search-clear" type="button" hidden
+                data-i18n-title="tooltips.playlist.searchClear"
+                data-i18n-aria-label="tooltips.playlist.searchClear">✕</button>
+        <span id="queue-search-count" class="queue-search-count" aria-live="polite"></span>
+      </div>
       <div id="queue-mix-status" class="queue-mix-status" aria-live="polite"></div>
       <div id="queue-body" class="queue-body" aria-live="polite"></div>
     </div>

@@ -24,11 +24,16 @@
     pendingRefresh: false,
     folderOperation: null,
     onPlayItem: null,
+    // Recherche : filtre d'affichage seulement (state.items n'est jamais modifié).
+    query: '',
+    keys: [],
+    totalsBase: '',
     // Clé de l'entrée chargée sur chaque voie : sert à surligner sa ligne.
     nowPlaying: { A: null, B: null },
     listeners: [],
   };
-  var els = { root: null, body: null, totals: null, openBtn: null, openCount: null };
+  var els = { root: null, body: null, totals: null, openBtn: null, openCount: null,
+    search: null, searchClear: null, searchCount: null };
 
   function api() { return window.LocalAPI; }
 
@@ -45,6 +50,75 @@
     var ss = String(Math.floor(s % 60)).padStart(2, '0');
     var mm = h > 0 ? String(m).padStart(2, '0') : String(m);
     return h > 0 ? (h + ':' + mm + ':' + ss) : (mm + ':' + ss);
+  }
+
+  // ===== Recherche (filtre d'affichage uniquement) =====
+  // Une entrée est trouvée par son titre, son artiste/uploader, son nom de
+  // fichier, son chemin relatif ou son identifiant (ID YouTube / SoundCloud).
+  // Chaque terme saisi doit apparaître (ET) ; insensible à la casse et aux
+  // accents. `state.items` n'est jamais filtré : l'export JSON, le mix, le
+  // badge et les index de suppression restent ceux de la playlist complète.
+
+  function normalizeSearch(text) {
+    var value = String(text === undefined || text === null ? '' : text).toLowerCase();
+    if (typeof value.normalize === 'function') {
+      value = value.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    }
+    return value;
+  }
+
+  function searchKey(item) {
+    var parts = [item.title, item.uploader, item.path, item.id];
+    if (item.path) parts.push(String(item.path).split('/').pop());
+    return normalizeSearch(parts.filter(Boolean).join(' '));
+  }
+
+  function queryTerms() {
+    var q = normalizeSearch(state.query).trim();
+    return q ? q.split(/\s+/).filter(Boolean) : [];
+  }
+
+  function matchesKey(key, terms) {
+    for (var i = 0; i < terms.length; i++) {
+      if (key.indexOf(terms[i]) === -1) return false;
+    }
+    return true;
+  }
+
+  // Parcourt les lignes déjà rendues : pas de reconstruction, le focus du champ
+  // et l'état des boutons restent intacts pendant le rafraîchissement 3 s.
+  function applyFilter() {
+    if (!els.body) return 0;
+    var terms = queryTerms();
+    var rows = els.body.querySelectorAll('.queue-row');
+    var shown = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var key = state.keys[Number(rows[i].dataset.position)] || '';
+      var match = !terms.length || matchesKey(key, terms);
+      rows[i].hidden = !match;
+      if (match) shown++;
+    }
+    if (els.searchClear) els.searchClear.hidden = !state.query;
+    // Nombre d'entrées trouvées, à droite du champ : « 12 / 1274 » pendant un
+    // filtre, total seul sans requête. L'en-tête garde le total + la durée.
+    if (els.searchCount) {
+      var total = state.count || state.items.length;
+      els.searchCount.textContent = !state.items.length ? ''
+        : (terms.length ? shown + ' / ' + total : String(total));
+    }
+    if (els.totals) els.totals.textContent = state.items.length ? state.totalsBase : '';
+    return shown;
+  }
+
+  function setQuery(value) {
+    var next = String(value === undefined || value === null ? '' : value);
+    state.query = next;
+    if (els.search && els.search.value !== next) els.search.value = next;
+    return applyFilter();
+  }
+
+  function filteredCount() {
+    return queryTerms().length ? applyFilter() : state.items.length;
   }
 
   function notify() {
@@ -271,22 +345,22 @@
   function render() {
     if (!els.body) return;
     els.body.textContent = '';
+    state.keys = state.items.map(searchKey);
 
-    if (els.totals) {
-      var totals = state.totals;
-      els.totals.textContent = (totals && state.items.length)
-        ? (state.count + (state.count > 1 ? ' morceaux · ' : ' morceau · ') + fmtTime(totals.durationSec || 0))
-        : '';
-    }
+    var totals = state.totals;
+    state.totalsBase = (totals && state.items.length)
+      ? (state.count + (state.count > 1 ? ' morceaux · ' : ' morceau · ') + fmtTime(totals.durationSec || 0))
+      : '';
 
     // Aucune entrée : rien à afficher, pas de texte d'erreur ni d'état vide.
-    if (!state.items.length) { renderMixUi(); return; }
+    if (!state.items.length) { applyFilter(); renderMixUi(); return; }
 
     var list = el('div', 'queue-list');
     for (var i = 0; i < state.items.length; i++) {
       list.appendChild(buildRow(state.items[i], i));
     }
     els.body.appendChild(list);
+    applyFilter();
     renderMixUi();
   }
 
@@ -763,6 +837,7 @@
     if (!els.root) return;
     state.open = true;
     els.root.hidden = false;
+    setQuery('');
     render();
     refresh();
     startTimer();
@@ -790,6 +865,9 @@
     els.mixToggle = document.getElementById('queue-mix-toggle');
     els.folderLink = document.getElementById('queue-folder-link');
     els.mixStatus = document.getElementById('queue-mix-status');
+    els.search = document.getElementById('queue-search-input');
+    els.searchClear = document.getElementById('queue-search-clear');
+    els.searchCount = document.getElementById('queue-search-count');
     state.listeners = [].concat((options && options.onCountChange) || []);
     state.onPlayItem = options && typeof options.onPlayItem === 'function' ? options.onPlayItem : null;
 
@@ -807,6 +885,25 @@
         node.addEventListener('click', close);
       });
       if (els.body) els.body.addEventListener('click', onBodyClick);
+
+      // Champ de recherche : filtre d'affichage. Une requête non vide est
+      // effacée par ✕ ou Échap sans fermer la popup.
+      if (els.search) {
+        els.search.addEventListener('input', function () { setQuery(els.search.value); });
+        els.search.addEventListener('keydown', function (event) {
+          if (event.key !== 'Escape' || !state.query) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setQuery('');
+          els.search.focus();
+        });
+      }
+      if (els.searchClear) {
+        els.searchClear.addEventListener('click', function () {
+          setQuery('');
+          if (els.search) els.search.focus();
+        });
+      }
 
       var saveBtn = document.getElementById('queue-save-json');
       var loadBtn = document.getElementById('queue-load-json');
@@ -886,6 +983,9 @@
     isOpen: isOpen,
     showFolderAssociation: showFolderAssociation,
     setNowPlaying: setNowPlaying,
+    setQuery: setQuery,
+    normalizeSearch: normalizeSearch,
+    filteredCount: filteredCount,
     count: function () { return state.count; },
   };
 })();

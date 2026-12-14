@@ -40,6 +40,11 @@ const HTML = `
         <span id="queue-totals"></span>
         <button id="queue-close" class="modal-close" data-close-modal="queue" aria-label="Fermer">✕</button>
       </header>
+      <div class="queue-search" role="search">
+        <input id="queue-search-input" class="queue-search-input" type="search" />
+        <button id="queue-search-clear" class="queue-search-clear" type="button" hidden>✕</button>
+        <span id="queue-search-count" class="queue-search-count"></span>
+      </div>
       <div id="queue-mix-status"></div>
       <div id="queue-body" class="queue-body"></div>
     </div>
@@ -552,6 +557,123 @@ async function waitFor(predicate, label) {
   finishPlay.forEach((resolve) => resolve(true));
   lockWin.QueuePanel.close();
   lockDom.dom.window.close();
+
+  // --- Recherche : filtre d'affichage uniquement -------------------------
+  // Titre, artiste, nom de fichier, chemin relatif et identifiant sont
+  // cherchés ; la casse et les accents sont ignorés ; les termes se cumulent.
+  const searchDom = makeDom();
+  const sWin = searchDom.win;
+  const searchItems = [
+    makeEntry(0, { id: 'ABCdef12345', title: 'Été Salif Keita', uploader: 'Salif' }),
+    makeEntry(1, { src: 'sc', id: '123456789', title: 'Beta', uploader: 'Chaîne B' }),
+    makeEntry(2, { src: 'local', id: 'Album/01 - MELKIOR...WEND SAN SAKE.mp3',
+      path: 'Album/01 - MELKIOR...WEND SAN SAKE.mp3', title: 'MELKIOR...WEND SAN SAKE', uploader: '' }),
+    makeEntry(3, { id: 'ZZZZZZZZZZZ', title: 'Alpha Jazz', uploader: 'Jazz Band' }),
+  ];
+  let searchDeletes = [];
+  sWin.LocalAPI = {
+    available: () => true,
+    fetch: (url, options) => {
+      const method = (options && options.method) || 'GET';
+      if (method === 'DELETE') {
+        searchDeletes.push(Number(String(url).split('/').pop()));
+        searchItems.splice(searchDeletes[searchDeletes.length - 1], 1);
+        searchItems.forEach((entry, i) => { entry.index = i; });
+      }
+      const snapshot = searchItems.map((entry) => Object.assign({}, entry));
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({
+          count: snapshot.length,
+          totals: { durationSec: snapshot.reduce((sum, e) => sum + e.duration, 0) },
+          items: snapshot,
+        }),
+      });
+    },
+  };
+  sWin.I18n = {
+    t: (key) => key,
+    bindText(node, key) { node.textContent = key; },
+    bindAttribute(node, attr, key) { node.setAttribute(attr, key); },
+  };
+  sWin.PlaylistMix = { init() {}, status() { return { running: false }; }, isRunning() { return false; } };
+  const searchPlayed = [];
+  sWin.QueuePanel.init({ onPlayItem(item) { searchPlayed.push(item); return Promise.resolve(true); } });
+  sWin.QueuePanel.open();
+  await waitFor(() => sWin.document.querySelectorAll('.queue-row').length === 4, 'fixture recherche prêt');
+  const sRows = () => [...sWin.document.querySelectorAll('.queue-row')];
+  const visible = () => sRows().filter((row) => !row.hidden);
+  const totals = () => sWin.document.getElementById('queue-totals').textContent;
+  const searchInput = sWin.document.getElementById('queue-search-input');
+  const searchClear = sWin.document.getElementById('queue-search-clear');
+  const searchCount = sWin.document.getElementById('queue-search-count');
+
+  ok(visible().length === 4 && totals().indexOf('4 morceaux') === 0, 'sans requête : tout est affiché');
+  ok(searchCount.textContent === '4', 'compteur à droite du champ : total sans requête');
+  ok(searchInput === sWin.document.getElementById('queue-search-input'), 'champ de recherche présent dans la popup');
+
+  sWin.QueuePanel.setQuery('salif');
+  ok(visible().length === 1 && visible()[0].querySelector('.queue-title').textContent === 'Été Salif Keita',
+    'recherche par titre et artiste');
+  ok(searchCount.textContent === '1 / 4', 'compteur à droite du champ « 1 / 4 » pendant un filtre');
+  ok(totals().indexOf('4 morceaux') === 0, 'en-tête : total et durée inchangés par le filtre');
+  ok(searchClear.hidden === false, 'bouton ✕ visible avec une requête');
+
+  sWin.QueuePanel.setQuery('ETE');
+  ok(visible().length === 1, 'recherche insensible à la casse et aux accents (requête sans accent)');
+  sWin.QueuePanel.setQuery('été');
+  ok(visible().length === 1, 'requête accentuée trouve le titre accentué');
+  sWin.QueuePanel.setQuery('wend san sake.mp3');
+  ok(visible().length === 1 && visible()[0].querySelector('.queue-title').textContent.indexOf('MELKIOR') === 0,
+    'recherche par nom de fichier avec extension');
+  sWin.QueuePanel.setQuery('album/01');
+  ok(visible().length === 1, 'recherche par chemin relatif');
+  sWin.QueuePanel.setQuery('zzzzzzzzzzz');
+  ok(visible().length === 1, 'recherche par ID YouTube');
+  sWin.QueuePanel.setQuery('123456789');
+  ok(visible().length === 1 && visible()[0].querySelector('.queue-title').textContent === 'Beta',
+    'recherche par ID SoundCloud');
+  sWin.QueuePanel.setQuery('salif jazz');
+  ok(visible().length === 0 && searchCount.textContent === '0 / 4', 'termes cumulés (ET) : aucun résultat');
+  ok(sWin.document.getElementById('queue-body').textContent.trim().indexOf('Aucun') === -1,
+    'aucun texte d’erreur quand rien ne correspond');
+  ok(sWin.QueuePanel.count() === 4, 'le filtre ne change pas le compte de la playlist');
+
+  // ▶ et 🗑 sur une ligne filtrée gardent l'index réel de la playlist.
+  sWin.QueuePanel.setQuery('alpha');
+  ok(visible().length === 1, 'filtre avant action sur une ligne');
+  visible()[0].querySelector('.queue-play').click();
+  await waitFor(() => searchPlayed.length === 1, 'lecture depuis une ligne filtrée');
+  ok(searchPlayed[0].title === 'Alpha Jazz', '▶ charge bien l’entrée filtrée');
+  visible()[0].querySelector('.queue-del').click();
+  await waitFor(() => searchDeletes.length === 1, 'suppression depuis une ligne filtrée');
+  ok(searchDeletes[0] === 3, '🗑 supprime l’index réel (3), pas la position filtrée');
+
+  // Le rafraîchissement périodique réapplique le filtre sans vider le champ.
+  sWin.QueuePanel.setQuery('salif');
+  searchInput.value = 'salif';
+  await sWin.QueuePanel.refresh();
+  await waitFor(() => sRows().length === 3, 'relecture après suppression');
+  ok(visible().length === 1 && searchInput.value === 'salif', 'filtre et saisie conservés après relecture');
+
+  searchInput.dispatchEvent(new sWin.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  ok(visible().length === 3 && sWin.document.getElementById('queue-modal').hidden === false,
+    'Échap dans le champ efface la requête sans fermer la popup');
+  sWin.QueuePanel.setQuery('salif');
+  searchClear.click();
+  ok(visible().length === 3 && searchInput.value === '' && searchClear.hidden === true,
+    '✕ efface la requête et masque le bouton');
+
+  sWin.QueuePanel.setQuery('beta');
+  sWin.QueuePanel.close();
+  sWin.QueuePanel.open();
+  await waitFor(() => sRows().length === 3, 'réouverture');
+  ok(searchInput.value === '' && visible().length === 3, 'réouverture repart sans filtre');
+  sWin.QueuePanel.close();
+  await tick();
+  await tick();
+  searchDom.dom.window.close();
+
 
   if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }
   console.log('Popup file d’attente : toutes les assertions passent.');
