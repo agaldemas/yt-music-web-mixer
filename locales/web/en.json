@@ -215,7 +215,12 @@
     "transportPlayPause": "Play / Pause",
     "position": "Position",
     "duration": "Duration",
-    "positionSlider": "Track position"
+    "positionSlider": "Track position",
+    "streamInfo": "Stream technical details",
+    "streamInfoLoading": "Reading the audio header…",
+    "streamInfoFile": "MP3 from the local cache: {{file}}",
+    "streamInfoNotCached": "Remote stream: no local audio file, technical details unavailable. The MP3 is cached as soon as the track loads.",
+    "streamInfoUnavailable": "Technical details unavailable."
   },
   "search": {
     "placeholder": "Search for a track…",

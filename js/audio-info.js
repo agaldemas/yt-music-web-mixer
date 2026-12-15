@@ -24,6 +24,10 @@
   // envoi au back-end) ; seul le MP3 accepte l'écriture de tags ID3.
   var AUDIO_EXTENSIONS = /\.(mp3|flac|wav|wave|ogg|oga|opus|m4a|mp4|aac|wma|aif|aiff|webm)$/i;
 
+  // `window` n'existe pas côté serveur : les accès à l'hôte passent par ici,
+  // le même parseur sert au navigateur et à la fiche du MP3 en cache.
+  function host() { return typeof window !== 'undefined' ? window : null; }
+
   function isAudioFile(name) {
     return AUDIO_EXTENSIONS.test(String(name || ''));
   }
@@ -115,7 +119,8 @@
   }
 
   function mp3Info(b, size) {
-    var tagLen = window.ID3 && window.ID3.tagLength ? window.ID3.tagLength(b) : 0;
+    var id3 = host() && host().ID3;
+    var tagLen = id3 && id3.tagLength ? id3.tagLength(b) : 0;
     var frame = mpegFrame(b, tagLen ? Math.min(tagLen, b.length) : 0);
     var info = {
       container: 'MP3',
@@ -144,17 +149,18 @@
 
   function id3Summary(b) {
     var tags = { version: '', size: 0, artwork: false, title: '', artist: '', album: '', date: '', genre: '', track: '' };
-    if (!window.ID3) return tags;
-    var length = window.ID3.tagLength ? window.ID3.tagLength(b) : 0;
+    var id3 = host() && host().ID3;
+    if (!id3) return tags;
+    var length = id3.tagLength ? id3.tagLength(b) : 0;
     if (!length) return tags;
     tags.size = length;
-    var parsed = window.ID3.parseTag(b);
+    var parsed = id3.parseTag(b);
     tags.version = parsed ? 'ID3v2.' + parsed.version : 'ID3';
-    var values = window.ID3.metadata ? window.ID3.metadata(b, '') : {};
+    var values = id3.metadata ? id3.metadata(b, '') : {};
     ['title', 'artist', 'album', 'date', 'genre', 'track'].forEach(function (key) {
       tags[key] = String(values[key] || '');
     });
-    var pic = window.ID3.picture ? window.ID3.picture(b) : null;
+    var pic = id3.picture ? id3.picture(b) : null;
     tags.artwork = !!(pic && pic.bytes && pic.bytes.length);
     tags.artworkMime = tags.artwork ? pic.mime : '';
     tags.artworkSize = tags.artwork ? pic.bytes.length : 0;
@@ -334,7 +340,8 @@
   // kilo-octets) cacherait le premier cadre MPEG : on relit alors juste ce
   // qu'il faut pour l'atteindre, une seule fois.
   function tagOverflow(bytes) {
-    var length = window.ID3 && window.ID3.tagLength ? window.ID3.tagLength(bytes) : 0;
+    var id3 = host() && host().ID3;
+    var length = id3 && id3.tagLength ? id3.tagLength(bytes) : 0;
     if (!length || length <= bytes.length || length > MAX_TAG) return 0;
     return length + 4096;
   }
@@ -347,10 +354,11 @@
   }
 
   function readServer(path, end) {
-    if (!window.LocalAPI || !window.MusicLibrary) return Promise.resolve(null);
-    return window.LocalAPI.getToken().then(function (token) {
-      var url = window.MusicLibrary.url(path, token);
-      return window.LocalAPI.fetch(url, { cache: 'no-store', headers: { Range: 'bytes=0-' + end } })
+    var api = host() || {};
+    if (!api.LocalAPI || !api.MusicLibrary) return Promise.resolve(null);
+    return api.LocalAPI.getToken().then(function (token) {
+      var url = api.MusicLibrary.url(path, token);
+      return api.LocalAPI.fetch(url, { cache: 'no-store', headers: { Range: 'bytes=0-' + end } })
         .then(function (res) {
           if (!res.ok) throw new Error('HTTP ' + res.status);
           var range = res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-range') : '';
@@ -368,8 +376,9 @@
     }
     var path = String(source.path || '');
     if (!path) return Promise.resolve(null);
-    var folder = window.FolderLibrary && typeof window.FolderLibrary.resolve === 'function'
-      ? Promise.resolve(window.FolderLibrary.resolve(path)).catch(function () { return null; })
+    var folderApi = host() && host().FolderLibrary;
+    var folder = folderApi && typeof folderApi.resolve === 'function'
+      ? Promise.resolve(folderApi.resolve(path)).catch(function () { return null; })
       : Promise.resolve(null);
     return folder.then(function (file) {
       if (file && typeof file.slice === 'function') return readSlice(file, end).catch(function () { return null; });
@@ -428,5 +437,95 @@
     });
   }
 
-  window.AudioInfo = { parse: parse, inspect: inspect, containerOf: containerOf, isAudioFile: isAudioFile };
+  // ---- présentation (partagée entre le popup d'identification et le
+  // bandeau now-playing) : lignes [libellé, valeur] et résumé d'une ligne.
+  // `t` traduit les libellés (I18n) ; une valeur inconnue est omise.
+  function currentLang() {
+    if (typeof window !== 'undefined' && window.I18n && typeof window.I18n.getLanguage === 'function') {
+      return window.I18n.getLanguage();
+    }
+    if (typeof document !== 'undefined' && document.documentElement && document.documentElement.lang) {
+      return document.documentElement.lang;
+    }
+    return 'fr';
+  }
+
+  function formatNumber(value) {
+    try { return Number(value).toLocaleString(currentLang(), { maximumFractionDigits: 1 }); }
+    catch (_) { return String(value); }
+  }
+
+  function formatBytes(value, tr) {
+    if (!Number.isFinite(value) || value <= 0) return '';
+    if (value < 1024) return Math.round(value) + ' ' + tr('unitBytes');
+    if (value < 1048576) return formatNumber(Math.round(value / 102.4) / 10) + ' ' + tr('unitKb');
+    return formatNumber(Math.round(value / 104857.6) / 10) + ' ' + tr('unitMb');
+  }
+
+  function formatRate(value, tr) {
+    if (!Number.isFinite(value) || value <= 0) return '';
+    return value >= 1000
+      ? formatNumber(Math.round(value / 100) / 10) + ' ' + tr('unitKhz')
+      : Math.round(value) + ' Hz';
+  }
+
+  function formatDuration(value) {
+    if (!Number.isFinite(value) || value <= 0) return '';
+    var total = Math.round(value);
+    var minutes = Math.floor(total / 60);
+    var seconds = total % 60;
+    if (minutes < 60) return minutes + ':' + (seconds < 10 ? '0' : '') + seconds;
+    var hours = Math.floor(minutes / 60);
+    return hours + ':' + (minutes % 60 < 10 ? '0' : '') + (minutes % 60) + ':' + (seconds < 10 ? '0' : '') + seconds;
+  }
+
+  function channelLabel(count, tr) {
+    if (count === 1) return tr('channelMono');
+    if (count === 2) return tr('channelStereo');
+    return String(tr('channelMulti')).replace('{{count}}', String(count));
+  }
+
+  // options.tags = false : informations du flux seul (pas de tag ni pochette).
+  function format(info, t, options) {
+    var tr = typeof t === 'function' ? t : function (key) { return key; };
+    var withTags = !(options && options.tags === false);
+    if (!info) return { brief: '', rows: [] };
+    var rows = [];
+    var kind = [info.container, info.codec].filter(Boolean).join(' · ');
+    if (kind) rows.push([tr('infoFormat'), info.mode ? kind + ' (' + info.mode + ')' : kind]);
+    if (info.bitrate) rows.push([tr('infoBitrate'), Math.round(info.bitrate) + ' kbps']);
+    if (info.sampleRate) rows.push([tr('infoSampleRate'), formatRate(info.sampleRate, tr)]);
+    if (info.channels) rows.push([tr('infoChannels'), channelLabel(info.channels, tr)]);
+    if (info.bitDepth) rows.push([tr('infoBitDepth'), info.bitDepth + ' bits']);
+    if (info.duration) rows.push([tr('infoDuration'), formatDuration(info.duration)]);
+    if (info.size) rows.push([tr('infoSize'), formatBytes(info.size, tr)]);
+    var tags = info.tags || {};
+    if (withTags) {
+      rows.push([tr('infoTags'), tags.version
+        ? [tags.version, formatBytes(tags.size, tr)].filter(Boolean).join(' · ')
+        : tr('infoNoTags')]);
+      [['title', 'fieldTitle'], ['artist', 'fieldArtist'], ['album', 'fieldAlbum'],
+        ['date', 'fieldDate'], ['genre', 'fieldGenre'], ['track', 'fieldTrack']].forEach(function (pair) {
+        if (tags[pair[0]]) rows.push([tr(pair[1]), String(tags[pair[0]])]);
+      });
+      rows.push([tr('infoArtwork'), tags.artwork
+        ? [tags.artworkMime, formatBytes(tags.artworkSize, tr)].filter(Boolean).join(' · ')
+        : tr('infoNoArtwork')]);
+    }
+    var brief = [info.container, info.bitrate ? Math.round(info.bitrate) + ' kbps' : '',
+      formatRate(info.sampleRate, tr), info.channels ? channelLabel(info.channels, tr) : '']
+      .filter(Boolean).join(' · ');
+    return { brief: brief, rows: rows };
+  }
+
+  var api = {
+    parse: parse,
+    inspect: inspect,
+    containerOf: containerOf,
+    isAudioFile: isAudioFile,
+    format: format,
+  };
+  // Même parseur côté navigateur et côté serveur (fiche du MP3 en cache).
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  if (typeof window !== 'undefined') window.AudioInfo = api;
 })();

@@ -25,6 +25,10 @@ const { readMetaCache } = require('../youtube-meta');
 const { extractAudio, extracting, hasCached, cachePathFor } = require('../extract');
 const progress = require('../progress');
 const buildMp3Filename = require('../../js/mp3-filename');
+const AudioInfo = require('../../js/audio-info');
+
+// En-tête lu pour la fiche technique : assez pour tous les formats visés.
+const HEAD_BYTES = 256 * 1024;
 
 function audioRequest(req) {
   const id = req.params.id;
@@ -159,6 +163,39 @@ module.exports = function register(app) {
       });
     }
     res.status(202).json({ ready: false });
+  });
+
+  // GET fiche technique du MP3 en cache, sans jamais lancer d'extraction.
+  // Le parseur est celui du navigateur (`js/audio-info.js`, module dual) :
+  // mêmes champs et mêmes libellés que la fiche du popup d'identification.
+  app.get('/api/audio-info/:id', (req, res) => {
+    const audio = audioRequest(req);
+    if (!audio) return res.status(400).json({ error: 'Identifiant ou source invalide.' });
+    const { key, src } = audio;
+    res.setHeader('Cache-Control', 'no-store');
+    const file = cachePathFor(key);
+    if (!hasCached(key) || !fs.existsSync(file)) {
+      return res.json({ cached: false, source: src === 'yt' ? 'youtube' : 'soundcloud' });
+    }
+    try {
+      const fd = fs.openSync(file, 'r');
+      let head;
+      try {
+        const buffer = Buffer.alloc(HEAD_BYTES);
+        head = buffer.subarray(0, fs.readSync(fd, buffer, 0, HEAD_BYTES, 0));
+      } finally {
+        fs.closeSync(fd);
+      }
+      const size = fs.statSync(file).size;
+      res.json({
+        cached: true,
+        source: src === 'yt' ? 'youtube' : 'soundcloud',
+        fileName: path.basename(file),
+        info: AudioInfo.parse(new Uint8Array(head), size, file),
+      });
+    } catch (error) {
+      res.status(500).json({ error: 'Lecture de l’en-tête audio impossible.' });
+    }
   });
 
   // GET copie uniquement un MP3 terminé, sans lancer d'extraction.

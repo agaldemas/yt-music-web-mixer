@@ -335,6 +335,36 @@ function mp4Buffer(timescale, duration, sampleRate, channels) {
     ok(await failing.AudioInfo.inspect({ kind: 'path', path: 'x.mp3' }) === null, 'session refusée → null');
   }
 
+  // --- 14. Mise en forme partagée (`format`) ---------------------------
+  {
+    const win = makeWindow();
+    const tr = (key) => ({ unitKb: 'Ko', unitMb: 'Mo', unitKhz: 'kHz', unitBytes: 'octets',
+      infoFormat: 'Format', infoBitrate: 'Débit', infoSampleRate: 'Échantillonnage',
+      infoChannels: 'Canaux', infoDuration: 'Durée', infoSize: 'Taille',
+      infoTags: 'Tags', infoArtwork: 'Pochette', infoNoTags: 'aucun', infoNoArtwork: 'aucune',
+      channelMono: 'mono', channelStereo: 'stéréo' }[key] || key);
+    const bytes = mpegFrames(HEADER_CBR, FRAME_CBR, 3, TAGS);
+    const info = win.AudioInfo.parse(asBytes(bytes), 1000000, 'piste.mp3');
+    const rendered = win.AudioInfo.format(info, tr);
+    ok(rendered.brief === 'MP3 · 128 kbps · 44,1 kHz · stéréo', 'résumé : format, débit, échantillonnage, canaux');
+    const labels = rendered.rows.map((row) => row[0]);
+    ok(labels.includes('Format') && labels.includes('Débit') && labels.includes('Taille'), 'les champs techniques sont listés');
+    ok(labels.includes('Tags') && labels.includes('Pochette'), 'la fiche complète ajoute les tags et la pochette');
+    ok(rendered.rows.some((row) => row[0] === 'Taille') && /Ko|Mo|octets/.test(rendered.rows.find((row) => row[0] === 'Taille')[1]),
+      'la taille est formatée avec son unité');
+    const stream = win.AudioInfo.format(info, tr, { tags: false });
+    const streamLabels = stream.rows.map((row) => row[0]);
+    ok(!streamLabels.includes('Tags') && !streamLabels.includes('Pochette'),
+      'format(..., { tags: false }) : fiche du flux sans tags') ;
+    ok(stream.brief === rendered.brief, 'le résumé ne dépend pas des tags');
+    ok(win.AudioInfo.format(null, tr).rows.length === 0, 'info absente → aucune ligne');
+    // Module dual : le serveur importe le même parseur.
+    const nodeInfo = require('../js/audio-info');
+    ok(typeof nodeInfo.parse === 'function' && typeof nodeInfo.format === 'function',
+      'require() expose parse et format (fiche du MP3 en cache côté serveur)');
+    ok(nodeInfo.parse(asBytes(bytes), 1000000, 'piste.mp3').bitrate === 128, 'le serveur parse un MP3 avec le même code');
+  }
+
   console.log('\nAudio info : ' + pass + ' vérifications passées, ' + fail + ' échec(s).');
   if (fail) process.exit(1);
 })();

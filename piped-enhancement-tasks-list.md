@@ -1306,6 +1306,7 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 51 | 32 | Vignettes des MP3 locaux : pochette ID3 (APIC) chargée à la demande pour les lignes visibles, note ♪ en repli — `ID3.pictureUrl` partagé | 🟢 Interface | ✅ |
 | 52 | 33 | Fiche technique du fichier dans le popup d'identification : codec, débit, échantillonnage, canaux, durée, tags et pochette — `js/audio-info.js`, affichée quel que soit le résultat | 🟢 Interface | ✅ |
 | 53 | 33.1 | Identification ouverte à tous les formats audio locaux (WAV, FLAC, Ogg, M4A…) : bouton 🔎, `/api/identify` et lecture bornée à 16 Mio ; écriture des tags toujours réservée aux MP3 | 🟢 Interface / 🖧 Back-end | ✅ |
+| 54 | 34 | Fiche technique du flux dans le popup « ! » du bandeau titre : MP3 en cache décrit par `js/audio-info.js` (module dual) via `GET /api/audio-info/:id`, sous la description | 🟢 Interface / 🖧 Back-end | ✅ |
 
 ---
 
@@ -2014,6 +2015,52 @@ déjà décrire un WAV, un FLAC, un Ogg ou un M4A.
       « Appliquer » désactivé, statut expliquant la limite ID3.
 
 ---
+
+---
+
+## 34. Fiche technique du flux dans le popup « ! » du bandeau titre
+
+**Demande.** « Afficher ces informations pour une vidéo dans l'interface de lecture YouTube, et afficher
+les informations techniques du stream dans la fenêtre d'informations accédée avec le bouton (!) du
+bandeau titre, après les infos glanées. »
+
+**Comportement.** Le popup « ! » du bandeau now-playing garde la description YouTube puis, **en dessous**,
+une section « Informations techniques du flux » : format et codec, débit et mode CBR/VBR, échantillonnage,
+canaux, durée et taille du **MP3 mis en cache** pour ce morceau — mêmes champs que la fiche du popup
+d'identification, sans les tags ni la pochette. Sans fichier en cache, la section explique qu'aucun
+audio local n'existe et que le MP3 se met en cache au chargement. Rien n'est inventé : sans fichier, pas
+de valeurs. Un morceau local n'affiche pas cette section (la fiche du popup d'identification la porte).
+
+- [x] **Parseur partagé, pas de doublon.** `js/audio-info.js` devient un module dual
+      (`module.exports` en Node, `window.AudioInfo` au navigateur) : `AudioInfo.parse` sert au
+      navigateur **et** au serveur. Les accès à l'hôte (`ID3`, `LocalAPI`, `FolderLibrary`) passent par
+      un `host()` qui renvoie `null` hors navigateur.
+- [x] **Mise en forme partagée.** `AudioInfo.format(info, t, { tags })` remplace les fonctions
+      `formatBytes/formatRate/formatDuration/channelLabel/infoRows/briefOf` du popup d'identification :
+      mêmes libellés (`identify.info*`, `identify.channel*`, unités Ko/Mo/kHz) et même résumé pour les
+      deux surfaces. `js/identify-song.js` délègue à `AudioInfo.format`.
+- [x] **Nouvelle route `GET /api/audio-info/:id?src=yt|sc`** (`server/routes/audio.js`) : lit les
+      256 premiers Kio du MP3 en cache avec le parseur partagé. Elle **ne lance jamais d'extraction** :
+      `{ cached: false, source }` si le fichier est absent, `{ cached: true, fileName, info }` sinon.
+      400 sur identifiant invalide, 500 si l'en-tête est illisible.
+- [x] **Bandeau (`js/deck-controls.js`)** : la section est créée avec le popup et remplie à la première
+      ouverture (une requête par morceau, `_npTechId`), sous `identify.*` pour les libellés ;
+      `tr()` substitue `{{…}}`.
+- [x] **CSS** : `.np-desc-tech*` (bloc fixe sous le corps défilant, séparateur, valeurs en grille
+      `max-content 1fr`, `[hidden]` explicite) — le popup reste sous 500 px de haut.
+- [x] **i18n** : 5 clés `deck.*` (titre, fichier du cache, chargement, absence de cache, indisponible).
+- [x] **Tests** : `tests/test_audio_info.js` +9 vérifications (résumé, libellés, unités, `{tags:false}`,
+      module dual requis par le serveur) ; `tests/test_now_playing.js` étendu (section affichée sous la
+      description, fichier du cache nommé, champs techniques, pas de tags, cas « pas en cache »,
+      aucune section pour un fichier local). `npm test` 46/46, `check:syntax` 121/121, `i18n:check` OK.
+- [x] **Vérifié avec un vrai MP3 du cache** (serveur de test 5410, arrêté ensuite ;
+      `K_H3lvSCVz8`) : route `cached: true, fileName K_H3lvSCVz8.mp3` ; popup « ! » →
+      `Format MP3 · MPEG-1 Layer III (VBR)`, `Débit 137 kbps`, `Échantillonnage 48 kHz`,
+      `Canaux stéréo`, `Durée 2:06:19`, `Taille 123,9 Mo` — identiques à `ffprobe`
+      (`48000`, `2`, `129879510` octets, `7578.668 s`, `137100` b/s). Popup 420 × 300 px, bloc technique
+      contenu, corps non défilant. Identifiant inconnu → `cached: false`, note explicative, 0 ligne.
+- Hors v1 : fiche du flux distant réel (quand l'audio vient de Piped sans cache local), débit par
+  segment, choix de la piste YouTube (audio-only vs muxée).
 
 ### Hors v1
 

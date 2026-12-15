@@ -243,12 +243,19 @@
 
     npDesc.appendChild(npDescHead);
     npDesc.appendChild(npDescBody);
+    // Fiche technique du flux, sous la description (remplie à l'ouverture).
+    var npDescTech = document.createElement('div');
+    npDescTech.className = 'np-desc-tech';
+    npDescTech.hidden = true;
+    npDesc.appendChild(npDescTech);
     document.body.appendChild(npDesc);
     c.npDesc = npDesc;
     c.npDescBody = npDescBody;
+    c.npDescTech = npDescTech;
     c._npDescId = info.id || '';
     c._npDescText = '';
     c._npDescFailed = false;
+    c._npTechId = '';
     // Titre : texte (ellipsis). Le bouton YouTube est dans .np-actions,
     // au-dessus du bouton info "!" (colonne alignée à droite).
     if (c.els.npTitle) {
@@ -340,6 +347,86 @@
   // Bascule le popup description ouvert/fermé, et charge la description
   // une seule fois par morceau (cache sur c). Le texte va dans le corps
   // (.np-desc-body) pour préserver l'en-tête avec le bouton "X".
+  // Traduction locale : I18n si présent, clé brute sinon (dégradation lisible).
+  function tr(key, values) {
+    var text = (window.I18n && typeof window.I18n.t === 'function') ? window.I18n.t(key) : key;
+    if (values) Object.keys(values).forEach(function (name) {
+      text = String(text).split('{{' + name + '}}').join(String(values[name]));
+    });
+    return text;
+  }
+
+  // Fiche technique du flux : MP3 du cache local si présent (mêmes champs que
+  // le popup d'identification), sinon mention explicite qu'aucun fichier local
+  // n'existe. Lu une seule fois par morceau, à l'ouverture du popup.
+  function renderTech(c) {
+    var box = c.npDescTech;
+    if (!box) return;
+    var np = c.nowPlaying || {};
+    var id = String(np.id || c._npDescId || '');
+    if (!id || np.sourceKind === 'local') { box.hidden = true; return; }
+    box.hidden = false;
+    if (c._npTechId === id && box.childNodes.length) return;
+    c._npTechId = id;
+    box.textContent = '';
+    var heading = document.createElement('h4');
+    heading.className = 'np-desc-tech-title';
+    heading.textContent = tr('deck.streamInfo');
+    box.appendChild(heading);
+    var note = document.createElement('p');
+    note.className = 'np-desc-tech-note';
+    note.textContent = tr('deck.streamInfoLoading');
+    box.appendChild(note);
+
+    function finish(text) {
+      if (c._npTechId !== id) return;
+      box.textContent = '';
+      box.appendChild(heading);
+      var line = document.createElement('p');
+      line.className = 'np-desc-tech-note';
+      line.textContent = text;
+      box.appendChild(line);
+    }
+
+    var src = np.provider === 'soundcloud' ? 'sc' : 'yt';
+    var url = '/api/audio-info/' + encodeURIComponent(id) + '?src=' + src;
+    var fetchImpl = (window.LocalAPI && window.LocalAPI.fetch) ? window.LocalAPI.fetch : fetch;
+    fetchImpl(url)
+      .then(function (response) { return response.ok ? response.json() : Promise.reject(new Error('HTTP ' + response.status)); })
+      .then(function (data) {
+        if (c._npTechId !== id) return;
+        if (!data || !data.cached || !data.info) {
+          finish(tr('deck.streamInfoNotCached'));
+          return;
+        }
+        box.textContent = '';
+        box.appendChild(heading);
+        // Les libellés techniques vivent sous `identify.*` (partagés avec le
+        // popup d'identification).
+        var rows = window.AudioInfo && typeof window.AudioInfo.format === 'function'
+          ? window.AudioInfo.format(data.info, function (key) { return tr('identify.' + key); }, { tags: false }).rows
+          : [];
+        if (data.fileName) {
+          var file = document.createElement('p');
+          file.className = 'np-desc-tech-note';
+          file.textContent = tr('deck.streamInfoFile', { file: data.fileName });
+          box.appendChild(file);
+        }
+        var list = document.createElement('dl');
+        list.className = 'np-desc-tech-list';
+        rows.forEach(function (row) {
+          var label = document.createElement('dt');
+          label.textContent = row[0];
+          var value = document.createElement('dd');
+          value.textContent = row[1];
+          list.appendChild(label);
+          list.appendChild(value);
+        });
+        box.appendChild(list);
+      })
+      .catch(function () { finish(tr('deck.streamInfoUnavailable')); });
+  }
+
   function showDesc(c) {
     var el = c.npDesc;
     if (!el || el.classList.contains('np-desc-visible')) return;
@@ -385,6 +472,7 @@
       if (body) body.textContent = c._npDescText || 'Description indisponible.';
       el.classList.add('np-desc-visible');
     }
+    renderTech(c);
     if (c.els.npInfoBtn) c.els.npInfoBtn.classList.add('is-active');
   }
 

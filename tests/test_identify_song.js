@@ -68,9 +68,11 @@ win.LocalAPI = {
   },
 };
 // Fiche technique : en-tête lu localement, indépendamment de l'identification.
+// La mise en forme est celle du module réel (`AudioInfo.format`), partagée avec
+// le bandeau now-playing.
 const inspected = [];
-win.AudioInfo = {
-  isAudioFile: (name) => /\.(mp3|flac|wav|wave|ogg|oga|opus|m4a|aac|wma|aif|aiff|webm)$/i.test(String(name || '')),
+const audioInfoModule = require('../js/audio-info');
+win.AudioInfo = Object.assign({}, audioInfoModule, {
   inspect: async (source) => {
     inspected.push(source);
     return {
@@ -80,7 +82,7 @@ win.AudioInfo = {
         title: 'Titre intégré', artist: 'Artiste intégré', album: '', date: '', genre: '', track: '' },
     };
   },
-};
+});
 win.state = {
   sourceKind: { A: 'local', B: 'youtube' },
   localFiles: { A: file },

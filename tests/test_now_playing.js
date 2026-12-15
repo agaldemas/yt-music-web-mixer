@@ -34,7 +34,7 @@ win.LocalAPI = {
     ? { ok: url === '/api/video-info/' + firstId, json: async () => ({ title: 'Frank Zappa (oEmbed)' }) }
     : win.fetch(url, options),
 };
-for (const name of ['config', 'youtube', 'deck-controls', 'search', 'mixer', 'app']) win.eval(read('js/' + name + '.js'));
+for (const name of ['config', 'id3', 'audio-info', 'youtube', 'deck-controls', 'search', 'mixer', 'app']) win.eval(read('js/' + name + '.js'));
 win.localStorage.setItem(win.YT_CONFIG.STORAGE_KEYS.LAST_VIDEO_A, firstId);
 
 (async function () {
@@ -79,6 +79,66 @@ win.localStorage.setItem(win.YT_CONFIG.STORAGE_KEYS.LAST_VIDEO_A, firstId);
     win.DeckTransport.clearDownloadStatus('A');
     assert.equal(status.hidden, true);
     assert.equal(title(), player.metadata.title);
-    console.log('Bandeau : titre IFrame tardif, réponse périmée et statut indépendant vérifiés.');
+    // --- Fiche technique du flux dans le popup « ! » --------------------
+    // Catalogue minimal : les libellés partagés viennent de `identify.*`/`deck.*`.
+    const labels = {
+      'deck.streamInfo': 'Informations techniques du flux',
+      'deck.streamInfoLoading': 'Lecture de l’en-tête audio…',
+      'deck.streamInfoFile': 'MP3 du cache local : {{file}}',
+      'deck.streamInfoNotCached': 'Flux distant : aucun fichier audio local.',
+      'deck.streamInfoUnavailable': 'Informations techniques indisponibles.',
+      'infoFormat': 'Format', 'infoBitrate': 'Débit', 'infoSampleRate': 'Échantillonnage',
+      'infoChannels': 'Canaux', 'infoBitDepth': 'Résolution', 'infoDuration': 'Durée', 'infoSize': 'Taille',
+      'infoTags': 'Tags', 'infoArtwork': 'Pochette', 'infoNoTags': 'aucun', 'infoNoArtwork': 'aucune',
+      'channelMono': 'mono', 'channelStereo': 'stéréo', 'channelMulti': '{{count}} canaux',
+      'unitBytes': 'octets', 'unitKb': 'Ko', 'unitMb': 'Mo', 'unitKhz': 'kHz',
+    };
+    win.I18n = {
+      t: (key) => labels[key] || labels[String(key).replace(/^identify\./, '')] || key,
+      getLanguage: () => 'fr',
+      bindAttribute: () => {},
+      bindText: () => {},
+    };
+    const techInfo = {
+      container: 'MP3', codec: 'MPEG-1 Layer III', bitrate: 128, mode: 'CBR',
+      sampleRate: 44100, channels: 2, bitDepth: null, duration: 245, size: 4100000,
+      tags: { version: 'ID3v2.3', size: 4000, artwork: false },
+    };
+    let techPayload = { cached: true, source: 'youtube', fileName: nextId + '.mp3', info: techInfo };
+    win.LocalAPI.fetch = async (url) => {
+      if (url.startsWith('/api/audio-info/')) return { ok: true, json: async () => techPayload };
+      if (url.startsWith('/api/description/')) return { ok: true, json: async () => ({ description: 'Tracklist' }) };
+      return { ok: true, json: async () => ({}) };
+    };
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+    win.state.videoIds.A = nextId;
+    win.DeckTransport.setNowPlaying('A', { id: nextId, title: 'Kind of Blue', uploader: '', thumbnailUrl: '', modeLabel: 'YT IFrame', sourceKind: 'youtube', fileName: '' });
+    const infoBtn = panel.querySelector('.np-info-btn');
+    assert.ok(infoBtn, 'le bouton « ! » est présent pour une vidéo distante');
+    infoBtn.click();
+    await settle();
+    const tech = win.document.querySelector('.np-desc-tech');
+    assert.ok(tech && !tech.hidden, 'la fiche technique apparaît sous la description');
+    assert.equal(tech.querySelector('.np-desc-tech-title').textContent, 'Informations techniques du flux');
+    assert.match(tech.querySelector('.np-desc-tech-note').textContent, new RegExp(nextId + '\\.mp3'), 'le fichier du cache est nommé');
+    const techLabels = [...tech.querySelectorAll('dt')].map((n) => n.textContent);
+    const techValues = [...tech.querySelectorAll('dd')].map((n) => n.textContent);
+    assert.ok(techLabels.includes('Format') && techLabels.includes('Débit') && techLabels.includes('Échantillonnage'), 'les champs techniques du flux sont listés');
+    assert.ok(techValues.includes('128 kbps'), 'le débit du flux est affiché');
+    assert.ok(!techLabels.includes('Tags') && !techLabels.includes('Pochette'), 'la fiche du flux ne répète pas les tags du fichier local');
+
+    techPayload = { cached: false, source: 'youtube' };
+    win.state.videoIds.A = firstId;
+    win.DeckTransport.setNowPlaying('A', { id: firstId, title: 'Autre morceau', uploader: '', thumbnailUrl: '', modeLabel: 'YT IFrame', sourceKind: 'youtube', fileName: '' });
+    panel.querySelector('.np-info-btn').click();
+    await settle();
+    const techMissing = win.document.querySelector('.np-desc-tech');
+    assert.equal(techMissing.querySelector('.np-desc-tech-note').textContent, 'Flux distant : aucun fichier audio local.', 'sans MP3 en cache, la fiche explique pourquoi');
+
+    win.DeckTransport.setNowPlaying('A', { id: '', title: 'Piste locale', uploader: '', thumbnailUrl: '', modeLabel: 'Fichier local', sourceKind: 'local', fileName: 'Piste locale.mp3' });
+    panel.querySelector('.np-info-btn');
+    const localNote = win.document.querySelector('.np-desc-tech');
+    assert.ok(!localNote || localNote.hidden, 'aucune fiche de flux pour un fichier local');
+    console.log('Bandeau : titre IFrame tardif, réponse périmée, statut indépendant et fiche technique du flux vérifiés.');
   } finally { win.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

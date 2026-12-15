@@ -215,7 +215,12 @@
     "transportPlayPause": "Lecture / Pause",
     "position": "Position",
     "duration": "Durée",
-    "positionSlider": "Position du morceau"
+    "positionSlider": "Position du morceau",
+    "streamInfo": "Informations techniques du flux",
+    "streamInfoLoading": "Lecture de l’en-tête audio…",
+    "streamInfoFile": "MP3 du cache local : {{file}}",
+    "streamInfoNotCached": "Flux distant : aucun fichier audio local, informations techniques indisponibles. Le MP3 est mis en cache dès le chargement.",
+    "streamInfoUnavailable": "Informations techniques indisponibles."
   },
   "search": {
     "placeholder": "Rechercher un morceau…",

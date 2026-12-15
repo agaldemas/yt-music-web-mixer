@@ -64,77 +64,17 @@
     return window.I18n && typeof window.I18n.getLanguage === 'function' ? window.I18n.getLanguage() : 'fr';
   }
 
-  function formatNumber(value) {
-    try { return Number(value).toLocaleString(lang(), { maximumFractionDigits: 1 }); }
-    catch (_) { return String(value); }
-  }
-
-  function formatBytes(value) {
-    if (!Number.isFinite(value) || value <= 0) return '';
-    if (value < 1024) return Math.round(value) + ' ' + t('unitBytes');
-    if (value < 1048576) return formatNumber(Math.round(value / 102.4) / 10) + ' ' + t('unitKb');
-    return formatNumber(Math.round(value / 104857.6) / 10) + ' ' + t('unitMb');
-  }
-
-  function formatRate(value) {
-    if (!Number.isFinite(value) || value <= 0) return '';
-    return value >= 1000 ? formatNumber(Math.round(value / 100) / 10) + ' ' + t('unitKhz') : Math.round(value) + ' Hz';
-  }
-
-  function formatDuration(value) {
-    if (!Number.isFinite(value) || value <= 0) return '';
-    var total = Math.round(value);
-    var minutes = Math.floor(total / 60);
-    var seconds = total % 60;
-    if (minutes < 60) return minutes + ':' + (seconds < 10 ? '0' : '') + seconds;
-    var hours = Math.floor(minutes / 60);
-    return hours + ':' + (minutes % 60 < 10 ? '0' : '') + (minutes % 60) + ':' + (seconds < 10 ? '0' : '') + seconds;
-  }
-
-  function channelLabel(count) {
-    if (count === 1) return t('channelMono');
-    if (count === 2) return t('channelStereo');
-    return String(t('channelMulti')).replace('{{count}}', String(count));
-  }
-
-  // Lignes de la fiche : [libellé, valeur]. Une valeur inconnue est omise
-  // plutôt qu'affichée vide.
-  function infoRows(info) {
-    var rows = [];
-    var format = [info.container, info.codec].filter(Boolean).join(' · ');
-    if (format) rows.push([t('infoFormat'), info.mode ? format + ' (' + info.mode + ')' : format]);
-    if (info.bitrate) rows.push([t('infoBitrate'), Math.round(info.bitrate) + ' kbps']);
-    if (info.sampleRate) rows.push([t('infoSampleRate'), formatRate(info.sampleRate)]);
-    if (info.channels) rows.push([t('infoChannels'), channelLabel(info.channels)]);
-    if (info.bitDepth) rows.push([t('infoBitDepth'), info.bitDepth + ' bits']);
-    if (info.duration) rows.push([t('infoDuration'), formatDuration(info.duration)]);
-    if (info.size) rows.push([t('infoSize'), formatBytes(info.size)]);
-    var tags = info.tags || {};
-    rows.push([t('infoTags'), tags.version
-      ? [tags.version, formatBytes(tags.size)].filter(Boolean).join(' · ')
-      : t('infoNoTags')]);
-    [['title', 'fieldTitle'], ['artist', 'fieldArtist'], ['album', 'fieldAlbum'],
-      ['date', 'fieldDate'], ['genre', 'fieldGenre'], ['track', 'fieldTrack']].forEach(function (pair) {
-      if (tags[pair[0]]) rows.push([t(pair[1]), String(tags[pair[0]])]);
-    });
-    rows.push([t('infoArtwork'), tags.artwork
-      ? [tags.artworkMime, formatBytes(tags.artworkSize)].filter(Boolean).join(' · ')
-      : t('infoNoArtwork')]);
-    return rows;
-  }
-
-  function briefOf(info) {
-    return [info.container, info.bitrate ? Math.round(info.bitrate) + ' kbps' : '',
-      formatRate(info.sampleRate), info.channels ? channelLabel(info.channels) : '']
-      .filter(Boolean).join(' · ');
-  }
-
+  // Mise en forme partagée avec le bandeau now-playing : `AudioInfo.format`.
   function renderInfo(info) {
     if (!infoNode || !infoBriefNode || !infoListNode) return;
     infoListNode.textContent = '';
     infoBriefNode.textContent = '';
-    if (!info) { infoNode.hidden = true; return; }
-    infoRows(info).forEach(function (row) {
+    if (!info || !window.AudioInfo || typeof window.AudioInfo.format !== 'function') {
+      infoNode.hidden = true;
+      return;
+    }
+    var rendered = window.AudioInfo.format(info, t);
+    rendered.rows.forEach(function (row) {
       var label = document.createElement('dt');
       label.textContent = row[0];
       var value = document.createElement('dd');
@@ -142,7 +82,7 @@
       infoListNode.appendChild(label);
       infoListNode.appendChild(value);
     });
-    infoBriefNode.textContent = briefOf(info);
+    infoBriefNode.textContent = rendered.brief;
     infoNode.hidden = false;
   }
 

@@ -1058,6 +1058,34 @@ body.mode-piped #player-B {
   word-break: break-word;
   overflow-y: auto;
 }
+/* Fiche technique du flux, sous la description du popup « ! ». */
+.np-desc-tech {
+  flex: 0 0 auto;
+  padding: 8px 12px 10px;
+  border-top: 1px solid #2e3444;
+  background: #101217;
+}
+.np-desc-tech[hidden] { display: none; }
+.np-desc-tech-title {
+  margin: 0 0 6px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #cbd2e0;
+}
+.np-desc-tech-note {
+  margin: 0 0 6px;
+  font-size: 0.7rem;
+  color: #8993a2;
+}
+.np-desc-tech-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 10px;
+  margin: 0;
+  font-size: 0.72rem;
+}
+.np-desc-tech-list dt { color: #8993a2; }
+.np-desc-tech-list dd { margin: 0; color: #e5e7eb; overflow-wrap: anywhere; }
 /* Bouton info "!" : aligné à droite dans deck-nowplaying, sous le bouton YouTube */
 .np-actions {
   display: flex;
