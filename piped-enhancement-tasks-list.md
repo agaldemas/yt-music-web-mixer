@@ -1307,6 +1307,7 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 52 | 33 | Fiche technique du fichier dans le popup d'identification : codec, débit, échantillonnage, canaux, durée, tags et pochette — `js/audio-info.js`, affichée quel que soit le résultat | 🟢 Interface | ✅ |
 | 53 | 33.1 | Identification ouverte à tous les formats audio locaux (WAV, FLAC, Ogg, M4A…) : bouton 🔎, `/api/identify` et lecture bornée à 16 Mio ; écriture des tags toujours réservée aux MP3 | 🟢 Interface / 🖧 Back-end | ✅ |
 | 54 | 34 | Fiche technique du flux dans le popup « ! » du bandeau titre : MP3 en cache décrit par `js/audio-info.js` (module dual) via `GET /api/audio-info/:id`, sous la description | 🟢 Interface / 🖧 Back-end | ✅ |
+| 55 | 35 | Fixtures audio réelles versionnées dans `tests/samples/` (MP3 + WAV) et `test_identify_samples.js` : identification rejouable sans volume externe, WAV identifié de bout en bout, `SKIP` si fixture absente | 🟢 Tests | ✅ |
 
 ---
 
@@ -2070,6 +2071,39 @@ de valeurs. Un morceau local n'affiche pas cette section (la fiche du popup d'id
   dans le périmètre du backend.
 
 *(Ordre d'implémentation et risque : lignes 37 à 45 du tableau §20.)*
+
+---
+
+## 35. Fixtures audio réelles des tests d'identification
+
+**Constat.** Vérifier l'identification (Shazam puis AcoustID) reposait sur des MP3 du volume externe
+`MUSIC_DIV3`, donc sur une machine et un disque particuliers. Aucun test ne pouvait rejouer une
+identification réelle, et le cas d'un fichier `.wav` n'était couvert par rien alors que la route et le
+bouton 🔎 l'acceptent depuis §33.1.
+
+- [x] **`tests/samples/` versionné** : `08-piste-8.mp3`, `09-piste-9.mp3`, `10-piste-10.mp3` (noms
+      neutres, cas réel), `awilo-longomba-coupe-bibamba.mp3` (identité connue), `awilo-coupe-bibamba-30s.wav`
+      (30 premières secondes du même titre converties avec ffmpeg) et `papi.wav` (WAV réel conservé comme
+      exemple pour les fonctions à venir). Environ 19 Mo, documentés par `tests/samples/README.md`.
+- [x] **Aucun test ne dépend plus du volume** : la fixture est copiée dans un dossier musique temporaire
+      (`fs.mkdtempSync`) quand il en faut un, et une fixture absente produit un `SKIP:` avec succès au
+      lieu d'un échec. Vérifié : plus aucune occurrence de `MUSIC_DIV3` ou `/Volumes/` dans `tests/`.
+- [x] **Nouveau `tests/test_identify_samples.js`** (enregistré dans `tests/run-all.js`), sans réseau :
+      `AudioInfo.isAudioFile` accepte chaque format, `/api/identify` accepte les fixtures par chemin,
+      un WAV reste identifiable mais refuse l'écriture de tags (`unsupported-audio`, fichier intact),
+      `shazamio-core` extrait une signature réelle (7997 ms) de chaque MP3 **et** de chaque WAV, et
+      `fpcalc` en calcule l'empreinte (ignoré si le binaire manque).
+- [x] **Identification en ligne facultative** (`YTWM_ONLINE_TESTS=1`) : les fixtures à identité connue
+      doivent correspondre. Mesuré : `awilo-longomba-coupe-bibamba.mp3` **et**
+      `awilo-coupe-bibamba-30s.wav` → Shazam « Awilo Longomba — Coupé Bibamba » ; les trois `piste N`
+      et `papi.wav` ne correspondent pas, toléré et journalisé. Un WAV est donc bien identifiable de
+      bout en bout, seul le retagage reste réservé aux MP3.
+- [x] **Documentation** : `tests/README.md` décrit les fixtures et la variable d'activation ; la règle
+      « une fixture absente = SKIP, jamais un échec » y est inscrite.
+- [x] **Vérifié** : `npm test` 47/47 fichiers, `npm run check:syntax` 122/122, `npm run i18n:check` OK.
+
+- Hors v1 : fixtures de WAV multicanal ou haute fréquence, échantillon SoundCloud, identification
+  rejouée en CI (réseau et clés requis).
 
 ---
 

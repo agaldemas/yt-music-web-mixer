@@ -43,6 +43,7 @@ const TESTS = [
   'test_local_api.js',
   'test_music_recognition.js',
   'test_identify_routes.js',
+  'test_identify_samples.js',
   'test_identify_song.js',
   'test_music_library.js',
   'test_deck_messages.js',

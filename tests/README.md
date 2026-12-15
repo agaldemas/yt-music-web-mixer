@@ -50,3 +50,19 @@ node tests/test_audio_track.js
   peut être lancé en CI sans connectivité Internet.
 - Les chemins sont relatifs (`path.resolve(__dirname, '..')`), donc la
   suite est portable quel que soit le répertoire de travail.
+
+## Fixtures audio
+
+`tests/samples/` contient les fichiers audio réels des tests (MP3 et WAV) :
+la suite ne dépend d'aucun volume externe. Voir `tests/samples/README.md`.
+Un test qui a besoin d'un dossier musique copie la fixture dans un dossier
+temporaire ; une fixture absente produit un `SKIP:` et non un échec.
+
+`test_identify_samples.js` vérifie hors réseau que chaque format est accepté
+(`audio-info`, route `/api/identify`), que `shazamio-core` en extrait une
+signature et que `fpcalc` en calcule l'empreinte. L'identification réelle est
+facultative :
+
+```bash
+YTWM_ONLINE_TESTS=1 node tests/test_identify_samples.js
+```
