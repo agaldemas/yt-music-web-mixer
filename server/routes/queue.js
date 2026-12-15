@@ -166,6 +166,23 @@ module.exports = function register(app, ctx) {
     }));
   });
 
+  // --- PATCH /api/queue/local-path ---
+  // Renomme une référence locale sans retirer/réajouter sa ligne ni changer l'ordre.
+  app.patch('/api/queue/local-path', express.json({ limit: '8kb' }), (req, res) => {
+    const body = req.body || {};
+    if (typeof body.oldPath !== 'string' || typeof body.newPath !== 'string' || !store.renameLocalPath) {
+      return res.status(400).json({ ok: false, error: 'Chemins locaux invalides.' });
+    }
+    try {
+      const result = store.renameLocalPath(body.oldPath, body.newPath, {
+        title: body.title, uploader: body.uploader, size: body.size,
+      });
+      res.json(Object.assign({ ok: true }, result));
+    } catch (error) {
+      res.status(400).json({ ok: false, error: error.message || 'Chemin local invalide.' });
+    }
+  });
+
   // --- DELETE /api/queue/:index ---
   // L'index est la position affichée (0 = tête de liste).
   app.delete('/api/queue/:index', (req, res) => {

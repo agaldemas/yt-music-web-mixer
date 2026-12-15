@@ -435,9 +435,11 @@
     var info = { title: '', uploader: '', thumbnailUrl: '', modeLabel: isDj ? 'DJ · DSP' : state.resolvedMode === 'soundcloud' ? 'SoundCloud' : 'YT IFrame', id: videoId };
 
     if (state.sourceKind[deck] === 'local') {
+      info.sourceKind = 'local';
       if (player) {
         var localPath = player.lastLocalPath || '';
         var localName = player.lastLocalTitle || player.lastLocalFileName || localPath.split('/').pop() || '';
+        info.fileName = player.lastLocalFileName || localPath.split('/').pop() || '';
         info.title = localName || 'Fichier local';
         info.uploader = player.lastLocalArtist || '';
         info.thumbnailUrl = player.lastLocalCover || FALLBACK_THUMB;
@@ -485,6 +487,9 @@
     // Synchronise le bouton "Save local" (local-save.js) avec l'état du deck
     if (window.LocalSave && typeof window.LocalSave.updateSaveButtonState === 'function') {
       window.LocalSave.updateSaveButtonState(deck, info);
+    }
+    if (window.IdentifySong && typeof window.IdentifySong.syncDeck === 'function') {
+      window.IdentifySong.syncDeck(deck);
     }
   }
 
@@ -2463,6 +2468,11 @@
     const saveBtn = document.getElementById('api-key-save');
     const clearBtn = document.getElementById('api-key-clear');
     const status = document.getElementById('api-key-status');
+    const acoustidInput = document.getElementById('acoustid-app-key-input');
+    const acoustidUserInput = document.getElementById('acoustid-user-key-input');
+    const acoustidSaveBtn = document.getElementById('acoustid-app-key-save');
+    const acoustidClearBtn = document.getElementById('acoustid-app-key-clear');
+    const acoustidStatus = document.getElementById('acoustid-app-key-status');
     if (!btn || !modal || !input || !saveBtn || !clearBtn || !status) return;
 
     function updateButtonIndicator() {
@@ -2493,6 +2503,21 @@
       status.removeAttribute('data-i18n-text-params');
       status.className = 'modal-status';
       status.hidden = true;
+    }
+    function showAcoustidStatus(key, ok) {
+      if (!acoustidStatus) return;
+      if (window.I18n) window.I18n.bindText(acoustidStatus, key);
+      else acoustidStatus.textContent = '';
+      acoustidStatus.className = 'modal-status ' + (ok ? 'modal-status-ok' : 'modal-status-err');
+      acoustidStatus.hidden = false;
+    }
+    function hideAcoustidStatus() {
+      if (!acoustidStatus) return;
+      acoustidStatus.textContent = '';
+      acoustidStatus.removeAttribute('data-i18n');
+      acoustidStatus.removeAttribute('data-i18n-text-params');
+      acoustidStatus.className = 'modal-status';
+      acoustidStatus.hidden = true;
     }
 
     // Gestion des onglets Client / Serveur
@@ -2591,7 +2616,15 @@
 
     function openModal() {
       input.value = SEARCH.getApiKey() || '';
+      try {
+        if (acoustidInput) acoustidInput.value = localStorage.getItem(CFG.STORAGE_KEYS.ACOUSTID_APP_KEY) || '';
+        if (acoustidUserInput) acoustidUserInput.value = localStorage.getItem(CFG.STORAGE_KEYS.ACOUSTID_USER_KEY) || '';
+      } catch (_) {
+        if (acoustidInput) acoustidInput.value = '';
+        if (acoustidUserInput) acoustidUserInput.value = '';
+      }
       hideStatus();
+      hideAcoustidStatus();
       syncSettingsModeSelect();
       modal.hidden = false;
       // Petit délai pour laisser le focus avant transition
@@ -2601,6 +2634,7 @@
     function closeModal() {
       modal.hidden = true;
       hideStatus();
+      hideAcoustidStatus();
     }
 
     btn.addEventListener('click', openModal);
@@ -2638,6 +2672,46 @@
       SEARCH.setApiKey('');
       updateButtonIndicator();
       showStatus('settings.apiKey.deleted', true);
+    });
+
+    if (acoustidSaveBtn && acoustidInput) {
+      acoustidSaveBtn.addEventListener('click', function () {
+        const appKey = String(acoustidInput.value || '').trim();
+        const userKey = String(acoustidUserInput && acoustidUserInput.value || '').trim();
+        try {
+          if (appKey) localStorage.setItem(CFG.STORAGE_KEYS.ACOUSTID_APP_KEY, appKey);
+          else localStorage.removeItem(CFG.STORAGE_KEYS.ACOUSTID_APP_KEY);
+          if (userKey) localStorage.setItem(CFG.STORAGE_KEYS.ACOUSTID_USER_KEY, userKey);
+          else localStorage.removeItem(CFG.STORAGE_KEYS.ACOUSTID_USER_KEY);
+          const messageKey = appKey ? 'settings.acoustid.saved'
+            : userKey ? 'settings.acoustid.savedWithoutAppKey' : 'settings.acoustid.deleted';
+          showAcoustidStatus(messageKey, !!appKey);
+        } catch (_) {
+          showAcoustidStatus('settings.acoustid.invalid', false);
+        }
+      });
+    }
+    if (acoustidClearBtn && acoustidInput) {
+      acoustidClearBtn.addEventListener('click', function () {
+        acoustidInput.value = '';
+        if (acoustidUserInput) acoustidUserInput.value = '';
+        try {
+          localStorage.removeItem(CFG.STORAGE_KEYS.ACOUSTID_APP_KEY);
+          localStorage.removeItem(CFG.STORAGE_KEYS.ACOUSTID_USER_KEY);
+          showAcoustidStatus('settings.acoustid.deleted', true);
+        } catch (_) {
+          showAcoustidStatus('settings.acoustid.invalid', false);
+        }
+      });
+    }
+    [acoustidInput, acoustidUserInput].forEach(function (keyInput) {
+      if (!keyInput || !acoustidSaveBtn) return;
+      keyInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          acoustidSaveBtn.click();
+        }
+      });
     });
 
     // Enter dans l'input enregistre

@@ -3,6 +3,8 @@
 window.YT_CONFIG = {
   STORAGE_KEYS: {
     API_KEY: 'youtubeApiKey',
+    ACOUSTID_APP_KEY: 'acoustidAppKey',
+    ACOUSTID_USER_KEY: 'acoustidUserKey',
     LAST_VIDEO_A: 'lastVideoIdA',
     LAST_VIDEO_B: 'lastVideoIdB',
     LAST_QUERY_A: 'lastSearchQueryA',

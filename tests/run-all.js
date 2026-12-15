@@ -6,6 +6,7 @@ const { spawnSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '..');
 const TESTS = [
   'test_id3.js',
+  'test_id3_write.js',
   'test_task_queue.js',
   'test_piped_streams.js',
   'test_youtube.js',
@@ -30,6 +31,7 @@ const TESTS = [
   'test_messages.js',
   'test_queue_playlist.js',
   'test_queue_routes.js',
+  'test_queue_rename.js',
   'test_queue_panel.js',
   'test_playlist_covers.js',
   'test_queue_row_play.js',
@@ -38,6 +40,9 @@ const TESTS = [
   'test_playlist_mix.js',
   'test_bpm_detector.js',
   'test_local_api.js',
+  'test_music_recognition.js',
+  'test_identify_routes.js',
+  'test_identify_song.js',
   'test_music_library.js',
   'test_deck_messages.js',
   'test_visualizer.js',

@@ -27,6 +27,17 @@ const artist = Buffer.concat([Buffer.from([3]), Buffer.from('Artiste')]);
 const parsed = context.window.ID3.metadata(tag([frame('TIT2', title, 3), frame('TPE1', artist, 3)], 3), 'fallback.mp3');
 ok(parsed.title === 'Titre UTF-8', 'octet encodage non retiré');
 ok(parsed.artist === 'Artiste', 'artiste incorrect');
+const fullMetadata = context.window.ID3.metadata(tag([
+  frame('TIT2', Buffer.concat([Buffer.from([3]), Buffer.from('Piste renommée')]), 4),
+  frame('TPE1', Buffer.concat([Buffer.from([3]), Buffer.from('Artiste complet')]), 4),
+  frame('TALB', Buffer.concat([Buffer.from([3]), Buffer.from('Album')]), 4),
+  frame('TDRC', Buffer.concat([Buffer.from([3]), Buffer.from('2024-02-01')]), 4),
+  frame('TCON', Buffer.concat([Buffer.from([3]), Buffer.from('Jazz')]), 4),
+  frame('TRCK', Buffer.concat([Buffer.from([3]), Buffer.from('4/12')]), 4),
+], 4), 'piste 1.mp3');
+ok(fullMetadata.title === 'Piste renommée' && fullMetadata.artist === 'Artiste complet', 'titre tagué prioritaire sur le nom du fichier');
+ok(fullMetadata.album === 'Album' && fullMetadata.date === '2024-02-01', 'album et date ID3 extraits');
+ok(fullMetadata.genre === 'Jazz' && fullMetadata.track === '4/12', 'genre et numéro de piste extraits');
 const png = Buffer.from([1,2,3,4]);
 const apic = Buffer.concat([Buffer.from([3]), Buffer.from('image/png\0'), Buffer.from([3]), Buffer.from('cover\0'), png]);
 const pic = context.window.ID3.picture(tag([frame('APIC', apic, 4)], 4));

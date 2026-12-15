@@ -45,6 +45,7 @@ A SoundCloud result is marked “Extrait uniquement” (preview only) when DJ pl
 - **Description prefetching**: the local server fetches descriptions for the initial results of each YouTube search in background batches of up to 20, without delaying their display or downloading audio. By default, it runs one prefetch job at a time and starts at most 5 per minute. This limit counts jobs, not HTTP requests to YouTube. Set `PREFETCH_MAX_PER_MIN` to change the limit or `PREFETCH_ENABLED=0` to turn prefetching off. If the queue is full or a description is not ready yet, hovering over the result still fetches it on demand.
 - **Playlist and automatic mix**: the **♫ Playlist** popup (header button or deck bar) keeps tracks in order, each with a start and an end cue, and exports/imports as JSON (the `version: 1` format still loads and is re-saved as `version: 2`). A single **▶ Lancer le mix** / **■ Arrêter le mix** button arms or stops the chain, in **DJ mode only**: deck A starts, then every track is crossfaded onto the other deck (equal-power fade, 1 to 15 s, set in ⚙️ Settings → *Mix automatique de la playlist*, 4 s by default) — the next track is already loaded and paused while the current one plays. Each row also has a text-free **▶** button: it starts the selected track on the other deck when one is playing (or A if both are idle), then crossfades to it; the entry stays in the playlist. A manual row play takes over from the automatic mix without cutting the outgoing deck, then resumes the chain from the selected row and continues with the next list entry. The chain **runs through the whole list**: moving the playhead inside a track does not interrupt it; passing the programmed end cue (`0` = end of track) switches **immediately** to the other deck, with a 0.35 s micro-fade when the outgoing deck is still audible. An unplayable entry is skipped and counted in the status line; a slow preload no longer stops the mix.
 - **Local MP3s in a playlist**: **📁 Depuis dossier** reuses the selected folder or asks you to choose one; the browser reads an optional `playlist.json` or scans all audio tracks locally. **After** that list is built, it replaces the persisted server playlist; the server does not scan or read the folder. If synchronization fails, the list remains visible in the browser and the UI reports the failure. No `playlist.json` is exported automatically; **⬇ Save** remains an optional file export. Each entry keeps its provenance, and a folder MP3 is **always played in preference** to its remote reference. The selected folder is **remembered** (IndexedDB) for resolving tracks. Separately, MP3s on a mounted disk (USB key, external drive) can be served **by the local server** (`/api/library/file`, Range, read-only) for playback when a mounted volume contains a `playlist.json` or audio at its root — no browser gesture, no hardcoded volume name. `MUSIC_ROOT=/path npm start` forces the root when detection is ambiguous.
+- **Identify local MP3s**: a button appears on the deck and on each local MP3 in the playlist. Shazam runs first without a key; if it finds no match and an application key is set in Settings, Chromaprint (`fpcalc`) provides the AcoustID fallback. Both signatures are generated locally; no MP3 is uploaded. AcoustID receives only its fingerprint and duration, then MusicBrainz/Cover Art Archive provide metadata and artwork. The AcoustID personal key is optional through December 31, 2026 and required from January 1, 2027. Shazam’s endpoint is unofficial and may change. After preview and confirmation, only empty tags are written; existing artwork and audio are preserved.
 - **A↔B crossfader** (0 = full A, 100 = full B, 50 = balanced) with an *equal-power* curve to avoid the level dip in the middle.
 - **Global master volume** (0–100%).
 - **Per-deck mute/unmute buttons** (required to work around browser autoplay policies).
@@ -340,6 +341,10 @@ npm start
 
 Open <http://127.0.0.1:5400>. Without `yt-dlp` or `ffmpeg`, auto mode starts cleanly in IFrame mode without triggering audio extraction. Local file import remains available and activates the Web Audio engine automatically.
 
+**Identify local MP3s (optional)**: Shazam works without a key. To enable the AcoustID fallback when Shazam finds no match, install Chromaprint (`brew install chromaprint` on macOS), register a free non-commercial application at <https://acoustid.org/new-application>, then paste its application key in Settings → AcoustID fallback. Get your personal key at <https://acoustid.org/api-key>; it is optional through December 31, 2026 and required from January 1, 2027. AcoustID receives only the fingerprint and duration, never the MP3. Registration is not needed for Shazam.
+
+Identification runs only on demand. Shazam and Chromaprint signatures are generated locally; the audio file itself stays on the computer.
+
 > By default the server uses one `yt-dlp` for SoundCloud search, metadata and DJ extraction for both sources. The launch scripts prefer an existing pipx executable when available; otherwise the server uses `PATH`. In every case, to select a specific executable without changing `PATH`, use `YTDLP_BIN="$HOME/.local/bin/yt-dlp" npm start` (pipx example on macOS/Linux). The server checks that command at startup. The first DJ load downloads and converts audio with ffmpeg; later loads reuse the cached MP3. See sections 1.1 and 24 of the [plan](piped-enhancement-tasks-list.md) for the YouTube regression in `2026.07.04`.
 
 
@@ -403,6 +408,8 @@ yt-music-web-mixer/
 ├── index.html           # structure: header, A | B zone, mixer bar
 ├── server/
 │   ├── server.js        # Express factory/startup, protected routes and extraction
+│   ├── routes/identify.js # protected local identification and ID3 writing API
+│   ├── music-recognition.js # local Shazam signatures, metadata and keyless cover retrieval
 │   ├── task-queue.js    # bounded extraction queue
 │   └── cache-manager.js # audio cache quota and eviction
 ├── css/
@@ -415,6 +422,7 @@ yt-music-web-mixer/
     ├── piped-streams.js # local backend first, Piped stream fallback, cache and refresh
     ├── local-load.js    # local audio/video file import (knowledge "Load local" buttons, ID3 metadata extraction)
     ├── local-save.js    # download the cached MP3 in DJ and YouTube modes
+    ├── identify-song.js # local identification, preview and ID3 writing
     ├── mp3-filename.js  # filename rules shared by browser and server
     ├── audio-player.js  # audio player used by DJ mode (autoplay-safe, optimistic play/pause)
     ├── audio-engine.js  # Web Audio graph: source, trim, EQ, filter, gain, analyser and pitch

@@ -66,6 +66,12 @@ function ok(v, m) { if (!v) throw new Error(m); pass++; }
   ok(localRow.id === 'faso/MELKIOR...WEND SAN SAKE - Clip Officiel [q8-gsd3Eho8].mp3', 'id local = chemin relatif');
   ok(localRow.path === 'faso/MELKIOR...WEND SAN SAKE - Clip Officiel [q8-gsd3Eho8].mp3', 'nom avec points consécutifs conservé');
   ok(localRow.size === 5123456, 'taille conservée');
+  const oldLocalPath = localRow.path;
+  const newLocalPath = 'faso/Africando-Gombo.mp3';
+  const pathUpdate = store.renameLocalPath(oldLocalPath, newLocalPath, { title: 'Gombo', uploader: 'Africando', size: 6000000 });
+  ok(pathUpdate.updated === 1, 'renommage du chemin local dans la playlist');
+  ok(store.list()[60].path === newLocalPath && store.list()[60].id === newLocalPath, 'le chemin et l’identité sont mis à jour');
+  ok(store.list()[60].title === 'Gombo' && store.list()[60].uploader === 'Africando', 'les métadonnées de la ligne sont rafraîchies');
   // Un chemin absolu ou remontant est refusé, sans casser la file.
   const badPath = store.add([{ src: 'local', path: 'Sub/../etc/passwd' }]);
   ok(badPath.added === 0 && badPath.skipped[0].reason === 'invalid', 'segment de remontée refusé');
@@ -81,8 +87,8 @@ function ok(v, m) { if (!v) throw new Error(m); pass++; }
   const reloaded = createQueueStore({ file });
   ok(reloaded.list().length === 61, 'rechargement après redémarrage');
   ok(reloaded.list()[60].src === 'local', 'entrée locale rechargée');
-  ok(reloaded.list()[60].path === 'faso/MELKIOR...WEND SAN SAKE - Clip Officiel [q8-gsd3Eho8].mp3', 'nom avec points consécutifs rechargé');
-  ok(reloaded.list()[60].size === 5123456, 'taille locale rechargée');
+  ok(reloaded.list()[60].path === newLocalPath, 'chemin local renommé rechargé');
+  ok(reloaded.list()[60].size === 6000000, 'taille locale renommée rechargée');
   ok(reloaded.list()[59].src === 'sc', 'ordre conservé au rechargement');
   ok(reloaded.list()[59].cueAt === 37, 'cue conservé au rechargement');
   ok(reloaded.list()[59].cueEndAt === 90, 'cue de fin conservé au rechargement');

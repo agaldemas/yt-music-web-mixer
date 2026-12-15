@@ -158,6 +158,26 @@ function createQueueStore(options) {
     return { removed: Object.assign({ index }, removed), count: entries.length };
   }
 
+  function renameLocalPath(oldPath, newPath, metadata) {
+    load();
+    const from = normalizePath(oldPath);
+    const to = normalizePath(newPath);
+    if (!from || !to || !/\.mp3$/i.test(to)) throw new Error('Chemin local invalide.');
+    const details = metadata && typeof metadata === 'object' ? metadata : {};
+    let updated = 0;
+    for (const entry of entries) {
+      if (entry.src !== 'local' || entry.path !== from) continue;
+      entry.path = to;
+      entry.id = to;
+      if (typeof details.title === 'string') entry.title = details.title.slice(0, 300);
+      if (typeof details.uploader === 'string') entry.uploader = details.uploader.slice(0, 200);
+      if (Number(details.size) > 0) entry.size = Number(details.size);
+      updated += 1;
+    }
+    if (updated) void persist();
+    return { updated, count: entries.length };
+  }
+
   function clear() {
     load();
     const count = entries.length;
@@ -166,7 +186,7 @@ function createQueueStore(options) {
     return { removed: count, count: 0 };
   }
 
-  return { list, add, removeAt, clear, find, path: file };
+  return { list, add, removeAt, renameLocalPath, clear, find, path: file };
 }
 
 module.exports = { createQueueStore, MAX_ENTRIES };

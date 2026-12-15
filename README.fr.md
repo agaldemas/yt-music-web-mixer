@@ -46,6 +46,7 @@ Le badge « Extrait uniquement » apparaît sur le résultat SoundCloud si le mo
 - **Sauvegarde locale (`💾 Save local`)** : disponible dans les trois modes si le MP3 du morceau est déjà prêt dans le cache du serveur local. Le bouton ne lance aucune extraction et ne touche pas à la lecture. Le fichier est confié au gestionnaire de téléchargements du navigateur, avec le nom `<titre>-<artiste>.mp3` (ou `<titre>.mp3` sans artiste, `audio-<id>.mp3` sans titre). Pour choisir le dossier à chaque fois, activez « Demander où enregistrer chaque fichier » dans votre navigateur. `📁 Load local` reste réservé au mode DJ.
 - **Playlist et mix automatique** : la popup **♫ Playlist** (bouton d'en-tête ou barre de voie) liste les morceaux dans l'ordre, avec un point de départ et un point de fin par entrée, et s'exporte/importe en JSON (le format `version: 1` reste lisible et se réenregistre en `version: 2`). Un seul bouton **▶ Lancer le mix** / **■ Arrêter le mix** arme ou coupe l'enchaînement, en **mode DJ uniquement** : la voie A démarre, puis chaque morceau est fondu sur l'autre voie (fondu *equal-power* de 1 à 15 s, réglable dans ⚙️ Paramètres → *Mix automatique de la playlist*, 4 s par défaut) — la piste suivante est déjà chargée en pause pendant que la courante joue. Chaque ligne a aussi un bouton **▶** sans texte : il lance le morceau sur l'autre voie si une voie joue (sinon A), puis fait le fondu vers elle ; l'entrée reste dans la playlist. Un lancement manuel reprend la main sur le mix automatique sans couper la voie sortante, puis relance l'enchaînement à partir du morceau choisi et continue sur le suivant. L'enchaînement **suit la liste jusqu'au bout** : déplacer la position dans le morceau ne l'interrompt pas ; dépasser le point de fin programmé (`0` = fin du morceau) enchaîne **immédiatement** sur l'autre voie, avec un micro-fondu de 0,35 s si la voie sortante joue encore. Une piste illisible est sautée et comptée dans la ligne d'état ; un préchargement lent ne stoppe plus le mix.
 - **MP3 locaux dans une playlist** : **📁 Depuis dossier** réutilise le dossier choisi ou en demande un ; le navigateur charge un éventuel `playlist.json` ou scanne tous les morceaux audio localement. **Après** cette construction, il remplace la playlist persistée du serveur ; le serveur ne scanne ni ne lit le dossier. En cas d'échec de synchronisation, la liste reste visible dans le navigateur et l'interface le signale. Aucun `playlist.json` n'est exporté automatiquement : **⬇ Save** reste l'export facultatif. Chaque entrée conserve sa provenance ; un MP3 du dossier est **toujours joué en priorité** sur la référence distante. Le dossier choisi est **mémorisé** (IndexedDB) pour résoudre les pistes. Mieux : les MP3 d'un disque (clé USB, disque externe) sont servis **par le serveur local** (`/api/library/file`, Range, lecture seule) pour la lecture quand un volume monté contient un `playlist.json` ou de l'audio à sa racine — aucun geste navigateur, aucun nom de disque codé en dur. `MUSIC_ROOT=/chemin npm start` force la racine si la détection est ambiguë.
+- **Identification des MP3 locaux** : bouton dans le deck ou sur chaque MP3 local de la playlist. Shazam est essayé d’abord, sans clé; si aucun résultat et qu’une clé d’application est saisie dans Paramètres, Chromaprint (`fpcalc`) calcule un repli AcoustID. Les deux empreintes sont calculées localement; aucun MP3 n’est envoyé. AcoustID reçoit seulement son empreinte et la durée, puis MusicBrainz/Cover Art Archive complètent les métadonnées et la pochette. La clé personnelle AcoustID est facultative jusqu’au 31 décembre 2026, requise à partir du 1er janvier 2027. Le point d’accès Shazam est non officiel et peut changer. Après aperçu et confirmation, seuls les tags vides sont écrits; la pochette existante et l’audio sont conservés.
 - **Crossfader A↔B** (0 = full A, 100 = full B, 50 = équilibré) avec courbe *equal-power* pour éviter le creux de niveau au milieu.
 - **Volume master** global (0–100%).
 - **Boutons mute/unmute par voie** (obligatoire pour contourner les politiques d'autoplay des navigateurs).
@@ -341,6 +342,10 @@ npm start
 
 Ouvrez ensuite <http://127.0.0.1:5400>. Sans `yt-dlp` ou `ffmpeg`, le mode `auto` démarre proprement en IFrame, sans lancer d'extraction audio. L'import de fichiers locaux reste disponible et active automatiquement le moteur Web Audio.
 
+**Identification de MP3 locaux (optionnelle)** : Shazam fonctionne sans clé. Pour activer le repli AcoustID si Shazam ne trouve rien, installez Chromaprint (`brew install chromaprint` sur macOS), inscrivez une application gratuite pour un usage non commercial sur <https://acoustid.org/new-application>, puis collez sa clé d’application dans Paramètres → Repli AcoustID. La clé personnelle se trouve sur <https://acoustid.org/api-key>; elle est facultative jusqu’au 31 décembre 2026 et requise à partir du 1er janvier 2027. AcoustID reçoit seulement l’empreinte et la durée, jamais le MP3. L’inscription de l’application n’est pas nécessaire pour Shazam.
+
+L’identification ne se lance qu’à la demande. Les signatures Shazam et Chromaprint sont calculées sur la machine; le fichier audio reste local.
+
 > Par défaut, le serveur utilise le même `yt-dlp` pour la recherche SoundCloud, les métadonnées et l’extraction DJ des deux sources. Les scripts de lancement préfèrent la version pipx si elle est présente ; sinon, le serveur utilise le `PATH`. Dans tous les cas, `YTDLP_BIN` permet de choisir un exécutable précis, sans modifier le `PATH` : `YTDLP_BIN="$HOME/.local/bin/yt-dlp" npm start` (exemple pipx sur macOS/Linux). Le serveur vérifie cette commande au démarrage. Le premier chargement DJ télécharge et convertit l’audio avec ffmpeg ; les suivants réutilisent le MP3 en cache. Voir les §1.1 et §24 du [plan](piped-enhancement-tasks-list.md).
 
 
@@ -412,6 +417,8 @@ yt-music-web-mixer/
 ├── index.html           # structure : header, zone A | B, barre de mixage
 ├── server/
 │   ├── server.js        # factory Express + démarrage réseau local, routes et extraction
+│   ├── routes/identify.js # API protégée d’identification et d’écriture ID3 locale
+│   ├── music-recognition.js # signature Shazam locale, métadonnées et pochette sans clé
 │   ├── task-queue.js    # file d’extraction bornée
 │   └── cache-manager.js # quota et éviction du cache audio
 ├── css/
@@ -423,7 +430,8 @@ yt-music-web-mixer/
     ├── youtube.js       # wrapper YouTube IFrame API (fallback IFrame)
     ├── piped-streams.js # backend local prioritaire, fallback flux Piped, cache et refresh
     ├── local-load.js    # import de fichiers audio/vidéo locaux (bouton "Load local")
-    ├── local-save.js    # téléchargement du MP3 déjà en cache, en DJ et YouTube
+    ├── local-save.js    # téléchargement du MP3 en cache, en DJ et YouTube
+    ├── identify-song.js # identification locale, aperçu et écriture des tags
     ├── mp3-filename.js  # nom de fichier partagé entre navigateur et serveur
     ├── audio-player.js  # lecteur audio du mode DJ (autoplay sûr, play/pause optimiste)
     ├── audio-engine.js  # graphe Web Audio : source, EQ, filtre, gain, analyseur et pitch

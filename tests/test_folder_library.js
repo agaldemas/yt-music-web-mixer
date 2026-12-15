@@ -30,11 +30,12 @@ function fakeFile(name, size, text) {
 }
 
 function fileHandle(name, size, text) {
-  return {
+  const handle = {
     kind: 'file',
     name: name,
-    getFile: function () { return Promise.resolve(fakeFile(name, size, text)); },
+    getFile: function () { return Promise.resolve(fakeFile(handle.name, size, text)); },
   };
+  return handle;
 }
 
 function dirHandle(name, children) {
@@ -109,6 +110,7 @@ function fakeIndexedDb(store) {
                   if (key === 'current') store.current = value;
                   else store[String(key)] = value;
                 },
+                delete: function (key) { delete store[String(key)]; },
                 get: function (key) {
                   const r = {};
                   Promise.resolve().then(function () {
@@ -212,13 +214,34 @@ function loadLibrary(win) {
 
   // --- Fichier choisi seul : identité et handle persistés -----------------
   const pickedHandle = fileHandle('LOVANA.mp3', 32000);
+  let writeMode = '';
+  let writeGranted = false;
+  let writtenBlob = null;
+  pickedHandle.queryPermission = function (options) { return Promise.resolve(options.mode === 'readwrite' && !writeGranted ? 'prompt' : 'granted'); };
+  pickedHandle.requestPermission = function (options) { writeMode = options.mode; writeGranted = true; return Promise.resolve('granted'); };
+  pickedHandle.createWritable = function () {
+    return Promise.resolve({ write: function (blob) { writtenBlob = blob; return Promise.resolve(); }, close: function () { return Promise.resolve(); } });
+  };
   const pickedFile = await pickedHandle.getFile();
   const pickedPath = await FL3.registerPickedFile(pickedHandle, pickedFile);
   ok(pickedPath.startsWith('__picked__/') && pickedPath.endsWith('/LOVANA.mp3'), 'fichier seul reçoit un chemin de playlist stable');
   ok((await FL3.resolve(pickedPath)) === pickedFile, 'fichier seul immédiatement résolvable');
+  ok(await FL3.requestWriteAccess(pickedPath), 'la permission d’écriture est demandée sur le handle choisi');
+  ok(writeMode === 'readwrite', 'la permission demandée est explicitement readwrite');
+  const replacement = { name: 'LOVANA-tagged.mp3' };
+  ok(await FL3.writeFile(pickedPath, replacement), 'un fichier choisi avec handle peut être remplacé');
+  ok(writtenBlob === replacement, 'le contenu reçu est écrit dans le handle');
+  pickedHandle.move = function (newName) { pickedHandle.name = newName; return Promise.resolve(); };
+  const renamed = await FL3.renameFile(pickedPath, 'Africando-Gombo.mp3', { name: 'tagged bytes' });
+  ok(renamed && renamed.path === pickedPath.replace(/[^/]+$/, 'Africando-Gombo.mp3'), 'le handle choisi peut être renommé');
+  ok(renamed.file.name === 'Africando-Gombo.mp3', 'le nouveau File reflète le nom final');
+  ok(writtenBlob.name === 'tagged bytes', 'les tags sont écrits avant validation du renommage');
+  ok(!(await FL3.requestWriteAccess('../escape.mp3')), 'un chemin remontant ne reçoit jamais de handle d’écriture');
   const FL4 = loadLibrary(win);
   ok(await FL4.ensureAccess(), 'handles de fichiers seuls restaurés depuis IndexedDB');
-  ok((await FL4.resolve(pickedPath)).name === 'LOVANA.mp3', 'fichier seul résolu après rechargement');
+  const renamedPickedPath = pickedPath.replace(/[^/]+$/, 'Africando-Gombo.mp3');
+  ok((await FL4.resolve(renamedPickedPath)).name === 'Africando-Gombo.mp3', 'fichier renommé résolu après rechargement');
+  ok((await FL4.resolve(pickedPath)) === null, 'ancien chemin de fichier choisi supprimé d’IndexedDB');
 
   // --- Repli dossier via <input webkitdirectory> -------------------------
   const winNoFolder = makeWindow();

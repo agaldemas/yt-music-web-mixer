@@ -60,13 +60,19 @@
 
   function metadata(buffer, fileName) {
     var tag = parseTag(buffer);
-    var result = { title: fileName || '', artist: '' };
+    var result = { title: fileName || '', artist: '', album: '', date: '', genre: '', track: '' };
     if (!tag) return result;
+    var fields = {
+      TIT2: 'title', TPE1: 'artist', TALB: 'album', TDRC: 'date', TYER: 'date', TCON: 'genre', TRCK: 'track'
+    };
+    var seen = {};
     tag.frames.forEach(function (frame) {
-      if (frame.id === 'TIT2' && !result._title) { result.title = decodeText(frame.body) || result.title; result._title = true; }
-      if (frame.id === 'TPE1' && !result._artist) { result.artist = decodeText(frame.body); result._artist = true; }
+      var key = fields[frame.id];
+      if (key && !seen[key]) {
+        var value = decodeText(frame.body);
+        if (value) { result[key] = value; seen[key] = true; }
+      }
     });
-    delete result._title; delete result._artist;
     return result;
   }
 
@@ -121,5 +127,4 @@
     tagLength: tagLength,
     decodeText: decodeText,
   };
-
 })();

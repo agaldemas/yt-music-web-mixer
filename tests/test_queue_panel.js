@@ -597,6 +597,8 @@ async function waitFor(predicate, label) {
     bindAttribute(node, attr, key) { node.setAttribute(attr, key); },
   };
   sWin.PlaylistMix = { init() {}, status() { return { running: false }; }, isRunning() { return false; } };
+  const identifiedPlaylistItems = [];
+  sWin.IdentifySong = { identifyPlaylistItem(item) { identifiedPlaylistItems.push(item); } };
   const searchPlayed = [];
   sWin.QueuePanel.init({ onPlayItem(item) { searchPlayed.push(item); return Promise.resolve(true); } });
   sWin.QueuePanel.open();
@@ -611,6 +613,18 @@ async function waitFor(predicate, label) {
   ok(visible().length === 4 && totals().indexOf('4 morceaux') === 0, 'sans requête : tout est affiché');
   ok(searchCount.textContent === '4', 'compteur à droite du champ : total sans requête');
   ok(searchInput === sWin.document.getElementById('queue-search-input'), 'champ de recherche présent dans la popup');
+  const localIdentifyButton = sRows()[2].querySelector('.queue-identify');
+  ok(!!localIdentifyButton, 'un bouton Identifier apparaît sur chaque MP3 local');
+  if (localIdentifyButton) {
+    ok(localIdentifyButton.textContent === '🔎', 'icône de reconnaissance visible sur la ligne locale');
+    ok(localIdentifyButton.getAttribute('aria-label') === 'tooltips.playlist.identifyLocalAria', 'bouton de reconnaissance accessible');
+  }
+  ok(!sRows()[0].querySelector('.queue-identify') && !sRows()[1].querySelector('.queue-identify'),
+    'aucun bouton Identifier sur les pistes distantes');
+  if (localIdentifyButton) localIdentifyButton.click();
+  await waitFor(() => identifiedPlaylistItems.length === 1, 'identification déclenchée depuis la ligne locale');
+  ok(identifiedPlaylistItems[0] && identifiedPlaylistItems[0].path === 'Album/01 - MELKIOR...WEND SAN SAKE.mp3',
+    'le bouton transmet le bon MP3 local sans lancer sa lecture');
 
   sWin.QueuePanel.setQuery('salif');
   ok(visible().length === 1 && visible()[0].querySelector('.queue-title').textContent === 'Été Salif Keita',

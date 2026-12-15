@@ -202,7 +202,7 @@
     }
     c.els.npRoot.hidden = false;
     var prev = c.nowPlaying;
-    if (prev && ['id', 'title', 'uploader', 'thumbnailUrl', 'modeLabel'].every(function (key) {
+    if (prev && ['id', 'title', 'uploader', 'thumbnailUrl', 'modeLabel', 'sourceKind', 'fileName'].every(function (key) {
       return prev[key] === info[key];
     })) return;
     c.nowPlaying = info;
@@ -295,6 +295,23 @@
       } else {
         c.npYtBtn = null;
         c.els.npInfoBtn = null;
+      }
+      if (info.sourceKind === 'local' && /\.mp3$/i.test(String(info.fileName || '')) && c.els.npActions) {
+        var identifyBtn = document.createElement('button');
+        identifyBtn.type = 'button';
+        identifyBtn.id = 'deck-identify-song-' + c.deck.toLowerCase();
+        identifyBtn.dataset.deck = c.deck;
+        identifyBtn.className = 'np-identify-btn';
+        identifyBtn.textContent = '🔎';
+        identifyBtn.setAttribute('aria-haspopup', 'dialog');
+        if (window.I18n) {
+          window.I18n.bindAttribute(identifyBtn, 'aria-label', 'tooltips.deck.identifySongAria');
+          window.I18n.bindAttribute(identifyBtn, 'title', 'tooltips.deck.identifySong');
+        }
+        identifyBtn.addEventListener('click', function () {
+          if (window.IdentifySong && typeof window.IdentifySong.identify === 'function') window.IdentifySong.identify(c.deck);
+        });
+        c.els.npActions.appendChild(identifyBtn);
       }
     }
     if (c.els.npMeta) {

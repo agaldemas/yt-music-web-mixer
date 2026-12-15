@@ -82,6 +82,11 @@ intermediary work.
   The local server uses a separately installed copy for SoundCloud search and
   for metadata and DJ audio extraction from YouTube and SoundCloud. Upstream
   source license: [The Unlicense](https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE).
+- **Shazam** — primary local-track recognition. The mixer sends a locally generated Shazam signature (not the MP3) to Shazam’s undocumented public discovery endpoint and receives metadata plus an artwork URL hosted by Apple’s `mzstatic.com` CDN. This reverse-engineered integration is unofficial and has no availability guarantee; its endpoint or terms may change.
+- **Chromaprint (`fpcalc`)** — separately installed command-line tool used to fingerprint the local MP3 only when Shazam returns no match and AcoustID fallback is configured. It is not bundled with the application.
+- **[AcoustID Web Service](https://acoustid.org/webservice)** — optional fallback, free for non-commercial use. It receives only the Chromaprint fingerprint and duration, never the source MP3. The application key is registered at https://acoustid.org/new-application; a personal user key is optional through December 31, 2026 and required from January 1, 2027 (https://acoustid.org/api-key).
+- **[MusicBrainz Web Service](https://musicbrainz.org/doc/MusicBrainz_API) and [Cover Art Archive](https://coverartarchive.org/)** — enrich AcoustID recording matches with metadata and artwork. The external metadata and artwork remain subject to their respective services’ terms.
+- **`shazamio-core`** — npm dependency used to generate Shazam-compatible signatures locally from MP3 bytes. Source: https://github.com/inrixia/shazamio-core. Upstream license: MIT.
 - **YouTube** — the [IFrame Player API](https://developers.google.com/youtube/iframe_api_reference)
   provides embedded playback, and the [YouTube Data API v3](https://developers.google.com/youtube/data)
   provides optional search with a user-supplied API key.

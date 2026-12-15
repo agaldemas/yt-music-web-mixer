@@ -360,6 +360,169 @@
       .catch(function () { return null; });
   }
 
+  function hasControlCharacters(value) {
+    for (var i = 0; i < value.length; i += 1) if (value.charCodeAt(i) < 32) return true;
+    return false;
+  }
+
+  function safeWritePath(value) {
+    var p = typeof value === 'string' ? value : '';
+    return !!p && p.length <= 500 && p.toLowerCase().slice(-4) === '.mp3'
+      && p.charAt(0) !== '/' && p.indexOf(String.fromCharCode(92)) === -1
+      && p.split('/').every(function (part) { return !!part && part !== '.' && part !== '..' && !hasControlCharacters(part); });
+  }
+
+  function getWritableHandle(path) {
+    var p = String(path || '');
+    if (!safeWritePath(p)) return Promise.resolve(null);
+    if (fileHandles.has(p)) return Promise.resolve(fileHandles.get(p));
+    if (!handle || typeof handle.getDirectoryHandle !== 'function' || typeof handle.getFileHandle !== 'function') return Promise.resolve(null);
+    var parts = p.split('/');
+    var current = Promise.resolve(handle);
+    parts.slice(0, -1).forEach(function (part) {
+      current = current.then(function (directory) { return directory.getDirectoryHandle(part); });
+    });
+    return current.then(function (directory) { return directory.getFileHandle(parts[parts.length - 1], { create: false }); })
+      .catch(function () { return null; });
+  }
+
+  function writePermission(fileHandle, request) {
+    if (!fileHandle || typeof fileHandle.createWritable !== 'function') return Promise.resolve(false);
+    if (typeof fileHandle.queryPermission !== 'function') return Promise.resolve(true);
+    return fileHandle.queryPermission({ mode: 'readwrite' }).then(function (state) {
+      if (state === 'granted') return true;
+      if (!request || typeof fileHandle.requestPermission !== 'function') return false;
+      return fileHandle.requestPermission({ mode: 'readwrite' }).then(function (next) { return next === 'granted'; });
+    }).catch(function () { return false; });
+  }
+
+  function requestWriteAccess(path) {
+    return getWritableHandle(path).then(function (fileHandle) {
+      return writePermission(fileHandle, true);
+    });
+  }
+
+  function deletePickedHandle(path) {
+    return openDb().then(function (db) {
+      if (!db) return false;
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction(DB_STORE, 'readwrite');
+          tx.objectStore(DB_STORE).delete('picked:' + path);
+          tx.oncomplete = function () { resolve(true); };
+          tx.onerror = function () { resolve(false); };
+        } catch (_) { resolve(false); }
+      });
+    }).catch(function () { return false; });
+  }
+
+  function requestDirectoryWriteAccess(directory) {
+    if (!directory || typeof directory.queryPermission !== 'function') return Promise.resolve(!!directory);
+    return directory.queryPermission({ mode: 'readwrite' }).then(function (state) {
+      if (state === 'granted') return true;
+      if (typeof directory.requestPermission !== 'function') return false;
+      return directory.requestPermission({ mode: 'readwrite' }).then(function (next) { return next === 'granted'; });
+    }).catch(function () { return false; });
+  }
+
+  function writeHandle(fileHandle, blob) {
+    if (!fileHandle || typeof fileHandle.createWritable !== 'function') return Promise.resolve(null);
+    return fileHandle.createWritable().then(function (writer) {
+      return Promise.resolve(writer.write(blob)).then(function () { return writer.close(); });
+    }).then(function () { return fileHandle.getFile(); });
+  }
+
+  function resolveParentDirectory(path) {
+    if (!handle || typeof handle.getDirectoryHandle !== 'function') return Promise.resolve(null);
+    var parts = String(path).split('/');
+    if (parts[0] === '__picked__') return Promise.resolve(null);
+    var current = Promise.resolve(handle);
+    parts.slice(0, -1).forEach(function (part) {
+      current = current.then(function (directory) { return directory.getDirectoryHandle(part); });
+    });
+    return current.catch(function () { return null; });
+  }
+
+  function updateRenamedMaps(oldPath, newPath, fileHandle, file) {
+    fileHandles.delete(oldPath);
+    fileHandles.set(newPath, fileHandle);
+    files.delete(oldPath);
+    pickedFiles.delete(oldPath);
+    files.set(newPath, file);
+    pickedFiles.set(newPath, file);
+    return deletePickedHandle(oldPath).then(function () { return savePickedHandle(newPath, fileHandle); })
+      .then(function () { return { path: newPath, file: file }; });
+  }
+
+  function renameFile(path, newName, blob) {
+    var oldPath = String(path || '');
+    var name = String(newName || '').trim();
+    if (!safeWritePath(oldPath) || !safeWritePath(name) || name.indexOf('/') !== -1 || name.indexOf(String.fromCharCode(92)) !== -1) {
+      return Promise.resolve(null);
+    }
+    var parts = oldPath.split('/');
+    var newPath = parts.slice(0, -1).concat([name]).join('/');
+    if (!safeWritePath(newPath)) return Promise.resolve(null);
+    if (newPath === oldPath) {
+      return writeFile(oldPath, blob).then(function (written) {
+        return written ? resolve(oldPath).then(function (file) { return file ? { path: oldPath, file: file } : null; }) : null;
+      });
+    }
+    return getWritableHandle(oldPath).then(function (fileHandle) {
+      if (!fileHandle) return null;
+      return writePermission(fileHandle, true).then(function (allowed) {
+        if (!allowed) return null;
+        if (typeof fileHandle.move === 'function') {
+          var moved = false;
+          return Promise.resolve(fileHandle.move(name)).then(function () {
+            moved = true;
+            return writeHandle(fileHandle, blob);
+          }).then(function (file) {
+            if (!file) throw new Error('Le handle ne peut pas être écrit.');
+            return updateRenamedMaps(oldPath, newPath, fileHandle, file);
+          }).catch(function () {
+            if (moved) return Promise.resolve(fileHandle.move(parts[parts.length - 1])).then(function () { return null; }).catch(function () { return null; });
+            return null;
+          });
+        }
+        return resolveParentDirectory(oldPath).then(function (directory) {
+          if (!directory || typeof directory.getFileHandle !== 'function' || typeof directory.removeEntry !== 'function') return null;
+          return requestDirectoryWriteAccess(directory).then(function (allowedDirectory) {
+            if (!allowedDirectory) return null;
+            return directory.getFileHandle(name, { create: false }).then(function () {
+              return null;
+            }).catch(function (error) {
+              if (!error || error.name !== 'NotFoundError') return null;
+              return directory.getFileHandle(name, { create: true }).then(function (targetHandle) {
+                return writeHandle(targetHandle, blob).then(function (newFile) {
+                  if (!newFile) throw new Error('Le nouveau handle ne peut pas être écrit.');
+                  return directory.removeEntry(parts[parts.length - 1]).then(function () {
+                    return updateRenamedMaps(oldPath, newPath, targetHandle, newFile);
+                  });
+                }).catch(function () {
+                  return directory.removeEntry(name).catch(function () {}).then(function () { return null; });
+                });
+              }).catch(function () { return null; });
+            });
+          });
+        });
+      });
+    }).catch(function () { return null; });
+  }
+
+  function writeFile(path, blob) {
+    return getWritableHandle(path).then(function (fileHandle) {
+      return writePermission(fileHandle, false).then(function (allowed) {
+        if (!allowed) return false;
+        return writeHandle(fileHandle, blob).then(function (file) {
+          pickedFiles.set(String(path), file);
+          files.set(String(path), file);
+          return true;
+        });
+      });
+    });
+  }
+
   window.FolderLibrary = {
     supported: supported,
     hasFolder: hasFolder,
@@ -372,6 +535,9 @@
     scan: scan,
     readPlaylist: readPlaylist,
     resolve: resolve,
+    writeFile: writeFile,
+    renameFile: renameFile,
+    requestWriteAccess: requestWriteAccess,
     registerPickedFile: registerPickedFile,
     PLAYLIST_FILE: PLAYLIST_FILE,
     MAX_FILES: MAX_FILES,
