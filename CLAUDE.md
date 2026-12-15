@@ -62,13 +62,26 @@ yt-music-web-mixer/
     ├── youtube.js               # YouTube IFrame API wrapper (fallback mode)
     ├── audio-player.js          # HTML5 <audio> player + Web Audio integration (DSP mode)
     ├── audio-engine.js          # Web Audio graph: EQ, filter, gain, analyser
+    ├── deck-controls.js         # Per-deck transport bar, now-playing, identify button
     ├── piped-streams.js         # Stream client: local backend priority + Piped fallback cascade
     ├── visualizer.js            # Canvas spectrum & waveform visualizer via AnalyserNode
     ├── bpm-detector.js          # Real-time BPM detection (bass band energy peaks)
+    ├── scratch.js               # Platter scratch on the shared Web Audio graph (DJ only)
     ├── search.js                # YouTube Data API + Piped search & results rendering
     ├── mixer.js                 # Crossfader logic, transport controls, sync engine
+    ├── local-api.js             # Authenticated fetch to the local backend (X-Local-Token)
+    ├── local-load.js            # File import binding & local library index
+    ├── local-save.js            # Save the cached MP3 / a DJ loop to disk
+    ├── music-library.js         # Music folder served by the backend (/api/library/file)
+    ├── folder-library.js        # Browser folder handle, audio scan, playlist.json
+    ├── id3.js                   # ID3v2.3/2.4 parser: tags, APIC picture, tag length
+    ├── audio-info.js            # Technical header of a local file (codec, bitrate, tags)
+    ├── identify-song.js         # Local identification popup, technical sheet, ID3 writing
+    ├── playlist-covers.js       # Lazy ID3 cover art for local playlist rows
+    ├── playlist-mix.js          # Automatic A→B→A playlist mix with ramped crossfade
+    ├── queue-panel.js           # ♫ Playlist popup: search, covers, play, JSON, mix
+    ├── track-waveform.js        # Shared waveform SVG (DJ transport and sequencer)
     └── local-load.js            # File import binding & local library index
-```
 
 ### Module Specifications
 
@@ -99,6 +112,10 @@ yt-music-web-mixer/
 - State: Single global state in `app.js`; modules receive dependencies via arguments.
 - Single shared `AudioContext` for all decks (never create one per deck).
 - Source-code comments in English (JavaScript, HTML and other maintained source); code/identifiers in English. User-facing copy belongs in localization resources as they are introduced. No `console.log` in production.
+
+## 🧪 Testing
+
+- For new features and bug fixes, run `npm test` and `npm run check:syntax` (plus `npm run i18n:check` when locale files change). For browser/API changes, also smoke-test the live app on `http://127.0.0.1:5410`; confirm the port is free before starting it and stop only the PID you started.
 
 ## ❌ Forbidden Practices
 
