@@ -140,6 +140,61 @@ const registerIdentify = require('../server/routes/identify');
     assert(parseId3v2(taggedFile).frames.some((frame) => frame.id === 'APIC'));
     assert.deepStrictEqual(taggedFile.subarray(parseId3v2(taggedFile).tagEnd), audio, 'le MP3 navigateur reste sans réencodage');
 
+    // --- Autres formats audio : identification oui, tags non ------------
+    const wavHeader = Buffer.alloc(44);
+    wavHeader.write('RIFF', 0); wavHeader.writeUInt32LE(36, 4); wavHeader.write('WAVE', 8);
+    wavHeader.write('fmt ', 12); wavHeader.writeUInt32LE(16, 16); wavHeader.writeUInt16LE(1, 20);
+    wavHeader.writeUInt16LE(2, 22); wavHeader.writeUInt32LE(44100, 24); wavHeader.writeUInt32LE(176400, 28);
+    wavHeader.writeUInt16LE(4, 32); wavHeader.writeUInt16LE(16, 34);
+    wavHeader.write('data', 36); wavHeader.writeUInt32LE(0, 40);
+    const wavPath = path.join(musicRoot, 'mix faso pap.wav');
+    fs.writeFileSync(wavPath, wavHeader);
+    response = await fetch(base + '/api/identify', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: 'mix faso pap.wav' }),
+    });
+    assert.strictEqual(response.status, 200, 'un WAV du dossier musique est identifiable');
+    assert.strictEqual(identifyInputs[identifyInputs.length - 1], fs.realpathSync(wavPath));
+
+    const beforeUpload = identifyInputs.length;
+    response = await fetch(base + '/api/identify', {
+      method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wavHeader,
+    });
+    assert.strictEqual(response.status, 200, 'un WAV envoyé par le navigateur est identifiable');
+    assert(/\.wav$/.test(identifyInputs[identifyInputs.length - 1]),
+      'le fichier temporaire garde son extension réelle (' + path.basename(identifyInputs[identifyInputs.length - 1]) + ')');
+    assert.strictEqual(identifyInputs.length, beforeUpload + 1);
+
+    const flac = Buffer.concat([Buffer.from('fLaC', 'latin1'), Buffer.alloc(40)]);
+    response = await fetch(base + '/api/identify', {
+      method: 'POST', headers: { 'Content-Type': 'audio/flac' }, body: flac,
+    });
+    assert.strictEqual(response.status, 200, 'un FLAC envoyé par le navigateur est identifiable');
+    assert(/\.flac$/.test(identifyInputs[identifyInputs.length - 1]), 'extension FLAC déduite des octets');
+
+    response = await fetch(base + '/api/identify', {
+      method: 'POST', headers: { 'Content-Type': 'audio/mpeg' }, body: Buffer.from('RIEN DU TOUT ICI', 'latin1'),
+    });
+    assert.strictEqual(response.status, 400, 'un contenu qui n’est pas de l’audio est refusé');
+    assert.strictEqual((await response.json()).code, 'unsupported-audio');
+
+    response = await fetch(base + '/api/identify/save', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: 'mix faso pap.wav', tags: { title: 'Titre' }, fileName: 'Titre.mp3' }),
+    });
+    assert.strictEqual(response.status, 400, 'l’écriture des tags reste réservée aux MP3');
+    assert.strictEqual((await response.json()).code, 'unsupported-audio');
+
+    // Un fichier local plus gros que la limite d'envoi reste identifiable :
+    // seule la lecture mémoire est bornée, pas la taille du fichier.
+    const bigPath = path.join(musicRoot, 'long.mp3');
+    fs.writeFileSync(bigPath, Buffer.concat([audio, Buffer.alloc(4096)]));
+    response = await fetch(base + '/api/identify', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: 'long.mp3' }),
+    });
+    assert.strictEqual(response.status, 200, 'un fichier local plus gros que maxUploadBytes est identifiable');
+
     console.log('Identify routes: confinement, normalisation fournisseur et écriture MP3 vérifiés.');
   } finally {
     await new Promise((resolve) => server.close(resolve));

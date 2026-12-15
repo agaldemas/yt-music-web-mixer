@@ -40,6 +40,13 @@
   var coverObserver = null;
   var COVER_FALLBACK_ROWS = 30; // sans IntersectionObserver, premières lignes seulement
 
+  // Formats audio locaux qui ouvrent le popup d'identification. La liste vit
+  // dans `js/audio-info.js` ; sans ce module, on retombe sur le MP3.
+  function isLocalAudio(name) {
+    if (window.AudioInfo && typeof window.AudioInfo.isAudioFile === 'function') return window.AudioInfo.isAudioFile(name);
+    return /\.mp3$/i.test(String(name || ''));
+  }
+
   function api() { return window.LocalAPI; }
 
   function available() {
@@ -385,7 +392,7 @@
     var status = statusLabel(item);
     row.appendChild(el('span', 'queue-status ' + status.cls, status.text));
 
-    if (item.src === 'local' && /\.mp3$/i.test(String(item.path || ''))) {
+    if (item.src === 'local' && isLocalAudio(item.path)) {
       var identify = el('button', 'queue-identify', '🔎');
       identify.type = 'button';
       identify.dataset.position = String(position);

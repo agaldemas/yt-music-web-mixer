@@ -11,7 +11,9 @@ const html = `<!doctype html><html><body>
   <button id="deck-identify-song-a" data-deck="A" hidden></button>
   <button id="deck-identify-song-b" data-deck="B" hidden></button>
   <dialog id="identify-song-dialog">
-    <ol id="identify-song-process"></ol><p id="identify-song-status"></p><select id="identify-song-candidate"></select>
+    <ol id="identify-song-process"></ol><p id="identify-song-status"></p>
+    <details id="identify-audio-info" hidden><summary><span></span><span id="identify-audio-info-brief"></span></summary><dl id="identify-audio-info-list"></dl></details>
+    <select id="identify-song-candidate"></select>
     <img id="identify-song-artwork" hidden><input id="identify-file-name">
     <div id="identify-song-fields" hidden>
       <input id="identify-tag-title"><input id="identify-tag-artist"><input id="identify-tag-album">
@@ -32,7 +34,7 @@ const file = {
   arrayBuffer: async () => new ArrayBuffer(20),
 };
 
-win.I18n = { t: (key) => key };
+win.I18n = { t: (key) => key, getLanguage: () => 'fr' };
 win.YT_CONFIG = { STORAGE_KEYS: { ACOUSTID_APP_KEY: 'acoustidAppKey', ACOUSTID_USER_KEY: 'acoustidUserKey' } };
 win.localStorage.setItem('acoustidAppKey', 'client-test-key');
 win.localStorage.setItem('acoustidUserKey', 'user-test-key');
@@ -63,6 +65,20 @@ win.LocalAPI = {
     };
     if (url === '/api/queue/local-path') return { ok: true, json: async () => ({ updated: 1 }) };
     throw new Error('Unexpected endpoint ' + url);
+  },
+};
+// Fiche technique : en-tête lu localement, indépendamment de l'identification.
+const inspected = [];
+win.AudioInfo = {
+  isAudioFile: (name) => /\.(mp3|flac|wav|wave|ogg|oga|opus|m4a|aac|wma|aif|aiff|webm)$/i.test(String(name || '')),
+  inspect: async (source) => {
+    inspected.push(source);
+    return {
+      container: 'MP3', codec: 'MPEG-1 Layer III', bitrate: 320, mode: 'CBR',
+      sampleRate: 44100, channels: 2, bitDepth: null, duration: 225, size: 7400000,
+      tags: { version: 'ID3v2.3', size: 12000, artwork: true, artworkMime: 'image/jpeg', artworkSize: 42000,
+        title: 'Titre intégré', artist: 'Artiste intégré', album: '', date: '', genre: '', track: '' },
+    };
   },
 };
 win.state = {
@@ -161,6 +177,48 @@ win.IdentifySong.init();
   assert.strictEqual(playlistRefreshes, 1, 'la playlist est relue après le renommage');
   assert.strictEqual(updateCalls, 1, 'l’identification depuis la playlist ne modifie pas le deck');
   assert.strictEqual(win.document.getElementById('identify-song-status').textContent, 'identify.saved');
+  // --- Fiche technique du fichier ------------------------------------
+  const sheet = win.document.getElementById('identify-audio-info');
+  const sheetList = win.document.getElementById('identify-audio-info-list');
+  const sheetBrief = win.document.getElementById('identify-audio-info-brief');
+  assert(inspected.length >= 1, 'l’en-tête audio est lu à l’ouverture');
+  assert.strictEqual(sheet.hidden, false, 'la fiche technique est affichée avec le résultat de la recherche');
+  assert(/MP3/.test(sheetBrief.textContent) && /320/.test(sheetBrief.textContent),
+    'le résumé annonce le format et le débit');
+  const sheetLabels = [...sheetList.querySelectorAll('dt')].map((node) => node.textContent);
+  const sheetValues = [...sheetList.querySelectorAll('dd')].map((node) => node.textContent);
+  assert(sheetValues.some((value) => value === '320 kbps'), 'le débit est affiché');
+  assert(sheetValues.some((value) => /44/.test(value) && /unitKhz/.test(value)), 'l’échantillonnage est affiché');
+  assert(sheetValues.some((value) => value === 'identify.channelStereo'), 'les canaux sont affichés');
+  assert(sheetValues.includes('3:45'), 'la durée est affichée');
+  assert(sheetValues.some((value) => /ID3v2\.3/.test(value)), 'la version du tag est affichée');
+  assert(sheetValues.includes('Titre intégré'), 'les tags intégrés sont repris dans la fiche');
+  assert(sheetValues.some((value) => /image\/jpeg/.test(value)), 'la pochette intégrée est décrite');
+  assert(sheetLabels.length >= 8, 'la fiche liste les champs techniques');
+
+  // Un format non MP3 : identification autorisée, écriture des tags non.
+  win.state.sourceKind.A = 'local';
+  win.state.localFiles.A = { name: 'piste.flac', type: 'audio/flac', size: 20, arrayBuffer: async () => new ArrayBuffer(20) };
+  win.state.localQueuePaths.A = 'Album/piste.flac';
+  const requestsBefore = requests.length;
+  win.IdentifySong.identify('A');
+  await wait();
+  assert.strictEqual(dialog.open, true, 'la fenêtre s’ouvre aussi pour un FLAC');
+  const flacRequests = requests.slice(requestsBefore);
+  const flacIdentify = flacRequests.find((item) => item.url === '/api/identify');
+  assert(flacIdentify, 'un FLAC est envoyé à l’identification');
+  assert.strictEqual(flacIdentify.options.headers['Content-Type'], 'audio/flac', 'le type MIME réel du fichier est transmis');
+  assert.strictEqual(win.document.getElementById('identify-song-status').textContent, 'identify.tagsMp3Only',
+    'format non MP3 : les tags restent en lecture seule');
+  assert.strictEqual(win.document.getElementById('identify-tag-title').readOnly, true, 'les champs trouvés ne sont pas éditables sans MP3');
+  assert.strictEqual(win.document.getElementById('identify-tag-title').value, 'Titre Shazam', 'les métadonnées trouvées restent affichées');
+  assert.strictEqual(win.document.getElementById('identify-file-name').parentElement.hidden, true, 'aucun renommage proposé hors MP3');
+  assert.strictEqual(win.document.getElementById('identify-song-save').disabled, true, 'pas d’enregistrement de tags hors MP3');
+  assert.strictEqual(sheet.hidden, false, 'format non MP3 : la fiche technique reste affichée');
+
+  win.IdentifySong.identify('A');
+  await wait();
+
   console.log('Identify UI: deck et playlist locale, aperçu, non-écrasement et sauvegarde confirmés.');
 })().catch((error) => {
   console.error(error);

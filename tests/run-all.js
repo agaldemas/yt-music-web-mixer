@@ -34,6 +34,7 @@ const TESTS = [
   'test_queue_rename.js',
   'test_queue_panel.js',
   'test_playlist_covers.js',
+  'test_audio_info.js',
   'test_queue_row_play.js',
   'test_folder_library.js',
   'test_library.js',

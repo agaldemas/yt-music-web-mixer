@@ -20,6 +20,9 @@ const MAX_FP_LENGTH = 20000;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_TRACK_CACHE = 64;
 const SIGNATURE_SECONDS = 8;
+// Shazam n'exploite que les premières secondes : un gros fichier (mix WAV d'une
+// heure) est lu en tête au lieu d'être chargé entier en mémoire.
+const MAX_SAMPLE_BYTES = 16 * 1024 * 1024;
 
 function execFileAsync(bin, args, execOptions, execute) {
   return new Promise((resolve, reject) => {
@@ -103,6 +106,21 @@ function createMusicRecognition(options) {
   const fetchImpl = options.fetch || global.fetch;
   const recognizeBytes = options.recognizeBytes || shazamRecognizeBytes;
   const readFile = options.readFile || fs.readFileSync;
+  // Lecture bornée pour l'empreinte Shazam : tout le fichier s'il est petit,
+  // sinon ses MAX_SAMPLE_BYTES premiers octets (en-tête et début d'audio).
+  const readSample = options.readSample || ((readFileOverride) => function sample(filePath) {
+    if (readFileOverride) return readFileOverride(String(filePath));
+    const size = fs.statSync(String(filePath)).size;
+    if (size <= MAX_SAMPLE_BYTES) return fs.readFileSync(String(filePath));
+    const fd = fs.openSync(String(filePath), 'r');
+    try {
+      const buffer = Buffer.alloc(MAX_SAMPLE_BYTES);
+      const read = fs.readSync(fd, buffer, 0, MAX_SAMPLE_BYTES, 0);
+      return buffer.subarray(0, read);
+    } finally {
+      fs.closeSync(fd);
+    }
+  })(options.readFile);
   const appKeyDefault = String(options.appKey ?? process.env.ACOUSTID_APP_KEY ?? '').trim();
   const userKeyDefault = String(options.userKey ?? process.env.ACOUSTID_USER_KEY ?? '').trim();
   const fpcalcBin = String(options.fpcalcBin ?? process.env.FPCALC_BIN ?? 'fpcalc').trim();
@@ -378,10 +396,10 @@ function createMusicRecognition(options) {
       error.code = 'shazam-unavailable';
       throw error;
     }
-    if (!filePath) throw new Error('Fichier MP3 absent.');
+    if (!filePath) throw new Error('Fichier audio absent.');
     let bytes;
-    try { bytes = readFile(String(filePath)); } catch (_) {
-      const error = new Error('Lecture du MP3 impossible.');
+    try { bytes = readSample(String(filePath)); } catch (_) {
+      const error = new Error('Lecture du fichier audio impossible.');
       error.code = 'audio-read-failed';
       throw error;
     }

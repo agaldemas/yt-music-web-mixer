@@ -12,6 +12,10 @@ const { rewriteMissingId3Tags, writeAtomicMp3, readId3TextTags, parseId3v2 } = r
 const { createMusicRecognition } = require('../music-recognition');
 
 const DEFAULT_MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+// Un fichier du dossier musique n'est pas uploadé : il n'y a pas de raison de
+// le refuser à la taille d'un envoi. La lecture mémoire, elle, reste bornée
+// (voir MAX_SAMPLE_BYTES dans server/music-recognition.js).
+const MAX_LOCAL_AUDIO_BYTES = 4 * 1024 * 1024 * 1024;
 const RECOGNITION_ID_RE = /^(?:shazam-[A-Za-z0-9_-]{1,80}|mb-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 const DEFAULT_RECOGNITION = createMusicRecognition();
 
@@ -32,7 +36,9 @@ function responseError(res, error) {
 
 function parseBody(req, res, next, maxBytes) {
   const json = express.json({ limit: '8kb' });
-  const raw = express.raw({ type: ['audio/mpeg', 'application/octet-stream'], limit: maxBytes });
+  // Tous les formats audio locaux sont acceptés à l'envoi : l'extension du
+  // fichier temporaire est déduite de son en-tête (voir sniffAudioExtension).
+  const raw = express.raw({ type: ['audio/*', 'application/octet-stream'], limit: maxBytes });
   function handle(parser, done) {
     parser(req, res, (error) => {
       if (!error) return done();
@@ -43,6 +49,10 @@ function parseBody(req, res, next, maxBytes) {
   }
   handle(json, () => handle(raw, next));
 }
+
+// Formats audio reconnus à l'identification ; l'écriture des tags reste
+// réservée aux MP3 (ID3).
+const AUDIO_EXTENSIONS = ['.mp3', '.flac', '.wav', '.ogg', '.oga', '.opus', '.m4a', '.aac', '.wma', '.aif', '.aiff', '.webm'];
 
 function isMp3Buffer(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 4) return false;
@@ -64,14 +74,34 @@ function isMp3Buffer(buffer) {
   return false;
 }
 
+// Extension déduite des octets d'en-tête, `''` si le format n'est pas reconnu.
+function sniffAudioExtension(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4) return '';
+  if (buffer.length >= 12) {
+    const head = buffer.toString('latin1', 0, 12);
+    if (head.slice(4, 8) === 'ftyp') return '.m4a';
+    if (head.slice(0, 4) === 'fLaC') return '.flac';
+    if (head.slice(0, 4) === 'RIFF' && head.slice(8, 12) === 'WAVE') return '.wav';
+    if (head.slice(0, 4) === 'OggS') return '.ogg';
+    if (head.slice(0, 4) === 'FORM' && /^AIF[FC]$/.test(head.slice(8, 12))) return '.aiff';
+    if (buffer[0] === 0x30 && buffer[1] === 0x26 && buffer[2] === 0xb2 && buffer[3] === 0x75) return '.wma';
+    if (buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3) return '.webm';
+  }
+  if (buffer[0] === 0xff && (buffer[1] & 0xf6) === 0xf0) return '.aac';
+  if (isMp3Buffer(buffer)) return '.mp3';
+  return '';
+}
+
 function makeUpload(body, maxBytes) {
-  if (!Buffer.isBuffer(body) || !body.length || body.length > maxBytes || !isMp3Buffer(body)) {
-    const error = new Error(body && body.length > maxBytes ? 'Fichier trop volumineux.' : 'Un fichier MP3 valide est requis.');
-    error.code = body && body.length > maxBytes ? 'upload-too-large' : 'unsupported-audio';
+  const tooLarge = !!(body && body.length > maxBytes);
+  const extension = tooLarge ? '' : sniffAudioExtension(body);
+  if (!Buffer.isBuffer(body) || !body.length || tooLarge || !extension) {
+    const error = new Error(tooLarge ? 'Fichier trop volumineux.' : 'Un fichier audio valide est requis.');
+    error.code = tooLarge ? 'upload-too-large' : 'unsupported-audio';
     throw error;
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ytwm-identify-'));
-  const file = path.join(dir, 'sample.mp3');
+  const file = path.join(dir, 'sample' + extension);
   try {
     fs.writeFileSync(file, body, { flag: 'wx', mode: 0o600 });
     return { file, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
@@ -180,7 +210,7 @@ function register(app, dependencies) {
     ? deps.getMusicRoot
     : () => Object.prototype.hasOwnProperty.call(deps, 'musicRoot') ? deps.musicRoot : detectRoot(limits.musicRoot);
 
-  function resolveMp3(relativePath) {
+  function resolveLibraryFile(relativePath, allowed) {
     const root = getRoot();
     if (!root) {
       const error = new Error('Aucun dossier musique configuré.');
@@ -198,13 +228,17 @@ function register(app, dependencies) {
       error.code = 'library-file-missing';
       throw error;
     }
-    if (path.extname(file).toLowerCase() !== '.mp3') {
-      const error = new Error('Seuls les fichiers MP3 sont pris en charge.');
+    if (!allowed.includes(path.extname(file).toLowerCase())) {
+      const error = new Error('Format audio non pris en charge.');
       error.code = 'unsupported-audio';
       throw error;
     }
     return file;
   }
+
+  // Identification : tous les formats audio locaux. Écriture des tags : MP3.
+  function resolveMp3(relativePath) { return resolveLibraryFile(relativePath, ['.mp3']); }
+  function resolveAudio(relativePath) { return resolveLibraryFile(relativePath, AUDIO_EXTENSIONS); }
 
   function rejectSymlinkPath(relativePath, file) {
     const root = getRoot();
@@ -223,15 +257,15 @@ function register(app, dependencies) {
         upload = makeUpload(req.body, maxBytes);
         file = upload.file;
       } else if (req.body && typeof req.body.path === 'string') {
-        file = resolveMp3(req.body.path);
+        file = resolveAudio(req.body.path);
         const stat = fs.statSync(file);
-        if (stat.size > maxBytes) {
+        if (stat.size > MAX_LOCAL_AUDIO_BYTES) {
           const error = new Error('Fichier trop volumineux.');
           error.code = 'upload-too-large';
           throw error;
         }
       } else {
-        const error = new Error('Fournir un chemin local ou le contenu d’un MP3.');
+        const error = new Error('Fournir un chemin local ou le contenu d’un fichier audio.');
         error.code = 'invalid-request';
         throw error;
       }

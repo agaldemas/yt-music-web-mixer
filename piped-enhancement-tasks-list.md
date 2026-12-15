@@ -1304,6 +1304,8 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 49 | 28.11 | Morceau en cours surligné dans la playlist (▶ manuel compris), sans nouveau CSS | 🟢 Interface | ✅ |
 | 50 | 31 | Recherche dans la playlist : filtre client (titre, nom de fichier, chemin, ID), compteur, Échap — détail dans `search-playlist-feature.md` | 🟢 Interface | ✅ |
 | 51 | 32 | Vignettes des MP3 locaux : pochette ID3 (APIC) chargée à la demande pour les lignes visibles, note ♪ en repli — `ID3.pictureUrl` partagé | 🟢 Interface | ✅ |
+| 52 | 33 | Fiche technique du fichier dans le popup d'identification : codec, débit, échantillonnage, canaux, durée, tags et pochette — `js/audio-info.js`, affichée quel que soit le résultat | 🟢 Interface | ✅ |
+| 53 | 33.1 | Identification ouverte à tous les formats audio locaux (WAV, FLAC, Ogg, M4A…) : bouton 🔎, `/api/identify` et lecture bornée à 16 Mio ; écriture des tags toujours réservée aux MP3 | 🟢 Interface / 🖧 Back-end | ✅ |
 
 ---
 
@@ -1937,6 +1939,79 @@ que lorsque le fichier n'en contient pas (839 tags sans APIC, 127 fichiers sans 
       prioritaire, 1 vignette affichée à la même position qu'avant.
 - Hors v1 : extraction serveur avec cache, pochette des MP3 distants, recherche de l'ID YouTube hors
   crochets (suffixe `- YouTube.mp3`, ID nu).
+
+---
+
+## 33. Fiche technique du fichier dans le popup d'identification
+
+**Demande.** « Afficher les informations techniques d'un morceau MP3 ou autre format, quel que soit le
+résultat de la recherche, dans le popup Identification process. »
+
+**Comportement.** Le popup ouvre une section repliée « Fiche technique du fichier », dont le résumé
+tient en une ligne (`MP3 · 128 kbps · 44,1 kHz · stéréo`) et dont le détail donne : format et codec,
+débit et mode CBR/VBR, échantillonnage, canaux, résolution, durée, taille, version et taille du tag,
+titre/artiste/album/année/genre/piste intégrés, pochette (MIME et taille) ou son absence. La fiche est
+remplie **dès l'ouverture**, avant et indépendamment de la recherche : un échec, une clé AcoustID
+absente, « aucune correspondance » ou un format non MP3 ne la masquent pas.
+
+- [x] **Nouveau `js/audio-info.js`** (~440 lignes, aucune dépendance) : `AudioInfo.parse(bytes, size, name)`
+      et `AudioInfo.inspect(source)` pour MP3 (en-tête MPEG, table de débits MPEG-1/2/2.5, en-tête
+      Xing/Info pour le VBR), FLAC (bloc STREAMINFO + commentaires Vorbis), WAV (chunks `fmt `/`data`),
+      Ogg (en-têtes Vorbis et Opus), MP4/M4A (`ftyp`, `mdhd`, entrée `stsd`), et détection seule pour
+      AIFF, WMA (ASF), WebM, AAC ADTS. Un conteneur inconnu n'affiche que sa taille et son extension.
+- [x] **Réutilisation** : tags et pochette via `ID3` (`parseTag`, `metadata`, `picture`, `tagLength`),
+      aucune duplication du parseur. Lecture du fichier selon les deux sources du deck local
+      (`FolderLibrary.resolve` puis `/api/library/file` en HTTP Range de 256 Kio, `content-range` pour
+      la taille), avec une seconde lecture bornée au tag quand l'ID3 dépasse 256 Kio.
+- [x] **Popup (`index.html`, `js/identify-song.js`)** : `<details id="identify-audio-info">` +
+      `dl` remplie en JS ; `renderInfo`/`infoRows`/`briefOf` ; génération d'appels pour ignorer une
+      réponse périmée ; la fiche est vidée à la fermeture.
+- [x] **CSS** : `.identify-audio-info*` (replié : 33 px, résumé sur une ligne, valeurs en grille
+      `max-content 1fr`, aucune valeur tronquée à 718 px de large).
+- [x] **i18n** : 20 clés `identify.*` (fr/en) — libellés de la fiche, unités (Ko/Mo/kHz), canaux,
+      statut `identify.tagsMp3Only` (voir §33.1).
+- [x] **Tests** : `tests/test_audio_info.js` (53 vérifications : chaque conteneur reconstruit octet par
+      octet depuis sa spécification, MP3 CBR/VBR/mono, tag long relu en deux fois, sources fichier et
+      backend, échecs silencieux) ; `tests/test_identify_song.js` étendu (fiche affichée avec le
+      résultat, contenu des lignes, puis comportement hors MP3 en §33.1). `npm test` 46/46,
+      `npm run check:syntax` 121/121, `npm run i18n:check` OK.
+- [x] **Vérifié sur fichiers réels** (serveur 5400) : MP3 `03 PATIENCE DABANY-10-Piste 10.mp3` →
+  128 kbps CBR, 44,1 kHz, stéréo, 5:08, ID3v2.3, tags repris — identique à `ffprobe`
+  (`128000`, `44100`, `307.8088 s`) ; WAV `faso/mix faso pap.wav` → PCM 16 bits, 44,1 kHz, stéréo,
+  1411 kbps, 51:43 — identique à `ffprobe` (`3103.5443 s`). Aucune valeur inventée quand le champ
+  manque (WAV sans tag : « Tags : aucun », « Pochette : aucune »).
+- Hors v1 : débit exact des Ogg (page granule), recherche de l'ID YouTube, écriture des tags non MP3,
+  affichage de la fiche pour une piste distante (YouTube/SoundCloud).
+
+### 33.1 Identification ouverte à tous les formats audio locaux
+
+**Constat.** Le bouton 🔎 n'apparaissait que pour un `.mp3` (`js/deck-controls.js`, `js/queue-panel.js`)
+et `/api/identify` refusait tout autre format (`unsupported-audio`), alors que la fiche technique savait
+déjà décrire un WAV, un FLAC, un Ogg ou un M4A.
+
+- [x] **Liste unique** : `AUDIO_EXTENSIONS` (mp3, flac, wav, wave, ogg, oga, opus, m4a, mp4, aac, wma,
+      aif, aiff, webm) dans `js/audio-info.js`, exposée par `AudioInfo.isAudioFile(name)` ; le bouton
+      du deck et celui des lignes de playlist l'utilisent (repli MP3 si le module manque).
+- [x] **Back-end** : `resolveLibraryFile(path, allowed)` remplace `resolveMp3` — `/api/identify` accepte
+      tout `AUDIO_EXTENSIONS`, `/api/identify/save` et `/api/identify/tagged-file` restent MP3 (ID3).
+      L'envoi d'un fichier sniffe son en-tête (`sniffAudioExtension`) et écrit `sample.<ext>` : plus de
+      faux `.mp3` temporaire. `express.raw` accepte `audio/*`.
+- [x] **Gros fichiers** : un chemin local n'est plus refusé à la taille d'un envoi
+      (`MAX_LOCAL_AUDIO_BYTES = 4 Gio`) et la reconnaissance ne lit que les 16 Mio d'en-tête
+      (`MAX_SAMPLE_BYTES` dans `server/music-recognition.js`) — Shazam n'exploite que les premières
+      secondes. Un fichier choisi sur le disque est découpé à 16 Mio côté client avant envoi, avec son
+      type MIME réel.
+- [x] **Écriture des tags** : réservée aux MP3. Pour un autre format, les métadonnées trouvées
+      s'affichent en lecture seule, le champ « Nom final » est masqué, « Appliquer » reste désactivé et
+      le statut `identify.tagsMp3Only` explique pourquoi (la fiche technique reste visible).
+- [x] **Tests** : `tests/test_identify_routes.js` (WAV par chemin et par envoi, extension FLAC déduite,
+      contenu non audio refusé, `save` d'un WAV refusé, fichier local plus gros que la limite d'envoi
+      identifié) ; `tests/test_identify_song.js` (FLAC : ouverture, envoi avec `audio/flac`, champs en
+      lecture seule, pas de renommage ni d'enregistrement). `npm test` 46/46, `check:syntax` 121/121.
+- [x] **Vérifié sur le vrai fichier** (`faso/mix faso pap.wav`, 547 Mo, 51:43) : bouton 🔎 présent,
+      fiche technique `WAV · 1411 kbps · 44,1 kHz · stéréo`, identification Shazam réussie en quelques
+      secondes (« Les traces de mon histoire — Floby », pochette trouvée), champs en lecture seule,
+      « Appliquer » désactivé, statut expliquant la limite ID3.
 
 ---
 

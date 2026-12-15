@@ -245,7 +245,7 @@
   "identify": {
     "title": "Identification process",
     "checking": "Creating the local audio signature…",
-    "processStarted": "Local MP3 verified; trying Shazam first, then AcoustID if its fallback key is configured.",
+    "processStarted": "Local file checked; searching Shazam, then AcoustID when a fallback key is set.",
     "fingerprintDone": "Provider lookups completed.",
     "matchesFound": "{{provider}} returned {{count}} match(es).",
     "noMatch": "No match found in Shazam or AcoustID.",
@@ -280,6 +280,26 @@
     "fieldTrack": "Track",
     "fieldFileName": "Final filename",
     "cancel": "Cancel",
-    "apply": "Apply tags, cover art and filename"
+    "apply": "Apply tags, cover art and filename",
+    "audioInfo": "File technical details",
+    "infoFormat": "Format",
+    "infoBitrate": "Bitrate",
+    "infoSampleRate": "Sample rate",
+    "infoChannels": "Channels",
+    "infoBitDepth": "Bit depth",
+    "infoDuration": "Duration",
+    "infoSize": "Size",
+    "infoTags": "Tags",
+    "infoArtwork": "Artwork",
+    "infoNoTags": "none",
+    "infoNoArtwork": "none",
+    "channelMono": "mono",
+    "channelStereo": "stereo",
+    "channelMulti": "{{count}} channels",
+    "unitBytes": "bytes",
+    "unitKb": "KB",
+    "unitMb": "MB",
+    "unitKhz": "kHz",
+    "tagsMp3Only": "Track recognised. Tag writing (ID3) is only available for MP3 files; the technical details stay visible for this format."
   }
 }

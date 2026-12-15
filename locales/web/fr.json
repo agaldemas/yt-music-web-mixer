@@ -245,7 +245,7 @@
   "identify": {
     "title": "Processus d’identification",
     "checking": "Création de la signature audio locale…",
-    "processStarted": "MP3 local vérifié; recherche Shazam, puis AcoustID si la clé de repli est configurée.",
+    "processStarted": "Fichier local vérifié; recherche Shazam, puis AcoustID si la clé de repli est configurée.",
     "fingerprintDone": "Recherche des services terminée.",
     "matchesFound": "{{provider}} a renvoyé {{count}} correspondance(s).",
     "noMatch": "Aucune correspondance trouvée dans Shazam ni AcoustID.",
@@ -280,6 +280,26 @@
     "fieldTrack": "Piste",
     "fieldFileName": "Nom final du fichier",
     "cancel": "Annuler",
-    "apply": "Appliquer les tags, la pochette et le nom"
+    "apply": "Appliquer les tags, la pochette et le nom",
+    "audioInfo": "Fiche technique du fichier",
+    "infoFormat": "Format",
+    "infoBitrate": "Débit",
+    "infoSampleRate": "Échantillonnage",
+    "infoChannels": "Canaux",
+    "infoBitDepth": "Résolution",
+    "infoDuration": "Durée",
+    "infoSize": "Taille",
+    "infoTags": "Tags",
+    "infoArtwork": "Pochette",
+    "infoNoTags": "aucun",
+    "infoNoArtwork": "aucune",
+    "channelMono": "mono",
+    "channelStereo": "stéréo",
+    "channelMulti": "{{count}} canaux",
+    "unitBytes": "octets",
+    "unitKb": "Ko",
+    "unitMb": "Mo",
+    "unitKhz": "kHz",
+    "tagsMp3Only": "Morceau reconnu. L’écriture des tags (ID3) n’est possible que sur un MP3 : la fiche technique reste affichée pour ce format."
   }
 }

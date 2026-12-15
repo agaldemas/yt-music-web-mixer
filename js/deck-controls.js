@@ -46,6 +46,13 @@
   var controllers = { A: null, B: null };
   var rafId = null;
 
+  // Formats audio locaux qui ouvrent le popup d'identification. La liste vit
+  // dans `js/audio-info.js` ; sans ce module, on retombe sur le MP3.
+  function isLocalAudio(name) {
+    if (window.AudioInfo && typeof window.AudioInfo.isAudioFile === 'function') return window.AudioInfo.isAudioFile(name);
+    return /\.mp3$/i.test(String(name || ''));
+  }
+
   // Formate des secondes en "M:SS" ou "H:MM:SS".
   function fmtTime(sec) {
     var s = Number(sec);
@@ -296,7 +303,7 @@
         c.npYtBtn = null;
         c.els.npInfoBtn = null;
       }
-      if (info.sourceKind === 'local' && /\.mp3$/i.test(String(info.fileName || '')) && c.els.npActions) {
+      if (info.sourceKind === 'local' && isLocalAudio(info.fileName) && c.els.npActions) {
         var identifyBtn = document.createElement('button');
         identifyBtn.type = 'button';
         identifyBtn.id = 'deck-identify-song-' + c.deck.toLowerCase();

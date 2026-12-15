@@ -1,0 +1,432 @@
+/* English summary: Read the technical header of a local audio file (codec, bitrate, sample rate, tags). */
+/* audio-info.js — fiche technique d'un fichier audio local
+ *
+ * Lit l'en-tête d'un MP3, FLAC, WAV, Ogg, M4A/MP4 (ou détecte WMA, AIFF, WebM)
+ * et en extrait : conteneur, codec, débit, mode CBR/VBR, échantillonnage,
+ * canaux, résolution, durée, taille, tags (ID3v2 pour les MP3, Vorbis pour les
+ * FLAC) et présence d'une pochette.
+ *
+ * Les tags et la pochette passent par `ID3` (`js/id3.js`) : aucune seconde
+ * implémentation du parseur ID3. La lecture du fichier suit les deux sources du
+ * deck local : dossier associé dans le navigateur (`FolderLibrary.resolve`),
+ * sinon dossier servi par le backend (`/api/library/file`, HTTP Range).
+ *
+ * Aucune dépendance, aucun appel réseau obligatoire : un fichier dont le
+ * conteneur n'est pas reconnu reste décrit par sa taille et son extension.
+ */
+(function () {
+  'use strict';
+
+  var HEAD = 256 * 1024;        // en-tête suffisant pour tous les formats visés
+  var MAX_TAG = 4 * 1024 * 1024; // borne dure quand le tag ID3 dépasse l'en-tête
+
+  // Formats audio locaux acceptés par l'identification (lecture d'en-tête et
+  // envoi au back-end) ; seul le MP3 accepte l'écriture de tags ID3.
+  var AUDIO_EXTENSIONS = /\.(mp3|flac|wav|wave|ogg|oga|opus|m4a|mp4|aac|wma|aif|aiff|webm)$/i;
+
+  function isAudioFile(name) {
+    return AUDIO_EXTENSIONS.test(String(name || ''));
+  }
+
+  // ---- outils binaires -------------------------------------------------
+  function u32be(b, o) { return ((b[o] << 24) >>> 0) + (b[o + 1] << 16) + (b[o + 2] << 8) + b[o + 3]; }
+  function u32le(b, o) { return ((b[o + 3] << 24) >>> 0) + (b[o + 2] << 16) + (b[o + 1] << 8) + b[o]; }
+  function u24be(b, o) { return (b[o] << 16) + (b[o + 1] << 8) + b[o + 2]; }
+  function u16be(b, o) { return (b[o] << 8) + b[o + 1]; }
+  function u16le(b, o) { return b[o] + (b[o + 1] << 8); }
+  function text(b, start, end) {
+    var out = '';
+    for (var i = start; i < end && i < b.length; i++) out += String.fromCharCode(b[i]);
+    return out;
+  }
+  function findBytes(b, needle, from) {
+    var first = needle[0];
+    for (var i = from || 0; i + needle.length <= b.length; i++) {
+      if (b[i] !== first) continue;
+      var hit = true;
+      for (var j = 1; j < needle.length; j++) if (b[i + j] !== needle[j]) { hit = false; break; }
+      if (hit) return i;
+    }
+    return -1;
+  }
+  function ascii(value) {
+    var out = [];
+    for (var i = 0; i < value.length; i++) out.push(value.charCodeAt(i) & 0xff);
+    return out;
+  }
+  function round(value, digits) {
+    if (!Number.isFinite(value) || value <= 0) return null;
+    var factor = Math.pow(10, digits || 0);
+    return Math.round(value * factor) / factor;
+  }
+
+  // ---- MP3 (MPEG audio) ------------------------------------------------
+  var BITRATES = {
+    '1-1': [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448],
+    '1-2': [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384],
+    '1-3': [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
+    '2-1': [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256],
+    '2-2': [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+    '2-3': [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+  };
+  var RATES = { 1: [44100, 48000, 32000], 2: [22050, 24000, 16000], 25: [11025, 12000, 8000] };
+
+  function mpegFrame(b, from) {
+    for (var i = Math.max(0, from); i + 4 <= b.length; i++) {
+      if (b[i] !== 0xff || (b[i + 1] & 0xe0) !== 0xe0) continue;
+      var versionBits = (b[i + 1] >> 3) & 3;
+      var layerBits = (b[i + 1] >> 1) & 3;
+      if (versionBits === 1 || layerBits === 0) continue;
+      var version = versionBits === 3 ? 1 : versionBits === 2 ? 2 : 25;
+      var layer = 4 - layerBits;
+      var bitrateIndex = (b[i + 2] >> 4) & 0x0f;
+      var rateIndex = (b[i + 2] >> 2) & 3;
+      if (!bitrateIndex || bitrateIndex === 15 || rateIndex === 3) continue;
+      var table = BITRATES[(version === 1 ? '1' : '2') + '-' + layer];
+      var bitrate = table && table[bitrateIndex];
+      var sampleRate = RATES[version][rateIndex];
+      if (!bitrate || !sampleRate) continue;
+      var padding = (b[i + 2] >> 1) & 1;
+      var channels = ((b[i + 3] >> 6) & 3) === 3 ? 1 : 2;
+      var frameLength = Math.floor((layer === 1
+        ? 12 * bitrate * 1000 / sampleRate
+        : (layer === 3 && version !== 1 ? 72 : 144) * bitrate * 1000 / sampleRate) + padding);
+      // Un vrai en-tête est suivi d'une autre synchro (ou de la fin du bloc).
+      var next = i + frameLength;
+      if (next + 1 < b.length && (b[next] !== 0xff || (b[next + 1] & 0xe0) !== 0xe0)) continue;
+      return {
+        offset: i, version: version, layer: layer, bitrate: bitrate, sampleRate: sampleRate,
+        channels: channels, frameLength: frameLength,
+        samplesPerFrame: layer === 1 ? 384 : (layer === 3 && version !== 1 ? 576 : 1152),
+      };
+    }
+    return null;
+  }
+
+  // En-tête VBR (Xing/Info) posé dans le premier cadre.
+  function vbrHeader(b, frame) {
+    var sideInfo = frame.version === 1 ? (frame.channels === 1 ? 17 : 32) : (frame.channels === 1 ? 9 : 17);
+    var start = frame.offset + 4 + sideInfo;
+    var tag = text(b, start, start + 4);
+    if (tag !== 'Xing' && tag !== 'Info') return null;
+    var flags = u32be(b, start + 4);
+    var frames = (flags & 1) ? u32be(b, start + 8) : 0;
+    return { mode: tag === 'Xing' ? 'VBR' : 'CBR', frames: frames };
+  }
+
+  function mp3Info(b, size) {
+    var tagLen = window.ID3 && window.ID3.tagLength ? window.ID3.tagLength(b) : 0;
+    var frame = mpegFrame(b, tagLen ? Math.min(tagLen, b.length) : 0);
+    var info = {
+      container: 'MP3',
+      codec: frame ? 'MPEG-' + frame.version + ' Layer ' + ['', 'I', 'II', 'III'][frame.layer] : 'MPEG audio',
+      bitrate: null, mode: null, sampleRate: null, channels: null, bitDepth: null, duration: null,
+      tags: id3Summary(b),
+    };
+    if (!frame) return info;
+    info.sampleRate = frame.sampleRate;
+    info.channels = frame.channels;
+    var vbr = vbrHeader(b, frame);
+    var seconds = null;
+    if (vbr) info.mode = vbr.mode;
+    if (vbr && vbr.frames) seconds = vbr.frames * frame.samplesPerFrame / frame.sampleRate;
+    if (!seconds && size > 0) {
+      // CBR : débit de l'en-tête et taille du fichier donnent la durée.
+      seconds = Math.max(0, size - tagLen) * 8 / (frame.bitrate * 1000);
+      if (!info.mode) info.mode = 'CBR';
+    }
+    if (seconds) info.duration = round(seconds, 1);
+    info.bitrate = info.mode === 'VBR' && seconds
+      ? round(size * 8 / seconds / 1000, 0)
+      : frame.bitrate;
+    return info;
+  }
+
+  function id3Summary(b) {
+    var tags = { version: '', size: 0, artwork: false, title: '', artist: '', album: '', date: '', genre: '', track: '' };
+    if (!window.ID3) return tags;
+    var length = window.ID3.tagLength ? window.ID3.tagLength(b) : 0;
+    if (!length) return tags;
+    tags.size = length;
+    var parsed = window.ID3.parseTag(b);
+    tags.version = parsed ? 'ID3v2.' + parsed.version : 'ID3';
+    var values = window.ID3.metadata ? window.ID3.metadata(b, '') : {};
+    ['title', 'artist', 'album', 'date', 'genre', 'track'].forEach(function (key) {
+      tags[key] = String(values[key] || '');
+    });
+    var pic = window.ID3.picture ? window.ID3.picture(b) : null;
+    tags.artwork = !!(pic && pic.bytes && pic.bytes.length);
+    tags.artworkMime = tags.artwork ? pic.mime : '';
+    tags.artworkSize = tags.artwork ? pic.bytes.length : 0;
+    return tags;
+  }
+
+  // ---- FLAC ------------------------------------------------------------
+  function flacInfo(b, size) {
+    var info = {
+      container: 'FLAC', codec: 'FLAC', bitrate: null, mode: 'VBR', sampleRate: null,
+      channels: null, bitDepth: null, duration: null,
+      tags: { version: '', size: 0, artwork: false, title: '', artist: '', album: '', date: '', genre: '', track: '' },
+    };
+    var pos = 4;
+    while (pos + 4 <= b.length) {
+      var header = b[pos];
+      var type = header & 0x7f;
+      var length = u24be(b, pos + 1);
+      var body = pos + 4;
+      if (type === 0 && length >= 34 && body + 34 <= b.length) {
+        info.sampleRate = (b[body + 10] << 12) | (b[body + 11] << 4) | (b[body + 12] >> 4);
+        info.channels = ((b[body + 12] >> 1) & 7) + 1;
+        info.bitDepth = (((b[body + 12] & 1) << 4) | (b[body + 13] >> 4)) + 1;
+        var total = (b[body + 13] & 0x0f) * 4294967296 + u32be(b, body + 14);
+        if (info.sampleRate && total) info.duration = round(total / info.sampleRate, 1);
+      } else if (type === 4) {
+        info.tags = vorbisComments(b, body, Math.min(b.length, body + length));
+        info.tags.version = 'Vorbis';
+        info.tags.size = length;
+      }
+      if (header & 0x80) break;
+      pos = body + length;
+    }
+    if (info.duration && size) info.bitrate = round(size * 8 / info.duration / 1000, 0);
+    return info;
+  }
+
+  function vorbisComments(b, start, end) {
+    var tags = { version: '', size: 0, artwork: false, title: '', artist: '', album: '', date: '', genre: '', track: '' };
+    var pos = start + 4 + u32le(b, start); // saut du vendeur
+    if (pos + 4 > end) return tags;
+    var count = u32le(b, pos);
+    pos += 4;
+    var map = { TITLE: 'title', ARTIST: 'artist', ALBUM: 'album', DATE: 'date', YEAR: 'date', GENRE: 'genre', TRACKNUMBER: 'track' };
+    for (var i = 0; i < count && pos + 4 <= end; i++) {
+      var length = u32le(b, pos);
+      pos += 4;
+      if (length <= 0 || pos + length > end) break;
+      var entry = text(b, pos, pos + length);
+      pos += length;
+      var split = entry.indexOf('=');
+      if (split <= 0) continue;
+      var key = map[entry.slice(0, split).toUpperCase()];
+      if (key && !tags[key]) tags[key] = entry.slice(split + 1);
+      if (entry.slice(0, split).toUpperCase() === 'METADATA_BLOCK_PICTURE') tags.artwork = true;
+    }
+    return tags;
+  }
+
+  // ---- WAV (RIFF) ------------------------------------------------------
+  var WAV_FORMATS = { 1: 'PCM', 3: 'IEEE float', 6: 'A-law', 7: 'µ-law', 0xfffe: 'PCM (extensible)' };
+
+  function wavInfo(b, size) {
+    var info = {
+      container: 'WAV', codec: 'PCM', bitrate: null, mode: 'CBR', sampleRate: null,
+      channels: null, bitDepth: null, duration: null,
+      tags: { version: '', size: 0, artwork: false, title: '', artist: '', album: '', date: '', genre: '', track: '' },
+    };
+    var pos = 12;
+    var byteRate = 0;
+    while (pos + 8 <= b.length) {
+      var id = text(b, pos, pos + 4);
+      var length = u32le(b, pos + 4);
+      var body = pos + 8;
+      if (id === 'fmt ' && body + 16 <= b.length) {
+        var format = u16le(b, body);
+        info.codec = WAV_FORMATS[format] || 'format 0x' + format.toString(16);
+        info.channels = u16le(b, body + 2);
+        info.sampleRate = u32le(b, body + 4);
+        byteRate = u32le(b, body + 8);
+        info.bitDepth = u16le(b, body + 14);
+      } else if (id === 'data') {
+        info.dataSize = length || Math.max(0, size - body);
+      }
+      pos = body + length + (length % 2);
+    }
+    if (byteRate) info.bitrate = round(byteRate * 8 / 1000, 0);
+    var dataSize = info.dataSize || Math.max(0, size - 44);
+    if (byteRate && dataSize) info.duration = round(dataSize / byteRate, 1);
+    delete info.dataSize;
+    return info;
+  }
+
+  // ---- Ogg (Vorbis / Opus) --------------------------------------------
+  function oggInfo(b) {
+    var info = {
+      container: 'Ogg', codec: '', bitrate: null, mode: 'VBR', sampleRate: null,
+      channels: null, bitDepth: null, duration: null,
+      tags: { version: '', size: 0, artwork: false, title: '', artist: '', album: '', date: '', genre: '', track: '' },
+    };
+    var vorbis = findBytes(b, ascii('\u0001vorbis'), 0);
+    var opus = findBytes(b, ascii('OpusHead'), 0);
+    if (vorbis !== -1 && vorbis + 16 <= b.length) {
+      info.codec = 'Vorbis';
+      info.channels = b[vorbis + 11];
+      info.sampleRate = u32le(b, vorbis + 12);
+      var nominal = u32le(b, vorbis + 20) / 1000;
+      if (nominal > 0) info.bitrate = round(nominal, 0);
+    } else if (opus !== -1 && opus + 12 <= b.length) {
+      info.codec = 'Opus';
+      info.channels = b[opus + 9];
+      info.sampleRate = u32le(b, opus + 12) || 48000;
+    }
+    return info;
+  }
+
+  // ---- MP4 / M4A -------------------------------------------------------
+  function mp4Info(b, size) {
+    var info = {
+      container: 'MP4', codec: '', bitrate: null, mode: 'VBR', sampleRate: null,
+      channels: null, bitDepth: null, duration: null,
+      tags: { version: '', size: 0, artwork: false, title: '', artist: '', album: '', date: '', genre: '', track: '' },
+    };
+    var brand = text(b, 8, 12).replace(/\0/g, '');
+    if (brand === 'M4A ' || brand === 'M4B ' || brand === 'mp42' || brand === 'isom') info.container = 'MP4';
+    var mdhd = findBytes(b, ascii('mdhd'), 0);
+    if (mdhd !== -1) {
+      // En-tête d'atome : type(4) puis version+flags, création, modification,
+      // timescale, durée — les dates sont sur 64 bits en version 1.
+      var version = b[mdhd + 4];
+      var timescale = u32be(b, mdhd + (version === 1 ? 24 : 16));
+      var duration = u32be(b, mdhd + (version === 1 ? 28 : 20));
+      if (timescale && duration) info.duration = round(duration / timescale, 1);
+    }
+    var stsd = findBytes(b, ascii('stsd'), 0);
+    if (stsd !== -1) {
+      // stsd : version+flags(4), entry_count(4), puis la première entrée.
+      var entry = stsd + 12;
+      var type = text(b, entry + 4, entry + 8);
+      var codecs = { mp4a: 'AAC', alac: 'ALAC', 'ac-3': 'AC-3', Opus: 'Opus', '.mp3': 'MP3', samr: 'AMR' };
+      info.codec = codecs[type] || type.replace(/\0/g, '');
+      if (info.codec !== 'MP3' && entry + 36 <= b.length) {
+        info.channels = u16be(b, entry + 24) || null;
+        info.bitDepth = u16be(b, entry + 26) || null;
+        var rate = u32be(b, entry + 32) >>> 16;
+        info.sampleRate = rate || null;
+      }
+    }
+    if (info.duration && size) info.bitrate = round(size * 8 / info.duration / 1000, 0);
+    return info;
+  }
+
+  // ---- détection du conteneur -----------------------------------------
+  function containerOf(b) {
+    if (b.length >= 3 && b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) return 'mp3';
+    if (b.length >= 2 && b[0] === 0xff && (b[1] & 0xe0) === 0xe0 && (b[1] & 0x06) !== 0x00) return 'mp3';
+    if (text(b, 0, 4) === 'fLaC') return 'flac';
+    if (text(b, 0, 4) === 'RIFF' && text(b, 8, 12) === 'WAVE') return 'wav';
+    if (text(b, 0, 4) === 'OggS') return 'ogg';
+    if (text(b, 4, 8) === 'ftyp') return 'mp4';
+    if (text(b, 0, 4) === 'FORM' && /^AIF[FC]$/.test(text(b, 8, 12))) return 'aiff';
+    if (b.length >= 4 && b[0] === 0x30 && b[1] === 0x26 && b[2] === 0xb2 && b[3] === 0x75) return 'wma';
+    if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return 'webm';
+    if (b.length >= 2 && b[0] === 0xff && (b[1] & 0xf6) === 0xf0) return 'aac';
+    return '';
+  }
+
+  var SIMPLE = {
+    aiff: { container: 'AIFF', codec: 'PCM' },
+    wma: { container: 'WMA', codec: 'WMA' },
+    webm: { container: 'WebM', codec: '' },
+    aac: { container: 'AAC', codec: 'AAC' },
+  };
+
+  // ---- lecture du fichier ---------------------------------------------
+  // Un tag ID3 plus grand que l'en-tête (pochette de plusieurs centaines de
+  // kilo-octets) cacherait le premier cadre MPEG : on relit alors juste ce
+  // qu'il faut pour l'atteindre, une seule fois.
+  function tagOverflow(bytes) {
+    var length = window.ID3 && window.ID3.tagLength ? window.ID3.tagLength(bytes) : 0;
+    if (!length || length <= bytes.length || length > MAX_TAG) return 0;
+    return length + 4096;
+  }
+
+  function readSlice(file, end) {
+    var slice = typeof file.slice === 'function' ? file.slice(0, end + 1) : file;
+    return Promise.resolve(slice.arrayBuffer()).then(function (buffer) {
+      return { bytes: new Uint8Array(buffer), size: Number(file.size) || null };
+    });
+  }
+
+  function readServer(path, end) {
+    if (!window.LocalAPI || !window.MusicLibrary) return Promise.resolve(null);
+    return window.LocalAPI.getToken().then(function (token) {
+      var url = window.MusicLibrary.url(path, token);
+      return window.LocalAPI.fetch(url, { cache: 'no-store', headers: { Range: 'bytes=0-' + end } })
+        .then(function (res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          var range = res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-range') : '';
+          var total = Number(String(range || '').split('/').pop());
+          return res.arrayBuffer().then(function (buffer) {
+            return { bytes: new Uint8Array(buffer), size: Number.isFinite(total) && total > 0 ? total : null };
+          });
+        });
+    });
+  }
+
+  function readChannel(source, end) {
+    if (source.kind === 'file' && source.file) {
+      return readSlice(source.file, end).catch(function () { return null; });
+    }
+    var path = String(source.path || '');
+    if (!path) return Promise.resolve(null);
+    var folder = window.FolderLibrary && typeof window.FolderLibrary.resolve === 'function'
+      ? Promise.resolve(window.FolderLibrary.resolve(path)).catch(function () { return null; })
+      : Promise.resolve(null);
+    return folder.then(function (file) {
+      if (file && typeof file.slice === 'function') return readSlice(file, end).catch(function () { return null; });
+      return readServer(path, end).catch(function () { return null; });
+    });
+  }
+
+  // source : { kind: 'file', file, name } ou { kind: 'path', path, name }
+  function load(source) {
+    if (!source) return Promise.resolve(null);
+    return readChannel(source, HEAD - 1).then(function (result) {
+      if (!result || !result.bytes || !result.bytes.length) return null;
+      var need = tagOverflow(result.bytes);
+      if (!need) return result;
+      return readChannel(source, Math.min(MAX_TAG + 4096, need) - 1).catch(function () { return result; })
+        .then(function (extended) {
+          return {
+            bytes: (extended && extended.bytes && extended.bytes.length > result.bytes.length ? extended.bytes : result.bytes),
+            size: (extended && extended.size) || result.size,
+          };
+        });
+    });
+  }
+
+  // ---- API -------------------------------------------------------------
+  function parse(input, size, name) {
+    var bytes = input instanceof Uint8Array ? input : new Uint8Array(input || 0);
+    var kind = containerOf(bytes);
+    var total = Number(size) || null;
+    var info;
+    if (kind === 'mp3') info = mp3Info(bytes, total);
+    else if (kind === 'flac') info = flacInfo(bytes, total);
+    else if (kind === 'wav') info = wavInfo(bytes, total);
+    else if (kind === 'ogg') info = oggInfo(bytes);
+    else if (kind === 'mp4') info = mp4Info(bytes, total);
+    else {
+      var simple = SIMPLE[kind] || { container: '', codec: '' };
+      info = {
+        container: simple.container, codec: simple.codec, bitrate: null, mode: null,
+        sampleRate: null, channels: null, bitDepth: null, duration: null,
+        tags: { version: '', size: 0, artwork: false, title: '', artist: '', album: '', date: '', genre: '', track: '' },
+      };
+    }
+    var extension = String(name || '').toLowerCase().replace(/^.*\./, '');
+    if (!info.container && extension) info.container = extension.toUpperCase();
+    info.name = String(name || '');
+    info.size = total;
+    info.extension = extension;
+    return info;
+  }
+
+  function inspect(source) {
+    return load(source).then(function (result) {
+      if (!result || !result.bytes || !result.bytes.length) return null;
+      return parse(result.bytes, result.size, source && (source.name || source.path));
+    });
+  }
+
+  window.AudioInfo = { parse: parse, inspect: inspect, containerOf: containerOf, isAudioFile: isAudioFile };
+})();
