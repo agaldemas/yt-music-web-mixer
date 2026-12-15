@@ -29,10 +29,7 @@ const wait = async () => { for (let i = 0; i < 5; i += 1) await tick(); };
 const requests = [];
 let written = null;
 let permissionPath = '';
-const file = {
-  name: 'piste 1.mp3', type: 'audio/mpeg', size: 20,
-  arrayBuffer: async () => new ArrayBuffer(20),
-};
+const file = new win.File([new Uint8Array(20)], 'piste 1.mp3', { type: 'audio/mpeg' });
 
 win.I18n = { t: (key) => key, getLanguage: () => 'fr' };
 win.YT_CONFIG = { STORAGE_KEYS: { ACOUSTID_APP_KEY: 'acoustidAppKey', ACOUSTID_USER_KEY: 'acoustidUserKey' } };
@@ -130,7 +127,7 @@ win.IdentifySong.init();
   assert(win.document.getElementById('identify-song-process').children.length >= 5, 'les étapes d’identification restent tracées');
   const artist = win.document.getElementById('identify-tag-artist');
   assert.strictEqual(artist.value, 'Artiste déjà présent', 'un tag existant reste affiché');
-  assert.strictEqual(artist.readOnly, true, 'un tag existant n’est pas éditable');
+  assert.strictEqual(artist.readOnly, false, 'un tag existant reste éditable');
 
   const title = win.document.getElementById('identify-tag-title');
   title.value = 'Titre corrigé par l’utilisateur';
@@ -147,12 +144,20 @@ win.IdentifySong.init();
   assert.strictEqual(written.blob.type, 'audio/mpeg');
   const tagRequest = requests.find((item) => item.url === '/api/identify/tagged-file');
   assert(tagRequest, 'les tags sont envoyés au backend local pour édition binaire');
-  const tags = JSON.parse(Buffer.from(tagRequest.options.headers['X-ID3-Tags'], 'base64url').toString('utf8'));
+  assert.strictEqual(tagRequest.options.headers['Content-Type'], 'application/x-ytwm-tagged',
+    'tags et pochette voyagent dans le corps encadré, pas dans les en-têtes');
+  const frame = Buffer.from(await tagRequest.options.body.arrayBuffer());
+  const jsonLength = frame.readUInt32BE(0);
+  const payload = JSON.parse(frame.subarray(8, 8 + jsonLength).toString('utf8'));
+  const tags = payload.tags;
   assert.strictEqual(tags.title, 'Titre corrigé par l’utilisateur');
-  assert.strictEqual(tags.artist, undefined, 'le tag artiste déjà présent n’est pas renvoyé');
+  assert.strictEqual(tags.artist, 'Artiste déjà présent', 'tous les champs édités sont envoyés');
   assert.strictEqual(tags.album, 'Album trouvé');
-  assert.strictEqual(tagRequest.options.headers['X-Output-Filename'], 'Artiste déjà présent-Titre corrigé par l’utilisateur.mp3');
-  assert.strictEqual(tagRequest.options.headers['X-Recognition-Recording'], 'shazam-93293428');
+  assert.strictEqual(payload.fileName, 'Artiste déjà présent-Titre corrigé par l’utilisateur.mp3');
+  assert.strictEqual(payload.recordingId, 'shazam-93293428');
+  assert.strictEqual(payload.artwork.data, 'AAECAw==', 'la pochette accompagne la requête');
+  assert.strictEqual(frame.subarray(8 + jsonLength).length, 20, 'le MP3 complet suit la charge utile');
+  assert(!('X-ID3-Tags' in tagRequest.options.headers), 'aucun tag dans les en-têtes');
   assert(requests.some((item) => item.url === '/api/queue/local-path'), 'la ligne de playlist est mise à jour sans la retirer');
   assert.strictEqual(win.document.getElementById('identify-song-status').textContent, 'identify.saved');
   assert.strictEqual(save.disabled, true, 'l’action n’est plus réactivée après succès');

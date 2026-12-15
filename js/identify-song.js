@@ -161,9 +161,9 @@
     if (code === 'fpcalc-missing') return 'missingFpcalc';
     if (code === 'acoustid-rate-limited') return 'acoustidRateLimited';
     if (code === 'musicbrainz-rate-limited') return 'metadataUnavailable';
-    if (code === 'tags-already-present') return 'noMissingTags';
     if (code === 'filename-conflict') return 'filenameConflict';
     if (code === 'invalid-filename' || code === 'filename-metadata-missing') return 'invalidFilename';
+    if (code === 'invalid-artwork') return 'invalidArtwork';
     if (code === 'upload-too-large' || code === 'unsupported-audio' || code === 'shazam-signature') return 'requestFailed';
     return 'requestFailed';
   }
@@ -208,7 +208,7 @@
 
   function cleanFilenamePart(value) {
     return String(value || '').normalize('NFC').replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, '')
-      .replace(/\s+/g, ' ').replace(/[. ]+$/g, '').trim().slice(0, 120);
+      .replace(/\s+/g, ' ').replace(/[. ]+$/g, '').trim().slice(0, 200);
   }
 
   function suggestedFilename() {
@@ -229,9 +229,11 @@
       if (!input) return;
       var currentValue = String(existing[key] || '');
       input.value = currentValue || String(tags[key] || '');
-      input.readOnly = !!currentValue || !current.mp3;
+      input.readOnly = !current.mp3;
     });
-    current.artwork = artwork && artwork.data && artwork.mimeType ? artwork : null;
+    // Une pochette déjà présente dans le fichier est conservée : seule une
+    // image choisie explicitement par l'utilisateur la remplace.
+    current.artwork = artwork && artwork.data && artwork.mimeType && !current.existingArtwork ? artwork : null;
     current.readyToSave = true;
     manualFilename = false;
     updateFilenameFromTags();
@@ -341,16 +343,24 @@
       current.existingArtwork = !!result.hasArtwork;
       current.acoustidFallbackAvailable = !!result.acoustidFallbackAvailable;
       addProcess('fingerprintDone');
+      var noMatch = !result.matches || !result.matches.length;
       if (!result.matches || !result.matches.length) {
         var noMatchKey = current.acoustidFallbackAvailable ? 'noMatch' : 'noMatchNeedsAcoustidKey';
         addProcess(noMatchKey);
+        showFields({}, null);
+        addProcess('manualEntry');
         setStatus(noMatchKey);
         return;
       }
       setStatus('chooseCandidate');
       return fillCandidates(result.matches);
     }).catch(function (error) {
-      if (current && generation === requestGeneration) setStatus(error.code === 'backend-unavailable' ? 'backendUnavailable' : errorKey(error));
+      if (!current || generation !== requestGeneration) return;
+      current.existingTags = {};
+      current.existingArtwork = false;
+      showFields({}, null);
+      addProcess('manualEntry');
+      setStatus(error.code === 'backend-unavailable' ? 'backendUnavailable' : errorKey(error));
     });
   }
 
@@ -375,12 +385,12 @@
     return !!player && String(player.lastLocalPath || window.state.localQueuePaths && window.state.localQueuePaths[current.deck] || '') === current.source.path;
   }
 
-  function collectMissingTags() {
+  function collectTags() {
     var tags = {};
     Object.keys(FIELD_IDS).forEach(function (key) {
       var input = document.getElementById(FIELD_IDS[key]);
       var value = input && String(input.value || '').trim();
-      if (value && !(current.existingTags && current.existingTags[key])) tags[key] = value;
+      if (value) tags[key] = value;
     });
     return tags;
   }
@@ -444,37 +454,20 @@
     }).then(function (response) { return response.ok; }).catch(function () { return false; });
   }
 
-  function reloadServerLocalPath(deck, localPath, fileName, time, wasPlaying) {
-    var app = window.YTMixerApp;
-    var library = window.MusicLibrary;
-    var player = window.state && window.state.players && window.state.players[deck];
-    var audio = player && typeof player._getAudioElement === 'function' ? player._getAudioElement() : null;
-    if (!app || typeof app.loadLocalUrl !== 'function' || !library || !library.available() || !audio) return Promise.resolve(false);
-    return library.playableUrl(localPath).then(function (url) {
-      return new Promise(function (resolve) {
-        var settled = false;
-        var timer = setTimeout(function () { finish(false); }, 5000);
-        function finish(loaded) {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          audio.removeEventListener('loadedmetadata', onLoaded);
-          if (loaded) {
-            var currentPlayer = window.state.players[deck];
-            var duration = currentPlayer.getDuration();
-            currentPlayer.seekTo(Math.max(0, Math.min(time, duration > 0 ? duration - 0.05 : time)));
-            if (wasPlaying) {
-              var play = currentPlayer.playVideo();
-              if (play && typeof play.catch === 'function') play.catch(function () {});
-            }
-          }
-          resolve(loaded);
-        }
-        function onLoaded() { finish(true); }
-        audio.addEventListener('loadedmetadata', onLoaded, { once: true });
-        Promise.resolve(app.loadLocalUrl(deck, url, fileName)).catch(function () { finish(false); });
-      });
-    }).catch(function () { return false; });
+  // Champs modifiés par rapport au fichier d'origine (comparaison valeur à valeur).
+  function tagsChanged(tags) {
+    var existing = current.existingTags || {};
+    return Object.keys(FIELD_IDS).some(function (key) {
+      return String(tags[key] || '') !== String(existing[key] || '');
+    });
+  }
+
+  function readImageFile(file) {
+    return file.arrayBuffer().then(function (bytes) {
+      var binary = '';
+      new Uint8Array(bytes).forEach(function (byte) { binary += String.fromCharCode(byte); });
+      return { mimeType: file.type, data: window.btoa(binary) };
+    });
   }
 
   function saveTags() {
@@ -482,109 +475,146 @@
       setStatus('requestFailed');
       return Promise.resolve(false);
     }
-    var tags = collectMissingTags();
+    var tags = collectTags();
     var effectiveTags = collectEffectiveTags();
     var fileName = String(filenameInput && filenameInput.value || '').trim();
     if (!fileName) {
       setStatus('invalidFilename');
       return Promise.resolve(false);
     }
+    var upload = document.getElementById('identify-artwork-upload');
+    var imageFile = upload && upload.files && upload.files[0];
+    var urlInput = document.getElementById('identify-artwork-url');
+    var artworkUrl = String(urlInput && urlInput.value || '').trim();
+    if (imageFile && !/^image\/(jpeg|png|webp)$/.test(imageFile.type)) {
+      setStatus('invalidArtwork');
+      return Promise.resolve(false);
+    }
+    if (artworkUrl && !/^https:\/\//i.test(artworkUrl)) {
+      setStatus('invalidArtwork');
+      return Promise.resolve(false);
+    }
     var originalName = current.source.kind === 'file'
       ? String(current.source.file && current.source.file.name || '')
       : String(current.source.name || current.source.path.split('/').pop() || '');
-    var changesTags = Object.keys(tags).length > 0;
-    var changesArtwork = !!(current.artwork && !current.existingArtwork);
-    var changesName = fileName.toLowerCase() !== originalName.toLowerCase();
-    if (!changesTags && !changesArtwork && !changesName) {
+    var reusedArtwork = !imageFile && !artworkUrl && current.artwork && !current.existingArtwork ? current.artwork : null;
+    if (!imageFile && !artworkUrl && !reusedArtwork && !tagsChanged(tags)
+      && fileName.toLowerCase() === originalName.toLowerCase()) {
       setStatus('noMissingTags');
       return Promise.resolve(false);
     }
-    var savedDeck = current.deck || '';
     var savedCurrent = current;
-    var playerAtSave = savedDeck && window.state && window.state.players ? window.state.players[savedDeck] : null;
-    var savedTime = playerAtSave && typeof playerAtSave.getCurrentTime === 'function' ? Number(playerAtSave.getCurrentTime()) || 0 : 0;
-    var wasPlaying = playerAtSave && typeof playerAtSave.getPlayerState === 'function' && playerAtSave.getPlayerState() === 1;
+    var savedDeck = current.deck || '';
     var recordingId = current.recordingId;
-    var artwork = current.artwork;
     setBusy(true);
     setStatus('saving');
     addProcess('saving');
-    var flow;
-    if (current.source.kind === 'path') {
-      flow = window.LocalAPI.fetch('/api/identify/save', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: current.source.path, tags: tags, recordingId: recordingId, fileName: fileName })
-      }).then(function (response) {
-        if (!response.ok) return apiError(response);
-        return response.json();
-      }).then(function (result) {
-        if (current !== savedCurrent) return false;
-        current.readyToSave = false;
-        current.source.path = result.path || current.source.path;
-        current.source.name = result.fileName || fileName;
-        if (savedDeck) updateDeckMetadata(effectiveTags, savedDeck, result.fileName || fileName, result.path || '', null, artwork);
-        var refresh = !savedDeck && window.QueuePanel && typeof window.QueuePanel.refresh === 'function'
-          ? window.QueuePanel.refresh() : Promise.resolve();
-        return Promise.resolve(refresh).then(function () {
-          if (current !== savedCurrent) return false;
-          addProcess('saved');
-          setStatus('saved');
-          return true;
-        });
-      });
-    } else {
-      var folder = window.FolderLibrary;
-      var handlePath = current.source.path;
-      var writablePromise = handlePath && folder && typeof folder.requestWriteAccess === 'function'
-        ? folder.requestWriteAccess(handlePath) : Promise.resolve(false);
-      flow = Promise.resolve(writablePromise).then(function (writable) {
-        return window.LocalAPI.fetch('/api/identify/tagged-file', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'audio/mpeg',
-            'X-ID3-Tags': encodeHeader(tags),
-            'X-Recognition-Recording': recordingId || '',
-            'X-Output-Filename': fileName,
-          },
-          body: savedCurrent.source.file
-        }).then(function (response) {
-          if (!response.ok) return apiError(response);
-          return response.blob();
-        }).then(function (blob) {
-          if (current !== savedCurrent) return { written: false, stale: true };
-          if (writable && folder && typeof folder.renameFile === 'function') {
-            return folder.renameFile(handlePath, fileName, blob).then(function (renamed) {
-              if (!renamed) return { written: false, downloaded: true, blob: blob };
-              return updateQueuePath(handlePath, renamed.path, effectiveTags, blob.size).then(function (queueOk) {
-                return { written: true, renamed: renamed, queueOk: queueOk };
-              });
-            });
-          }
-          return { written: false, downloaded: true, blob: blob };
-        });
-      }).then(function (result) {
-        if (current !== savedCurrent || !result || result.stale) return false;
-        current.readyToSave = false;
-        if (!result.written) {
-          downloadTagged(result.blob, fileName);
-          addProcess('downloaded');
-          setStatus('downloaded');
-          return true;
-        }
-        current.source.path = result.renamed.path;
-        current.source.file = result.renamed.file;
-        updateDeckMetadata(effectiveTags, savedDeck, fileName, result.renamed.path, result.renamed.file, artwork);
-        addProcess('saved');
-        setStatus(result.queueOk ? 'saved' : 'playlistNotUpdated');
-        return true;
-      });
-    }
-    return Promise.resolve(flow).catch(function (error) {
-      if (current === savedCurrent) setStatus(error.code === 'tags-already-present' ? 'noMissingTags' : errorKey(error));
+    var artworkPromise = imageFile ? readImageFile(imageFile)
+      : Promise.resolve(artworkUrl ? { url: artworkUrl } : reusedArtwork);
+    return artworkPromise.then(function (artwork) {
+      if (current !== savedCurrent) return false;
+      return current.source.kind === 'path'
+        ? saveLibraryTrack(tags, effectiveTags, fileName, artwork, recordingId, savedDeck, savedCurrent)
+        : saveBrowserTrack(tags, effectiveTags, fileName, artwork, recordingId, savedDeck, savedCurrent);
+    }).catch(function (error) {
+      if (current === savedCurrent) setStatus(errorKey(error));
       return false;
     }).finally(function () {
       if (current === savedCurrent) setBusy(false);
+    });
+  }
+
+  // MP3 du dossier musique : le serveur écrit le nouveau fichier, met la
+  // playlist à jour, puis supprime l'ancien (server/routes/identify.js).
+  function saveLibraryTrack(tags, effectiveTags, fileName, artwork, recordingId, savedDeck, savedCurrent) {
+    return window.LocalAPI.fetch('/api/identify/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        path: current.source.path, tags: tags, recordingId: recordingId, fileName: fileName,
+        artwork: artwork && artwork.data ? { mimeType: artwork.mimeType, data: artwork.data } : null,
+        artworkUrl: artwork && artwork.url || '',
+      }),
+    }).then(function (response) {
+      if (!response.ok) return apiError(response);
+      return response.json();
+    }).then(function (result) {
+      if (current !== savedCurrent) return false;
+      current.readyToSave = false;
+      current.source.path = result.path || current.source.path;
+      current.source.name = result.fileName || fileName;
+      if (savedDeck) updateDeckMetadata(effectiveTags, savedDeck, result.fileName || fileName, result.path || '', null, artwork);
+      var refresh = !savedDeck && window.QueuePanel && typeof window.QueuePanel.refresh === 'function'
+        ? window.QueuePanel.refresh() : Promise.resolve();
+      return Promise.resolve(refresh).then(function () {
+        if (current !== savedCurrent) return false;
+        addProcess('saved');
+        setStatus('saved');
+        return true;
+      });
+    });
+  }
+
+  // Fichier choisi dans le navigateur : le serveur renvoie le MP3 retagué,
+  // puis le navigateur le réécrit sous le nouveau nom et retire l'ancien.
+  // Une image fournie voyage dans un corps encadré (pas de limite d'en-tête).
+  function saveBrowserTrack(tags, effectiveTags, fileName, artwork, recordingId, savedDeck, savedCurrent) {
+    var folder = window.FolderLibrary;
+    var handlePath = current.source.path;
+    var headers = {
+      'Content-Type': 'audio/mpeg',
+      'X-ID3-Tags': encodeHeader(tags),
+      'X-Recognition-Recording': recordingId || '',
+      'X-Output-Filename': fileName,
+    };
+    var body = savedCurrent.source.file;
+    if (artwork && artwork.data) {
+      var payload = new TextEncoder().encode(JSON.stringify({
+        tags: tags, fileName: fileName, recordingId: recordingId || '', artwork: artwork,
+      }));
+      var frame = new Uint8Array(8 + payload.length);
+      new DataView(frame.buffer).setUint32(0, payload.length);
+      frame.set(payload, 8);
+      headers = { 'Content-Type': 'application/x-ytwm-tagged' };
+      body = new Blob([frame, savedCurrent.source.file]);
+    } else if (artwork && artwork.url) {
+      headers['X-Manual-Artwork'] = encodeHeader({ url: artwork.url });
+    }
+    var writable = handlePath && folder && typeof folder.requestWriteAccess === 'function'
+      ? folder.requestWriteAccess(handlePath) : Promise.resolve(false);
+    return Promise.resolve(writable).then(function (canWrite) {
+      return window.LocalAPI.fetch('/api/identify/tagged-file', {
+        method: 'POST',
+        headers: headers,
+        body: body,
+      }).then(function (response) {
+        if (!response.ok) return apiError(response);
+        return response.blob();
+      }).then(function (blob) {
+        if (current !== savedCurrent) return null;
+        if (!canWrite || !folder || typeof folder.renameFile !== 'function') return { blob: blob };
+        return folder.renameFile(handlePath, fileName, blob).then(function (renamed) {
+          if (!renamed) return { blob: blob };
+          return updateQueuePath(handlePath, renamed.path, effectiveTags, blob.size).then(function (queueOk) {
+            return { blob: blob, renamed: renamed, queueOk: queueOk };
+          });
+        });
+      });
+    }).then(function (result) {
+      if (!result || current !== savedCurrent) return false;
+      current.readyToSave = false;
+      if (!result.renamed) {
+        downloadTagged(result.blob, fileName);
+        addProcess('downloaded');
+        setStatus('downloaded');
+        return true;
+      }
+      current.source.path = result.renamed.path;
+      current.source.file = result.renamed.file;
+      updateDeckMetadata(effectiveTags, savedDeck, fileName, result.renamed.path, result.renamed.file, artwork);
+      addProcess('saved');
+      setStatus(result.queueOk ? 'saved' : 'playlistNotUpdated');
+      return true;
     });
   }
 

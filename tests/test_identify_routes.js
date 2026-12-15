@@ -29,13 +29,16 @@ const registerIdentify = require('../server/routes/identify');
       identifyUserKeys.push(userKey);
       return [{ recordingId, title: 'Titre', artist: 'Artiste', provider: 'Shazam' }];
     },
-    getRecording: async (id) => ({
-      recordingId: id, title: 'Titre final', artist: 'Artiste', album: 'Album', date: '2001', genre: 'Rock', track: '2', releaseId: '22222222-2222-4222-8222-222222222222',
-      artwork: { mimeType: 'image/jpeg', data: coverBytes },
-    }),
+    getRecording: async (id) => {
+      if (id === 'shazam-00000000') throw new Error('fournisseur indisponible');
+      return {
+        recordingId: id, title: 'Titre final', artist: 'Artiste', album: 'Album', date: '2001', genre: 'Rock', track: '2', releaseId: '22222222-2222-4222-8222-222222222222',
+        artwork: { mimeType: 'image/jpeg', data: coverBytes },
+      };
+    },
   };
   const app = express();
-  registerIdentify(app, { recognizer, musicRoot, maxUploadBytes: 16 });
+  registerIdentify(app, { recognizer, musicRoot, maxUploadBytes: 64 * 1024 });
   const server = app.listen(0, '127.0.0.1');
 
   try {
@@ -74,7 +77,7 @@ const registerIdentify = require('../server/routes/identify');
     assert(!fs.existsSync(uploadedTempPath), 'le fichier temporaire audio est supprimé après reconnaissance');
 
     response = await fetch(base + '/api/identify', {
-      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: Buffer.alloc(2048, 1),
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: Buffer.alloc(70 * 1024, 1),
     });
     assert.strictEqual(response.status, 413, 'un upload au-dessus de la limite est refusé');
 
@@ -121,8 +124,29 @@ const registerIdentify = require('../server/routes/identify');
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path: 'Artiste-Titre final.mp3', tags: { title: 'Autre titre' }, fileName: 'Artiste-Titre final.mp3' }),
     });
-    assert.strictEqual(response.status, 409, 'un tag déjà rempli ne s’écrase pas');
-    assert.strictEqual(readId3TextTags(fs.readFileSync(savedPath)).title, 'Titre final');
+    assert.strictEqual(response.status, 200, 'un tag existant peut être édité puis réenregistré');
+    assert.strictEqual(readId3TextTags(fs.readFileSync(savedPath)).title, 'Autre titre', 'la nouvelle valeur remplace l’ancienne');
+    assert.strictEqual(readId3TextTags(fs.readFileSync(savedPath)).artist, 'Artiste', 'les champs non modifiés sont conservés');
+    assert.strictEqual(fs.existsSync(trackPath), false, 'aucun fichier résiduel après réécriture sur place');
+
+    // Édition complète après identification : nouveaux tags + nouveau nom,
+    // l'ancien fichier disparaît.
+    response = await fetch(base + '/api/identify/save', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        path: 'Artiste-Titre final.mp3',
+        tags: { title: 'Titre édité', artist: 'Nouvel artiste', album: 'Nouvel album' },
+        fileName: 'Nouvel artiste-Titre édité.mp3',
+      }),
+    });
+    assert.strictEqual(response.status, 200);
+    const editedResult = await response.json();
+    assert.strictEqual(editedResult.path, 'Nouvel artiste-Titre édité.mp3');
+    assert.strictEqual(fs.existsSync(savedPath), false, 'le fichier à l’ancien nom est supprimé');
+    const editedPath = path.join(musicRoot, 'Nouvel artiste-Titre édité.mp3');
+    assert.deepStrictEqual(readId3TextTags(fs.readFileSync(editedPath)),
+      { title: 'Titre édité', artist: 'Nouvel artiste', album: 'Nouvel album' },
+      'les trois champs édités sont écrits');
 
     const tagHeader = Buffer.from(JSON.stringify({ title: 'Depuis navigateur', album: 'Album', artist: 'Artiste' })).toString('base64url');
     response = await fetch(base + '/api/identify/tagged-file', {
@@ -139,6 +163,97 @@ const registerIdentify = require('../server/routes/identify');
     assert.deepStrictEqual(readId3TextTags(taggedFile).title, 'Depuis navigateur');
     assert(parseId3v2(taggedFile).frames.some((frame) => frame.id === 'APIC'));
     assert.deepStrictEqual(taggedFile.subarray(parseId3v2(taggedFile).tagEnd), audio, 'le MP3 navigateur reste sans réencodage');
+
+    // Pochette volumineuse : elle dépasse la limite JSON d'origine (8 Ko) et
+    // la limite d'en-tête HTTP, elle doit donc passer par le JSON étendu
+    // puis par le corps encadré.
+    const bigCover = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(24000, 7)]);
+    response = await fetch(base + '/api/identify/save', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        path: 'Nouvel artiste-Titre édité.mp3', tags: { title: 'Avec pochette' }, fileName: 'Nouvel artiste-Titre édité.mp3',
+        artwork: { mimeType: 'image/jpeg', data: bigCover.toString('base64') },
+      }),
+    });
+    assert.strictEqual(response.status, 200, 'une grosse pochette n’est pas rejetée en 413');
+    const withCover = fs.readFileSync(path.join(musicRoot, 'Nouvel artiste-Titre édité.mp3'));
+    const coverFrame = parseId3v2(withCover).frames.find((frame) => frame.id === 'APIC');
+    assert(coverFrame, 'la pochette est intégrée au MP3 du dossier musique');
+    assert(coverFrame.body.includes(bigCover), 'la pochette envoyée est écrite telle quelle');
+    assert.strictEqual(readId3TextTags(withCover).title, 'Avec pochette');
+
+    const framedPayload = Buffer.from(JSON.stringify({
+      tags: { title: 'Depuis le corps encadré', artist: 'Artiste' },
+      fileName: 'Artiste-Depuis le corps encadré.mp3',
+      artwork: { mimeType: 'image/jpeg', data: bigCover.toString('base64') },
+    }));
+    const frameHeader = Buffer.alloc(8);
+    frameHeader.writeUInt32BE(framedPayload.length, 0);
+    response = await fetch(base + '/api/identify/tagged-file', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-ytwm-tagged' },
+      body: Buffer.concat([frameHeader, framedPayload, audio]),
+    });
+    assert.strictEqual(response.status, 200, 'le corps encadré transporte tags et pochette');
+    assert.match(response.headers.get('content-disposition'), /Artiste-Depuis%20le%20corps%20encadr%C3%A9\.mp3/);
+    const framedResult = Buffer.from(await response.arrayBuffer());
+    assert.strictEqual(readId3TextTags(framedResult).title, 'Depuis le corps encadré');
+    assert(parseId3v2(framedResult).frames.find((frame) => frame.id === 'APIC').body.includes(bigCover),
+      'la pochette du corps encadré est intégrée');
+    assert.deepStrictEqual(framedResult.subarray(parseId3v2(framedResult).tagEnd), audio, 'l’audio suit la charge utile sans réencodage');
+
+    response = await fetch(base + '/api/identify/tagged-file', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-ytwm-tagged' },
+      body: Buffer.concat([frameHeader.subarray(0, 8), audio]),
+    });
+    assert.strictEqual(response.status, 400, 'un corps encadré tronqué est refusé');
+
+    // Un fichier sans artiste reste renommable si l'utilisateur a saisi le nom.
+    fs.writeFileSync(path.join(musicRoot, 'sans artiste.mp3'), audio);
+    response = await fetch(base + '/api/identify/save', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        path: 'sans artiste.mp3', tags: { title: 'Esquisse' }, fileName: 'Esquisse.mp3',
+      }),
+    });
+    assert.strictEqual(response.status, 200, 'un nom fourni suffit, sans exiger artiste et titre');
+    assert.strictEqual(readId3TextTags(fs.readFileSync(path.join(musicRoot, 'Esquisse.mp3'))).title, 'Esquisse');
+
+    // Rejouer la même sauvegarde n'est pas une erreur : rien à écrire.
+    response = await fetch(base + '/api/identify/save', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: 'Esquisse.mp3', tags: { title: 'Esquisse' }, fileName: 'Esquisse.mp3' }),
+    });
+    assert.strictEqual(response.status, 200, 'une sauvegarde sans changement reste un succès');
+    const noop = await response.json();
+    assert.deepStrictEqual(noop.written, [], 'aucun tag réécrit inutilement');
+    assert.strictEqual(noop.saved, true);
+
+    // Un fournisseur de métadonnées en panne ne bloque pas l'écriture locale.
+    response = await fetch(base + '/api/identify/save', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        path: 'Esquisse.mp3', tags: { album: 'Hors ligne' }, fileName: 'Esquisse.mp3',
+        recordingId: 'shazam-00000000',
+      }),
+    });
+    assert.strictEqual(response.status, 200, 'la correspondance indisponible est ignorée');
+    assert.strictEqual(readId3TextTags(fs.readFileSync(path.join(musicRoot, 'Esquisse.mp3'))).album, 'Hors ligne');
+
+    // Lien symbolique interne à la racine : resolveFile l'a déjà résolu et borné,
+    // il n'y a plus de refus spécifique — les tags vont sur la cible réelle.
+    fs.writeFileSync(path.join(musicRoot, 'cible.mp3'), audio);
+    let linked = true;
+    try { fs.symlinkSync(path.join(musicRoot, 'cible.mp3'), path.join(musicRoot, 'lien.mp3')); } catch (_) { linked = false; }
+    if (linked) {
+      response = await fetch(base + '/api/identify/save', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: 'lien.mp3', tags: { genre: 'Jazz' }, fileName: 'cible.mp3' }),
+      });
+      assert.strictEqual(response.status, 200, 'un lien interne ne bloque plus la sauvegarde');
+      assert.strictEqual(readId3TextTags(fs.readFileSync(path.join(musicRoot, 'cible.mp3'))).genre, 'Jazz');
+    }
 
     // --- Autres formats audio : identification oui, tags non ------------
     const wavHeader = Buffer.alloc(44);

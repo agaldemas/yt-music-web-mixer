@@ -1308,6 +1308,7 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 53 | 33.1 | Identification ouverte à tous les formats audio locaux (WAV, FLAC, Ogg, M4A…) : bouton 🔎, `/api/identify` et lecture bornée à 16 Mio ; écriture des tags toujours réservée aux MP3 | 🟢 Interface / 🖧 Back-end | ✅ |
 | 54 | 34 | Fiche technique du flux dans le popup « ! » du bandeau titre : MP3 en cache décrit par `js/audio-info.js` (module dual) via `GET /api/audio-info/:id`, sous la description | 🟢 Interface / 🖧 Back-end | ✅ |
 | 55 | 35 | Fixtures audio réelles versionnées dans `tests/samples/` (MP3 + WAV) et `test_identify_samples.js` : identification rejouable sans volume externe, WAV identifié de bout en bout, `SKIP` si fixture absente | 🟢 Tests | ✅ |
+| 56 | 36 | Édition complète des métadonnées après identification : champs toujours éditables, tags réécrits, pochette remplaçable, nouveau nom + suppression de l'ancien fichier | 🟢 Interface / 🖧 ID3 | ✅ |
 
 ---
 
@@ -2133,6 +2134,92 @@ ne pas dupliquer ici ses chiffres ni ses checklists.
       tri des 11 fichiers de `tests/` qui ne sont pas dans `tests/run-all.js`, seuil anti-régression.
       Ne pas promettre de couverture pour ce qui se vérifie seulement en navigateur (audio réel,
       décodage MP3, permissions de dossier).
+
+---
+
+## 36. Édition complète des métadonnées après identification
+
+**Demande.** « Pouvoir éditer n'importe quel champ des résultats de l'identification, y compris le nom de
+fichier, changer le titre, l'artiste et l'album avant de resauver le MP3 avec les nouvelles métadonnées
+et le nouveau nom, sans oublier de supprimer celui avec l'ancien nom. » Puis : pouvoir le faire aussi
+quand l'identification échoue, en renseignant un lien ou en important une image de pochette.
+
+**Comportement.** Le popup d'identification n'impose plus rien : les six champs (titre, artiste, album,
+année, genre, piste) et le nom final restent modifiables en toutes circonstances. « Appliquer » ne
+réécrit que les tags dont la valeur change, remplace la pochette uniquement si l'utilisateur en fournit
+une, écrit le MP3 sous le nouveau nom puis supprime l'ancien, et met la playlist à jour.
+
+### 36.1 Interface (`index.html`, `js/identify-song.js`, `locales/web/*.json`)
+
+- [x] Champs sans verrou : plus de `readOnly` sur une valeur déjà présente ; le formulaire est aussi
+      rempli (vide, éditable) quand aucune correspondance n'est trouvée (`identify.manualEntry`).
+- [x] Nom final reconstruit depuis titre + artiste tant qu'il n'est pas édité à la main ; les deux
+      parties sont normalisées sur 200 caractères, côté navigateur et serveur.
+- [x] Pochette manuelle : `#identify-artwork-upload` (JPEG, PNG, WebP) ou `#identify-artwork-url`
+      (HTTPS). Une image choisie remplace la pochette existante ; celle trouvée par l'identification ne
+      l'écrase jamais.
+- [x] `saveTags()` scindé en `saveLibraryTrack()` (dossier servi par le backend) et `saveBrowserTrack()`
+      (fichier choisi dans le navigateur) ; code mort supprimé (`reloadServerLocalPath`, variables
+      inutilisées).
+
+### 36.2 Écriture ID3 (`server/media.js`, `server/routes/identify.js`)
+
+- [x] `rewriteMissingId3Tags()` ne remplace plus seulement les tags absents mais tout tag dont la valeur
+      diffère ; le bloc ID3v1 de 128 octets est synchronisé quand il existe. L'audio reste identique
+      octet pour octet (écriture atomique tmp + `rename`).
+- [x] `addId3Artwork(input, artwork, replace)` : l'option `replace` remplace l'`APIC` existant au lieu
+      de laisser le premier arrivé gagner.
+- [x] Renommage : nouveau fichier écrit, `queueStore.renameLocalPath()`, puis `unlink` de l'ancien ;
+      `unlink` du nouveau si la mise à jour de la playlist échoue.
+- [x] Un nom fourni suffit à nommer le fichier ; titre et artiste ne sont exigés que pour en proposer un
+      quand le client n'en envoie pas.
+
+### 36.3 Contrôles revus (plafonds inutiles)
+
+- [x] **Plafond de pochette unique** : `MAX_ARTWORK_BYTES` dans `server/media.js` (16 Mio), exporté et
+      importé par la route. Trois valeurs divergeaient (client 8 Mio, route 8 Mio, `validateArtwork`
+      5 Mio) — le plus petit gagnait.
+- [x] **Le client ne vérifie plus la taille** de l'image, seulement son format ; le serveur reste seul
+      arbitre. Message d'erreur sans chiffre arbitraire.
+- [x] **Métadonnées ID3** : total 16 Ko → 64 Ko (le plafond de 4 Ko par champ reste, un titre n'a pas
+      besoin de plus).
+- [x] **Sauvegarde sans changement** : 409 `tags-already-present` supprimé. Une sauvegarde qui ne change
+      rien répond `200 {saved: true, written: []}` sans toucher au fichier. Code HTTP et branche client
+      retirés.
+- [x] **`getRecording()` facultatif** : un fournisseur de correspondance indisponible n'empêche plus
+      d'écrire les tags ni de renommer (`optionalRecording()`), l'enrichissement (pochette) est
+      optionnel. L'identifiant reste validé (`recognition-invalid-id`).
+- [x] **`rejectSymlinkPath()` supprimée** : `resolveFile()` résout déjà `realpath` et borne la racine,
+      donc le fichier retourné et son dossier sont sûrs. La vérification refusait en plus les liens
+      symboliques internes légitimes.
+
+### 36.4 Écueils
+
+- ⚠️ **`express.json({ limit: '8kb' })` + pochette base64 = HTTP 413.** Toute image de plus de ~6 Ko
+  faisait échouer `/api/identify/save`. La limite suit désormais le plafond de pochette (24 Mo pour
+  16 Mio en base64). Le message d'erreur du navigateur ne dit pas « JSON trop gros ».
+- ⚠️ **Un en-tête HTTP est plafonné à ~16 Ko par Node.** Transporter une image dans
+  `X-Manual-Artwork` marchait en test avec 5 octets et échouait en pratique. D'où le corps encadré
+  `application/x-ytwm-tagged` (`uint32 BE` + JSON + audio) sur `/api/identify/tagged-file` ; l'ancien
+  format en en-têtes reste accepté quand il n'y a pas d'image.
+- ⚠️ **Un plafond recopié dans trois fichiers diverge silencieusement.** Une constante, un export, un
+  import.
+- ⚠️ **Un échec d'enrichissement n'est pas un échec de sauvegarde.** Ne jamais laisser un appel réseau
+  facultatif conditionner une écriture disque.
+
+### 36.5 Validation
+
+- [x] `tests/test_identify_routes.js` : sauvegarde avec titre/artiste/album édités et nouveau nom →
+      ancien fichier supprimé, les trois tags écrits ; fichier sans artiste renommé (200) ; rejeu
+      identique → `written: []` ; `getRecording` en panne → tags écrits quand même ; lien symbolique
+      interne → tags posés sur la cible ; pochette de 24 Ko par JSON (jamais 413) ; corps encadré
+      (tags + pochette + audio identiques) et corps tronqué (400).
+- [x] `tests/test_identify_song.js` : champs éditables, envoi encadré (tags et image dans le corps,
+      zéro en-tête `X-ID3-Tags`), relecture de la charge utile et du MP3 qui la suit.
+- [x] `tests/test_id3_write.js` : remplacement d'`APIC` existant, préservation des autres frames.
+- [x] `npm test` 47/47, `npm run check:syntax` 122/122, `npm run i18n:check` OK.
+- [x] Non-vacuité vérifiée : sabotage volontaire d'une assertion du cas symlink (`'Jazz'` → `'Rock!'`),
+      test rouge puis restauré — la branche s'exécute vraiment et compare le tag réellement écrit.
 
 ---
 

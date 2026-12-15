@@ -185,6 +185,11 @@ function frameWithBody(id, body, version) {
   return Buffer.concat([header, body]);
 }
 
+// Plafond unique de la pochette ID3. Volontairement large : une jaquette
+// réelle fait quelques centaines de Ko, et les routes d'identification
+// importent cette constante pour ne pas en définir une autre.
+const MAX_ARTWORK_BYTES = 16 * 1024 * 1024;
+
 function validateArtwork(artwork) {
   if (artwork == null) return null;
   const mimeType = String(artwork.mimeType || '').toLowerCase();
@@ -193,11 +198,11 @@ function validateArtwork(artwork) {
     : mimeType === 'image/png' ? data.length >= 8 && data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
       : mimeType === 'image/webp' ? data.length >= 12 && data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP'
         : false;
-  if (!validSignature || data.length > 5 * 1024 * 1024) throw new Error('Image de pochette invalide.');
+  if (!validSignature || data.length > MAX_ARTWORK_BYTES) throw new Error('Image de pochette invalide.');
   return { mimeType, data };
 }
 
-function addId3Artwork(input, rawArtwork) {
+function addId3Artwork(input, rawArtwork, replace) {
   const artwork = validateArtwork(rawArtwork);
   if (!artwork) return input;
   const b = Buffer.isBuffer(input) ? input : Buffer.from(input || []);
@@ -212,11 +217,14 @@ function addId3Artwork(input, rawArtwork) {
     if (parsed.version === 2) throw new Error('Écriture des tags ID3v2.2 non prise en charge.');
     if (parsed.version !== 3 && parsed.version !== 4) throw new Error('Version ID3 non prise en charge.');
     if (parsed.flags & 0xd0) throw new Error('Structure ID3 non prise en charge pour une écriture sûre.');
-    if (parsed.frames.some((frame) => frame.id === 'APIC')) return b;
+    const hasApic = parsed.frames.some((frame) => frame.id === 'APIC');
+    if (hasApic && !replace) return b;
     version = parsed.version;
     flags = parsed.flags & 0x20;
     audioStart = parsed.tagEnd;
-    frames = parsed.frames.map((frame) => b.subarray(frame.offset, frame.offset + 10 + frame.bodySize));
+    frames = parsed.frames
+      .filter((frame) => !(replace && frame.id === 'APIC'))
+      .map((frame) => b.subarray(frame.offset, frame.offset + 10 + frame.bodySize));
   }
   const body = Buffer.concat([
     Buffer.from([0]),
@@ -254,7 +262,7 @@ function rewriteId3Tags(input, tags) {
     totalBytes += size;
     values.set(key, value);
   }
-  if (totalBytes > 16384) throw new Error('Métadonnées ID3 trop volumineuses.');
+  if (totalBytes > 65536) throw new Error('Métadonnées ID3 trop volumineuses.');
 
   const parsed = parseId3v2(b);
   let version = 4;
@@ -370,23 +378,26 @@ function readId3TextTags(input) {
   return tags;
 }
 
-function rewriteMissingId3Tags(input, tags, artwork) {
+function rewriteMissingId3Tags(input, tags, artwork, options) {
   if (!tags || typeof tags !== 'object' || Array.isArray(tags)) throw new Error('Métadonnées ID3 invalides.');
   const original = Buffer.isBuffer(input) ? input : Buffer.from(input || []);
   const cover = validateArtwork(artwork);
   const existing = readId3TextTags(original);
   const originalTag = parseId3v2(original);
   const hasArtwork = !!(originalTag && originalTag.frames.some((frame) => frame.id === 'APIC'));
-  const missing = {};
+  // Tout champ fourni remplace la valeur existante : l'utilisateur édite le
+  // résultat de l'identification avant d'enregistrer.
+  const changed = {};
   for (const [key, raw] of Object.entries(tags)) {
     if (!TEXT_TAG_FRAMES[key]) throw new Error('Champ ID3 non autorisé.');
     if (typeof raw !== 'string' || !raw.trim()) throw new Error('Métadonnée ID3 vide ou invalide.');
-    if (!existing[key]) missing[key] = raw;
+    if (raw.trim() !== existing[key]) changed[key] = raw.trim();
   }
-  let buffer = Object.keys(missing).length ? rewriteId3Tags(original, missing) : original;
-  const written = Object.keys(missing);
-  if (cover && !hasArtwork) {
-    buffer = addId3Artwork(buffer, cover);
+  let buffer = Object.keys(changed).length ? rewriteId3Tags(original, changed) : original;
+  const written = Object.keys(changed);
+  const replaceArtwork = !!(cover && hasArtwork && options && options.replaceArtwork);
+  if (cover && (!hasArtwork || replaceArtwork)) {
+    buffer = addId3Artwork(buffer, cover, replaceArtwork);
     written.push('artwork');
   }
   return { buffer, written };
@@ -532,4 +543,5 @@ module.exports = {
   runFfmpeg, embedThumbnail, cutAudioSegment,
   parseId3v2, readId3TextTags, hasMetaStamp, setCommentJson,
   rewriteId3Tags, rewriteMissingId3Tags, writeAtomicMp3, writeId3Tags, writeMissingId3Tags, buildLoopStamp,
+  MAX_ARTWORK_BYTES,
 };

@@ -8,7 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { limits } = require('../config');
 const { detectRoot, resolveFile, safeRelative } = require('../library');
-const { rewriteMissingId3Tags, writeAtomicMp3, readId3TextTags, parseId3v2 } = require('../media');
+const { rewriteMissingId3Tags, writeAtomicMp3, readId3TextTags, parseId3v2, MAX_ARTWORK_BYTES } = require('../media');
 const { createMusicRecognition } = require('../music-recognition');
 
 const DEFAULT_MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
@@ -18,6 +18,75 @@ const DEFAULT_MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 const MAX_LOCAL_AUDIO_BYTES = 4 * 1024 * 1024 * 1024;
 const RECOGNITION_ID_RE = /^(?:shazam-[A-Za-z0-9_-]{1,80}|mb-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 const DEFAULT_RECOGNITION = createMusicRecognition();
+// Une pochette est transmise en base64 dans le JSON (16 Mo d'image ≈ 21,4 Mo
+// encodés) : la limite JSON suit le plafond de `media.js`, elle ne le remplace pas.
+const ARTWORK_JSON_LIMIT = '24mb';
+const ARTWORK_HOSTS = ['images.unsplash.com', 'i.scdn.co', 'coverartarchive.org'];
+// Corps binaire encadré : [uint32 BE = taille du JSON][JSON][audio].
+// Les tags et la pochette voyagent ainsi sans limite d'en-tête HTTP.
+const FRAMED_CONTENT_TYPE = 'application/x-ytwm-tagged';
+const MAX_FRAME_JSON_BYTES = 24 * 1024 * 1024;
+
+function frameError(message) {
+  const error = new Error(message || 'Corps de requête invalide.');
+  error.code = 'invalid-request';
+  return error;
+}
+
+function splitFramedBody(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 9) throw frameError();
+  const jsonLength = buffer.readUInt32BE(0);
+  if (jsonLength < 2 || jsonLength > MAX_FRAME_JSON_BYTES || 8 + jsonLength >= buffer.length) throw frameError();
+  let payload;
+  try { payload = JSON.parse(buffer.toString('utf8', 8, 8 + jsonLength)); } catch (_) { throw frameError(); }
+  if (!payload || typeof payload !== 'object') throw frameError();
+  return { payload, audio: buffer.subarray(8 + jsonLength) };
+}
+
+function isArtworkHost(hostname) {
+  return ARTWORK_HOSTS.includes(hostname) || hostname.endsWith('.archive.org');
+}
+
+// Pochette fournie par l'utilisateur : { url } téléchargée, ou { mimeType, data } base64.
+async function readManualArtwork(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (raw.url) {
+    let url;
+    try { url = new URL(String(raw.url)); } catch (_) { url = null; }
+    if (!url || url.protocol !== 'https:' || !isArtworkHost(url.hostname)) {
+      const error = new Error('Lien de pochette HTTPS non autorisé.');
+      error.code = 'invalid-artwork';
+      throw error;
+    }
+    try {
+      const response = await fetch(url, {
+        redirect: 'error',
+        headers: { Accept: 'image/jpeg, image/png, image/webp' },
+        signal: AbortSignal.timeout(8000),
+      });
+      const mimeType = String(response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (!response.ok || !['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)
+        || !bytes.length || bytes.length > MAX_ARTWORK_BYTES) throw new Error('Image invalide.');
+      return { mimeType, data: bytes };
+    } catch (_) {
+      const error = new Error('Image de pochette inaccessible.');
+      error.code = 'invalid-artwork';
+      throw error;
+    }
+  }
+  if (raw.data) {
+    const bytes = Buffer.from(String(raw.data), 'base64');
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(raw.mimeType)
+      || !bytes.length || bytes.length > MAX_ARTWORK_BYTES) {
+      const error = new Error('Image de pochette invalide.');
+      error.code = 'invalid-artwork';
+      throw error;
+    }
+    return { mimeType: raw.mimeType, data: bytes };
+  }
+  return null;
+}
 
 function responseError(res, error) {
   const code = error && error.code ? error.code : 'identify-failed';
@@ -25,7 +94,7 @@ function responseError(res, error) {
     || code === 'recognition-invalid-id' || code === 'acoustid-app-key-invalid' || code === 'invalid-filename'
     || code === 'filename-metadata-missing' ? 400
     : code === 'library-missing' || code === 'library-file-missing' ? 404
-      : code === 'tags-already-present' || code === 'filename-conflict' || code === 'shazam-match-expired' ? 409
+      : code === 'filename-conflict' || code === 'shazam-match-expired' ? 409
         : code === 'shazam-unavailable' || code === 'fpcalc-missing' ? 503
           : code === 'recognition-timeout' ? 504
             : code === 'acoustid-rate-limited' || code === 'shazam-rate-limited' ? 429
@@ -38,7 +107,7 @@ function parseBody(req, res, next, maxBytes) {
   const json = express.json({ limit: '8kb' });
   // Tous les formats audio locaux sont acceptés à l'envoi : l'extension du
   // fichier temporaire est déduite de son en-tête (voir sniffAudioExtension).
-  const raw = express.raw({ type: ['audio/*', 'application/octet-stream'], limit: maxBytes });
+  const raw = express.raw({ type: ['audio/*', 'application/octet-stream', FRAMED_CONTENT_TYPE], limit: maxBytes });
   function handle(parser, done) {
     parser(req, res, (error) => {
       if (!error) return done();
@@ -123,19 +192,26 @@ function decodeTagHeader(value) {
 
 function sanitizeNamePart(value) {
   return String(value || '').normalize('NFC').replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, '')
-    .replace(/\s+/g, ' ').replace(/[. ]+$/g, '').trim().slice(0, 120);
+    .replace(/\s+/g, ' ').replace(/[. ]+$/g, '').trim().slice(0, 200);
 }
 
 function outputFilename(requested, tags, existing) {
   const merged = Object.assign({}, existing || {}, tags || {});
   const artist = sanitizeNamePart(merged.artist);
   const title = sanitizeNamePart(merged.title);
-  if (!artist || !title) {
-    const error = new Error('Artiste et titre requis pour nommer le fichier.');
-    error.code = 'filename-metadata-missing';
-    throw error;
+  // Un nom explicite suffit : titre et artiste ne sont requis que pour en
+  // proposer un. Exiger les deux bloquait le renommage d'un fichier sans
+  // artiste alors que l'utilisateur avait saisi le nom final.
+  let raw = String(requested || '').trim();
+  if (!raw) {
+    const derived = [artist, title].filter(Boolean).join('-');
+    if (!derived) {
+      const error = new Error('Artiste et titre requis pour nommer le fichier.');
+      error.code = 'filename-metadata-missing';
+      throw error;
+    }
+    raw = derived + '.mp3';
   }
-  const raw = String(requested || (artist + '-' + title + '.mp3')).trim();
   if (!raw || raw !== path.basename(raw) || raw.includes('/') || raw.includes('\\') || /[\u0000-\u001f\u007f]/.test(raw) || !/\.mp3$/i.test(raw)) {
     const error = new Error('Nom de fichier MP3 invalide.');
     error.code = 'invalid-filename';
@@ -240,13 +316,16 @@ function register(app, dependencies) {
   function resolveMp3(relativePath) { return resolveLibraryFile(relativePath, ['.mp3']); }
   function resolveAudio(relativePath) { return resolveLibraryFile(relativePath, AUDIO_EXTENSIONS); }
 
-  function rejectSymlinkPath(relativePath, file) {
-    const root = getRoot();
-    if (!root || path.resolve(fs.realpathSync(root), relativePath) !== file) {
-      const error = new Error('Le renommage est refusé pour un chemin symbolique.');
-      error.code = 'invalid-local-path';
+  // Enrichissement facultatif : une correspondance indisponible (réseau,
+  // fournisseur en panne) ne doit pas empêcher d'écrire les tags et le nom.
+  async function optionalRecording(recordingId) {
+    if (!recordingId) return null;
+    if (!RECOGNITION_ID_RE.test(recordingId)) {
+      const error = new Error('Identifiant de correspondance invalide.');
+      error.code = 'recognition-invalid-id';
       throw error;
     }
+    try { return await recognizer.getRecording(recordingId); } catch (_) { return null; }
   }
 
   app.post('/api/identify', (req, res, next) => parseBody(req, res, next, maxBytes), async (req, res) => {
@@ -308,27 +387,20 @@ function register(app, dependencies) {
     }
   });
 
-  app.post('/api/identify/save', express.json({ limit: '8kb' }), async (req, res) => {
+  app.post('/api/identify/save', express.json({ limit: ARTWORK_JSON_LIMIT }), async (req, res) => {
     let createdTarget = '';
     try {
       const relativePath = String(req.body && req.body.path || '');
       const file = resolveMp3(relativePath);
-      rejectSymlinkPath(relativePath, file);
       const tags = req.body && req.body.tags;
       const original = fs.readFileSync(file);
       const existing = readId3TextTags(original);
+      const recording = await optionalRecording(String(req.body && req.body.recordingId || ''));
+      const artworkUrl = String(req.body && req.body.artworkUrl || '');
+      const manualArtwork = await readManualArtwork(artworkUrl ? { url: artworkUrl } : req.body && req.body.artwork);
       const fileName = outputFilename(req.body && req.body.fileName, tags, existing);
-      let recording = null;
-      const recordingId = String(req.body && req.body.recordingId || '');
-      if (recordingId) {
-        if (!RECOGNITION_ID_RE.test(recordingId)) {
-          const error = new Error('Identifiant de correspondance invalide.');
-          error.code = 'recognition-invalid-id';
-          throw error;
-        }
-        recording = await recognizer.getRecording(recordingId);
-      }
-      const result = rewriteMissingId3Tags(original, tags, recording && recording.artwork);
+      const result = rewriteMissingId3Tags(original, tags, manualArtwork || recording && recording.artwork,
+        { replaceArtwork: !!manualArtwork });
       const target = path.join(path.dirname(file), fileName);
       const sameFile = path.resolve(target) === path.resolve(file);
       if (!sameFile && fs.existsSync(target)) {
@@ -336,10 +408,10 @@ function register(app, dependencies) {
         error.code = 'filename-conflict';
         throw error;
       }
+      // Rien à écrire : le fichier est déjà conforme, ce n'est pas une erreur.
       if (!result.written.length && sameFile) {
-        const error = new Error('Aucun tag ni changement de nom à appliquer.');
-        error.code = 'tags-already-present';
-        throw error;
+        res.json({ saved: true, written: [], fileName, path: relativePath, playlistUpdated: 0 });
+        return;
       }
       let newRelativePath = relativePath;
       let playlistUpdated = 0;
@@ -375,25 +447,23 @@ function register(app, dependencies) {
 
   app.post('/api/identify/tagged-file', (req, res, next) => parseBody(req, res, next, maxBytes), async (req, res) => {
     try {
-      if (!Buffer.isBuffer(req.body) || !req.body.length || !isMp3Buffer(req.body)) {
+      const framed = !!req.is(FRAMED_CONTENT_TYPE);
+      const split = framed ? splitFramedBody(req.body) : null;
+      const source = split ? split.audio : req.body;
+      if (!Buffer.isBuffer(source) || !source.length || !isMp3Buffer(source)) {
         const error = new Error('Un fichier MP3 valide est requis.');
         error.code = 'unsupported-audio';
         throw error;
       }
-      const tags = decodeTagHeader(req.get('X-ID3-Tags'));
-      const fileName = outputFilename(req.get('X-Output-Filename'), tags, readId3TextTags(req.body));
-      const recordingId = String(req.get('X-Recognition-Recording') || '');
-      let artwork = null;
-      if (recordingId) {
-        if (!RECOGNITION_ID_RE.test(recordingId)) {
-          const error = new Error('Identifiant de correspondance invalide.');
-          error.code = 'recognition-invalid-id';
-          throw error;
-        }
-        const recording = await recognizer.getRecording(recordingId);
-        artwork = recording && recording.artwork;
-      }
-      const result = rewriteMissingId3Tags(req.body, tags, artwork);
+      const payload = split ? split.payload : null;
+      const tags = payload ? (payload.tags || {}) : decodeTagHeader(req.get('X-ID3-Tags'));
+      const fileName = outputFilename(payload ? payload.fileName : req.get('X-Output-Filename'), tags, readId3TextTags(source));
+      const recordingId = String(payload ? payload.recordingId || '' : req.get('X-Recognition-Recording') || '');
+      const manualHeader = framed ? null : req.get('X-Manual-Artwork');
+      let artwork = await readManualArtwork(payload ? payload.artwork : manualHeader ? decodeTagHeader(manualHeader) : null);
+      const recording = await optionalRecording(recordingId);
+      artwork = artwork || recording && recording.artwork;
+      const result = rewriteMissingId3Tags(source, tags, artwork, { replaceArtwork: !!artwork && !!(payload || manualHeader) });
       res.setHeader('Content-Type', 'audio/mpeg');
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-ID3-Written', result.written.join(','));

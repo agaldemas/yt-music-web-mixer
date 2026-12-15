@@ -102,6 +102,8 @@ yt-music-web-mixer/
   - **Instant Sync**: Seeks lagging deck to lead deck `currentTime`.
   - **Continuous Sync (optional)**: 1s interval check. Re-seeks if drift > 0.5s (IFrame) or > 0.2s (DSP). Normal residual drift: 200-500ms (IFrame), 50-200ms (DSP).
 - **`search.js`**: UI states (`idle`, `loading`, `results`, `error`, `no-results`). Parses search results or direct URLs (`youtu.be`, `watch?v=`, `/shorts/`, `/embed/`, raw ID).
+- **`js/identify-song.js` + `server/routes/identify.js`** : identification locale (MP3 et tout format audio, écriture des tags réservée au MP3). Tous les champs sont éditables, y compris après une identification réussie ou sans correspondance. La sauvegarde ne réécrit que les tags réellement modifiés, remplace la pochette si l'utilisateur en fournit une (fichier ou URL HTTPS), écrit le fichier sous le nouveau nom, puis supprime l'ancien et met la playlist à jour.
+- **Plafonds et transports de la sauvegarde** : un seul plafond de pochette, `MAX_ARTWORK_BYTES` (`server/media.js`, 16 Mio), importé par la route. `/api/identify/save` reçoit un JSON (limite 24 Mo, base64 compris) ; `/api/identify/tagged-file` reçoit un corps encadré `application/x-ytwm-tagged` (`uint32 BE` = taille du JSON, JSON, audio) pour ne jamais dépendre de la limite d'en-tête HTTP (~16 Ko).
 - **`app.js`**: Orchestration, startup auto-detection, and `localStorage` persistence (`youtubeApiKey`, `lastVideoIdA/B`, `lastSeekA/B`, `playerMode`, EQ/filter/pitch/cue/loop settings).
 
 ## 📜 Code Conventions
