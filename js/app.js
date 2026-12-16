@@ -770,6 +770,32 @@
     }
   }
 
+  // Masque le démontage/remontage du lecteur pendant un changement de moteur.
+  // L'iframe vidéo disparaît forcément à la bascule (le mode DJ est audio seul),
+  // mais l'utilisateur ne doit pas voir un cadre vide : un voile sombre couvre
+  // la zone le temps que le nouveau lecteur soit monté.
+  var switchingTimers = { A: null, B: null };
+
+  function setDeckSwitching(deck, on, label) {
+    var container = document.querySelector('.deck[data-deck="' + deck + '"] .deck-player');
+    if (!container) return;
+    if (switchingTimers[deck]) {
+      clearTimeout(switchingTimers[deck]);
+      switchingTimers[deck] = null;
+    }
+    if (on) {
+      container.setAttribute('data-switching-label', label || 'Changement de moteur…');
+      container.classList.add('is-switching');
+      return;
+    }
+    // On laisse le nouveau lecteur s'installer avant de retirer le voile.
+    switchingTimers[deck] = setTimeout(function () {
+      switchingTimers[deck] = null;
+      container.classList.remove('is-switching');
+      container.removeAttribute('data-switching-label');
+    }, 600);
+  }
+
   // Détruit proprement le lecteur d'une voie (audio Piped ou iframe YouTube).
   // - Piped : déconnecte la chaîne Web Audio + retire l'élément <audio>.
   // - IFrame : retire l'iframe et recrée le div placeholder.
@@ -1025,6 +1051,11 @@
       }
     });
 
+    // Voile de transition : évite le cadre vide entre démontage et remontage.
+    decks.forEach(function (deck) {
+      setDeckSwitching(deck, true, 'Bascule vers ' + (modeLabels[target] || target) + '…');
+    });
+
     // Détruit les 2 lecteurs dans l'ancien mode.
     ['A', 'B'].forEach(teardownPlayer);
 
@@ -1081,6 +1112,7 @@
     // rafraîchit le now-playing tout de suite (les métadonnées détaillées
     // arriveront au onReady du nouveau lecteur).
     ['A', 'B'].forEach(function (deck) { updateNowPlaying(deck); });
+    decks.forEach(function (deck) { setDeckSwitching(deck, false); });
     return true;
   }
 
