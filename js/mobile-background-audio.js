@@ -9,10 +9,13 @@
  *
  * This module bridges the gap for IFrame mode: while a YouTube deck plays, an
  * <audio> companion for the same video is prepared from /api/audio/:id (the
- * embedded server caches the MP3). When the page is hidden, the companion takes
- * over at the current position and the embed is muted; when the page becomes
- * visible again the embed is seeked back to the companion's position and the
- * companion stops. Nothing changes in DJ mode, which already behaves.
+ * embedded server converts and caches the MP3). When the page is hidden the
+ * companion takes over at the current position and the embed is muted — but
+ * only once the companion can actually play, so a slow conversion never leaves
+ * the user in silence. When the page becomes visible again the embed is seeked
+ * back to the companion's position and the companion stops.
+ *
+ * Nothing changes in DJ mode, which already behaves.
  */
 (function () {
   'use strict';
@@ -23,8 +26,9 @@
   var DECKS = ['A', 'B'];
   var PREPARE_INTERVAL_MS = 4000; // keep a companion ready while playing
   var HANDOFF_LEAD_S = 0.2;       // start the companion slightly before the embed position
+  var HANDOFF_WAIT_MS = 8000;     // stop waiting for a companion that never becomes playable
 
-  var companions = { A: null, B: null }; // { el, videoId }
+  var companions = { A: null, B: null }; // { el, videoId, prepared, relaying }
   var handedOff = false;
 
   function getState() {
@@ -65,10 +69,14 @@
     return 80;
   }
 
+  function videoIdOf(deck) {
+    var s = getState();
+    return s && s.videoIds ? s.videoIds[deck] : '';
+  }
+
   /** Creates (or reuses) the hidden <audio> element relaying the deck's video. */
   function ensureCompanion(deck) {
-    var s = getState();
-    var videoId = s && s.videoIds ? s.videoIds[deck] : '';
+    var videoId = videoIdOf(deck);
     if (!videoId) return null;
     var current = companions[deck];
     if (current && current.videoId === videoId) return current;
@@ -81,27 +89,86 @@
     var el = new Audio();
     el.preload = 'auto';
     el.src = '/api/audio/' + encodeURIComponent(videoId);
-    companions[deck] = { el: el, videoId: videoId };
+    companions[deck] = { el: el, videoId: videoId, prepared: false, relaying: false };
     return companions[deck];
+  }
+
+  /**
+   * Asks the embedded server to convert the MP3 ahead of time and starts
+   * buffering. Without this the first handoff waits for yt-dlp + ffmpeg.
+   */
+  function prepareCompanion(deck) {
+    var companion = ensureCompanion(deck);
+    if (!companion) return null;
+    if (!companion.prepared) {
+      companion.prepared = true;
+      try {
+        fetch('/api/prepare/' + encodeURIComponent(companion.videoId), { method: 'POST' })
+          .catch(function () { /* best effort */ });
+      } catch (e) { /* ignore */ }
+      try { companion.el.load(); } catch (e) { /* ignore */ }
+    }
+    return companion;
   }
 
   /** Silences the embed and starts the companion at the embed position. */
   function handOffDeck(deck) {
     var player = playerFor(deck);
     if (!isPlaying(player) || !needsCompanion(deck)) return;
-    var companion = ensureCompanion(deck);
+    var companion = prepareCompanion(deck);
     if (!companion) return;
 
-    var position = 0;
-    try { position = player.getCurrentTime() || 0; } catch (e) { /* ignore */ }
     var el = companion.el;
     el.volume = Math.max(0, Math.min(1, playerVolume(player) / 100));
-    try { el.currentTime = Math.max(0, position - HANDOFF_LEAD_S); } catch (e) { /* metadata not loaded yet */ }
-    var started = el.play();
-    if (started && typeof started.catch === 'function') {
-      started.catch(function () { /* autoplay refused: the embed keeps its own audio */ });
+    var capturedPosition = 0;
+    try { capturedPosition = player.getCurrentTime() || 0; } catch (e) { /* ignore */ }
+
+    function startRelay() {
+      var position = capturedPosition;
+      try {
+        var now = player.getCurrentTime();
+        if (typeof now === 'number' && now > position) position = now;
+      } catch (e) { /* ignore */ }
+      try { el.currentTime = Math.max(0, position - HANDOFF_LEAD_S); } catch (e) { /* ignore */ }
+      var started = el.play();
+      if (started && typeof started.catch === 'function') {
+        started.catch(function () { /* autoplay refused: keep the embed audible */ });
+      }
+      // The embed is muted only once the relay is actually running, so a slow
+      // server conversion never results in silence.
+      companion.relaying = true;
+      if (player && typeof player.mute === 'function') player.mute();
+      console.debug('[background-audio:' + deck + '] relais actif à ' + position.toFixed(1) + 's');
     }
-    if (player && typeof player.mute === 'function') player.mute();
+
+    // readyState 3 (HAVE_FUTURE_DATA) : le relais peut démarrer tout de suite.
+    if (el.readyState >= 3) {
+      startRelay();
+      return;
+    }
+
+    var done = false;
+    var timer = null;
+    function cleanup() {
+      if (timer) clearTimeout(timer);
+      el.removeEventListener('canplay', onReady);
+      el.removeEventListener('loadeddata', onReady);
+    }
+    function onReady() {
+      if (done) return;
+      done = true;
+      cleanup();
+      startRelay();
+    }
+    el.addEventListener('canplay', onReady);
+    el.addEventListener('loadeddata', onReady);
+    timer = setTimeout(function () {
+      if (done) return;
+      done = true;
+      cleanup();
+      console.warn('[background-audio:' + deck + '] relais pas prêt après '
+        + HANDOFF_WAIT_MS + 'ms — embed laissé tel quel');
+    }, HANDOFF_WAIT_MS);
   }
 
   /** Stops the companion and gives the sound back to the embed, in sync. */
@@ -110,11 +177,12 @@
     var player = playerFor(deck);
     if (!companion) return;
     var el = companion.el;
-    if (el.paused) {
-      // Companion never started (or already stopped): just unmute the embed.
+    if (!companion.relaying) {
+      // Jamais basculé : on s'assure simplement que l'embed n'est pas muet.
       if (player && typeof player.unMute === 'function') player.unMute();
       return;
     }
+    companion.relaying = false;
     var position = el.currentTime || 0;
     el.pause();
     if (!player) return;
@@ -125,6 +193,7 @@
     if (typeof player.playVideo === 'function') {
       try { player.playVideo(); } catch (e) { /* ignore */ }
     }
+    console.debug('[background-audio:' + deck + '] retour à l\'embed à ' + position.toFixed(1) + 's');
   }
 
   function handOff() {
@@ -144,10 +213,8 @@
     if (document.hidden) return;
     for (var i = 0; i < DECKS.length; i++) {
       var deck = DECKS[i];
-      var player = playerFor(deck);
-      if (!isPlaying(player) || !needsCompanion(deck)) continue;
-      var companion = ensureCompanion(deck);
-      if (companion && companion.el.preload !== 'auto') companion.el.preload = 'auto';
+      if (!isPlaying(playerFor(deck)) || !needsCompanion(deck)) continue;
+      prepareCompanion(deck);
     }
   }
 

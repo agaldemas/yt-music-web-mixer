@@ -3,7 +3,9 @@
  *
  * Le module relaye une voie YouTube (IFrame) vers un <audio> same-origin quand
  * la page passe en arrière-plan, et rend le son à l'embed au retour. On simule
- * le DOM et le lecteur YouTube pour vérifier ce contrat, sans navigateur.
+ * le DOM, le lecteur YouTube et fetch() pour vérifier ce contrat sans
+ * navigateur. Point critique : l'embed n'est coupé qu'une fois le relais
+ * réellement audible — sinon un MP3 encore en conversion = silence.
  */
 'use strict';
 
@@ -18,11 +20,15 @@ function assert(label, ok, detail) {
   else { console.log('  ✗', label, detail == null ? '' : String(detail)); fail++; }
 }
 
-/** Construit un environnement DOM + lecteur stubs et charge le module. */
+/** Environnement DOM + lecteur + fetch stubs, puis chargement du module. */
 function makeEnv(options) {
-  const opts = Object.assign({ mode: 'iframe', mutedA: false, videoA: 'vidA', playing: false }, options);
+  const opts = Object.assign(
+    { mode: 'iframe', mutedA: false, videoA: 'vidA', playing: false, readyState: 3 },
+    options,
+  );
   const created = [];
   const listeners = {};
+  const fetches = [];
 
   class MockAudio {
     constructor() {
@@ -31,11 +37,20 @@ function makeEnv(options) {
       this.preload = '';
       this.paused = true;
       this.currentTime = 0;
+      this.readyState = opts.readyState;
       this.plays = 0;
+      this.loads = 0;
+      this._events = {};
       created.push(this);
     }
+    addEventListener(type, fn) { (this._events[type] = this._events[type] || []).push(fn); }
+    removeEventListener(type, fn) {
+      this._events[type] = (this._events[type] || []).filter(f => f !== fn);
+    }
+    emit(type) { (this._events[type] || []).forEach(fn => fn()); }
     play() { this.paused = false; this.plays++; return Promise.resolve(); }
     pause() { this.paused = true; }
+    load() { this.loads++; }
     removeAttribute() { this.src = ''; }
   }
 
@@ -55,6 +70,15 @@ function makeEnv(options) {
   delete require.cache[MODULE_PATH];
   global.Audio = MockAudio;
   global.setInterval = function () { return 0; };
+  global.fetch = function (url, init) {
+    fetches.push({ url, method: (init && init.method) || 'GET' });
+    return Promise.resolve({ ok: true, headers: { get: () => null } });
+  };
+  const realConsole = console;
+  global.console = {
+    log: realConsole.log.bind(realConsole),
+    warn() {}, error() {}, debug() {},
+  };
   global.document = {
     hidden: false,
     addEventListener(type, fn) { listeners[type] = fn; },
@@ -76,6 +100,8 @@ function makeEnv(options) {
   return {
     created,
     player,
+    fetches,
+    console: realConsole,
     setHidden(hidden) {
       global.document.hidden = hidden;
       listeners.visibilitychange();
@@ -90,10 +116,10 @@ function main() {
     const env = makeEnv({ mode: 'piped', playing: true });
     env.setHidden(true);
     assert('aucun <audio> créé en mode DJ', env.created.length === 0, env.created.length);
-    assert('aucun rendu de volume sur le lecteur', env.player.muted === false);
+    assert('embed non coupé', env.player.muted === false);
   }
 
-  console.log('\n=== Test 2 : passage en arrière-plan (IFrame) ===');
+  console.log('\n=== Test 2 : passage en arrière-plan, relais prêt ===');
   {
     const env = makeEnv({ mode: 'iframe', playing: false });
     env.setPlaying(true);
@@ -101,13 +127,30 @@ function main() {
     assert('un <audio> relais créé', env.created.length === 1, env.created.length);
     const el = env.created[0];
     assert('source = /api/audio/:id', /\/api\/audio\/vidA$/.test(el.src), el.src);
+    assert('conversion demandée au serveur (POST /api/prepare/vidA)',
+      env.fetches.some(f => f.method === 'POST' && /\/api\/prepare\/vidA$/.test(f.url)),
+      JSON.stringify(env.fetches));
     assert('lecture lancée', el.paused === false && el.plays === 1);
     assert('volume du lecteur repris (80 %)', Math.abs(el.volume - 0.8) < 0.01, el.volume);
     assert('position reprise (42,5 s − marge)', el.currentTime > 42 && el.currentTime <= 42.5, el.currentTime);
-    assert('embed coupé (mute)', env.player.muted === true);
+    assert('embed coupé après démarrage du relais', env.player.muted === true);
   }
 
-  console.log('\n=== Test 3 : retour au premier plan ===');
+  console.log('\n=== Test 3 : relais pas encore prêt → l\'embed garde le son ===');
+  {
+    const env = makeEnv({ mode: 'iframe', playing: false, readyState: 0 });
+    env.setPlaying(true);
+    env.setHidden(true);
+    const el = env.created[0];
+    assert('aucune lecture forcée', el.plays === 0, el.plays);
+    assert('embed toujours audible (pas de silence)', env.player.muted === false);
+    el.readyState = 3;
+    el.emit('canplay');
+    assert('relais démarré sur canplay', el.plays === 1 && el.paused === false);
+    assert('embed coupé maintenant', env.player.muted === true);
+  }
+
+  console.log('\n=== Test 4 : retour au premier plan ===');
   {
     const env = makeEnv({ mode: 'iframe', playing: false });
     env.setPlaying(true);
@@ -121,29 +164,27 @@ function main() {
     assert('embed relancé', env.player.played === true);
   }
 
-  console.log('\n=== Test 4 : voie coupée → pas de relais ===');
+  console.log('\n=== Test 5 : voie coupée → pas de relais ===');
   {
     const env = makeEnv({ mode: 'iframe', playing: true, mutedA: true });
     env.setHidden(true);
     assert('aucun <audio> pour une voie muette', env.created.length === 0, env.created.length);
   }
 
-  console.log('\n=== Test 5 : pas de vidéo chargée → pas de relais ===');
+  console.log('\n=== Test 6 : pas de vidéo chargée → pas de relais ===');
   {
     const env = makeEnv({ mode: 'iframe', playing: true, videoA: '' });
     env.setHidden(true);
     assert('aucun <audio> sans identifiant vidéo', env.created.length === 0, env.created.length);
   }
 
-  console.log('\n=== Test 6 : retour au premier plan sans passage en arrière-plan ===');
+  console.log('\n=== Test 7 : pré-chauffage en premier plan ===');
   {
-    // prepareAhead() pré-chauffe le relais dès qu'une voie IFrame joue : c'est
-    // voulu (le MP3 est prêt avant la bascule), mais rien ne doit démarrer.
     const env = makeEnv({ mode: 'iframe', playing: true });
-    env.setHidden(false);
-    assert('relais pré-chauffé mais à l\'arrêt', env.created.every(el => el.paused), env.created.map(el => el.paused));
-    assert('aucune lecture lancée', env.created.every(el => el.plays === 0));
-    assert('embed non resynchronisé', env.player.seeked === null);
+    const prepares = env.fetches.filter(f => /\/api\/prepare\//.test(f.url));
+    assert('conversion demandée dès la lecture', prepares.length === 1, prepares.length);
+    assert('tampon lancé (load) sans lecture', env.created.every(el => el.plays === 0 && el.loads === 1));
+    assert('embed non coupé', env.player.muted === false);
   }
 
   console.log(`\nBackground audio (Android) : ${pass} vérifications passées, ${fail} échec(s).`);
