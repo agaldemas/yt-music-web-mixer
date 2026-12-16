@@ -1,8 +1,86 @@
-# 📱 YT Music Web Mixer — Application mobile (React Native + WebView)
+# 📱 YT Music Web Mixer — Application Android (React Native + serveur embarqué)
 
-Plan de création d'une version mobile **React Native** présentant la **même interface** que l'application web, en embarquant l'app existante dans des **WebView**. L'app se lance en **paysage** uniquement.
+Plan de création d'une application **Android uniquement** en React Native. L'interface existante (`index.html` + `css/` + `js/`) reste affichée dans une WebView, mais le backend actuel est également embarqué dans l'application et lancé localement. La WebView appelle ce serveur local pour les fonctions aujourd'hui assurées par Express, notamment l'extraction/cache audio MP3, les conversions et les autres API du serveur.
 
-Référence : `CLAUDE.md` (cahier des charges), `tasks-list.md` (état de l'app web), `index.html` + `css/` + `js/` (code existant à embarquer).
+**Cible v1 : Android seulement, Android 17 (API 37) comme cible de compilation.** Les fonctions serveur sont réimplémentées en natif Android (`FFmpegKit`, `yt-dlp-android`) : les exécutables desktop du `server/` ne sont pas portables tels quels.
+
+## État de l'implémentation (15/12/2026, complété le 16/12/2026)
+
+Socle en place et vérifié sur `emulator-5556` (Android 17 / API 37) :
+
+- `mobile/` : projet React Native 0.89.1 (CLI), Hermes, newArch, `compileSdk`/`targetSdk` 37, `minSdk` 26, `buildTools` 37.0.0, NDK 28.2.
+- `android/app/src/main/java/com/ytmusicmixer/app/LocalServer.kt` : serveur NanoHTTPD sur `127.0.0.1:18734`, sert `assets/web` (dont `Range` pour l'audio) et les routes `session`, `health`, `ready`, `config`, `queue`, `msg/list`, `msg/events`, `library` (réponses vides pour l'instant).
+- `MainActivity` démarre/arrête le serveur autour du cycle de vie de l'activité.
+- `App.tsx` : WebView plein écran sur `http://localhost:18734/index.html` (le hostname `localhost` et non `127.0.0.1` : YouTube refuse les embeds depuis une adresse loopback numérique, erreur iframe 150, alors qu'il accepte `localhost`), splash, écran d'erreur, `BackHandler`.
+- `scripts/sync-web-assets.sh` + tâche Gradle `:app:syncWebAssets` (branchée sur `preBuild`) : copie `index.html`, `css/`, `js/`, `locales/`, `assets/`, `sequencer.html`, `favicon.ico`.
+- Manifeste : portrait, `network_security_config` limitant le cleartext à `127.0.0.1`/`localhost`, `ACCESS_LOCAL_NETWORK` retirée (inutile pour le loopback, vérifié) et `enableOnBackInvokedCallback=false` pour que `BackHandler` reçoive le bouton retour.
+- Navigation dans la WebView : le lien « Séquenceur » (`target="_blank"`) est ouvert dans la même WebView, « ← Retour au Mixer » remonte l'historique, et le bouton retour Android ramène au mixer puis quitte l'app. Debug : bundle JS embarqué (`debuggableVariants = []`, `useDevSupport = false`) et WebView inspectable via `chrome://inspect`.
+
+Vérifié : build debug et release OK, l'app charge la page et exécute tout le JS (`app.js`, locales, `/api/session`, `/api/health`, `/api/queue`, `/api/library`, `/api/msg/*`), aucune erreur JS. Navigation mixer ↔ séquenceur testée dans la WebView (clic, lien retour, bouton retour Android). Lecture YouTube testée dans la WebView : la vidéo se charge (`isPlayable: true`, durée 272 s, `errorCode: null`), `playVideo()` passe en état « playing » et `currentTime` avance (4,3 s après 5 s).
+
+### Mode DJ embarqué (16/12/2026)
+
+- `AudioCache.kt` : yt-dlp (API Python) → téléchargement → `ffmpeg-kit` → MP3 96 kbps dans `cache/audio/<id>.mp3`, un verrou par piste, étapes `extract`/`download`/`convert` exposées par `/api/progress/:id`.
+- Routes servies : `/api/streams/:id` (JSON compatible Piped, `audioStreams[].url = /api/audio/:id`), `/api/meta/:id`, `/api/video-info/:id`, `/api/audio/:id` (Range, 206), `/api/progress/:id`, `/api/prepare/:id` (202), `/api/download-ready/:id` (HEAD 200/204), `/api/download/:id`. `/api/health` annonce `capabilities.audio = true`, ce qui active le mode DJ côté client.
+- yt-dlp est épinglé en wheel dans `assets/python/` (`yt_dlp-2026.12.12-py3-none-any.whl`, importé par zipimport et placé avant la version de l'AAR). Raison : l'AAR `yt-dlp-android:2.0.2` embarque yt-dlp 2026.6.9, qui renvoie `HTTP 403` sur toutes les URL média, et refuse la mise à jour in-app. Mettre à jour = remplacer le wheel dans `assets/python` + la constante `YT_DLP_WHEEL`.
+- `dev.ffmpegkit-maintained:ffmpeg-kit-audio:8.1.9` fournit l'API Java `com.arthenica.ffmpegkit.*` et le binaire ffmpeg (arm64-v8a, x86_64) ; le bundle `bundle-audio-shared-lgpl` seul ne contient que `libffmpegkit.so`, sans classes Java.
+- Mesures sur l'émulateur API 37 : extraction à froid 7,5 s (3,2 Mo), piste en cache 80 ms, `Range` → 206.
+- Reste : `/api/scratch/:id` (tranche pour le scratch vinyle), `/api/audio-info/:id` (ffprobe), SoundCloud, bibliothèque/queue persistées, `/api/msg/*` réels.
+
+Reste à faire pour la v1 : `/api/scratch/:id`, `/api/audio-info/:id`, SoundCloud, la persistance playlist/queue et les routes `/api/msg/*` réelles.
+
+## Tests
+
+Deux suites, exécutables séparément :
+
+| Suite | Commande | Portée |
+|---|---|---|
+| Unitaire (Jest) | `cd mobile && npm test` | `App.tsx` : URL `localhost:18734`, verrouillage de la WebView, hook de navigation, retour matériel (mixer → `exitApp`, ailleurs → `history.back()`), messages malformés ignorés, splash, écrans d'erreur `onError`/`onHttpError` (10 tests) |
+| Instrumentée (Android) | `cd mobile && npm run test:android` | `LocalServer` en HTTP loopback réel : `health` annonce `audio:true`, token de session, 501 sur route non implémentée, identifiants vidéo invalides, `/` → `index.html`, 404 sur asset absent, HEAD sans corps, `Range` → 206 borné sur l'audio en cache, refus du path traversal (13 tests) |
+
+À savoir :
+
+- `npm test` a besoin de `transformIgnorePatterns` (react-native-webview et safe-area-context livrent de l'ESM non transpilé), sinon Jest échoue au parsing avant le premier test.
+- `npm run test:android` démarre `LocalServer` sur le **port 0** : la suite peut tourner pendant que l'app écoute déjà sur 18734.
+- La suite instrumentée a trouvé trois défauts réels, corrigés dans `LocalServer.kt` :
+  1. un `Range` sur un asset texte renvoyait tout le fichier (NanoHTTPD gzippe les `text/*` et `/json`, ce qui force le transfert *chunked* de la totalité du flux) ;
+  2. une réponse `HEAD` annonçait `Content-Length: 0` pour un asset (le corps vide était pris pour la longueur) ;
+  3. un `HEAD` gzippé écrivait un corps que le client ne lit jamais : les octets restaient dans la connexion keep-alive et corrompaient la réponse suivante (`Unexpected status line: ‹gzip›`). Désormais `useGzipWhenAccepted` refuse le gzip sur `HEAD`.
+- Non couvert : `AudioCache` (extraction yt-dlp + ffmpeg, dépend du réseau et de YouTube), et les vues web du mixer (couvertes par la suite du dépôt desktop).
+
+## Versions cibles (relevées le 15/12/2026)
+
+| Composant | Version retenue | Notes |
+|---|---|---|
+| React Native | 0.89.1 | retenu pour le socle (CLI, pas Expo) |
+| react-native-webview | 14.0.1 | |
+| compileSdk / targetSdk | 37 (Android 17) | plateformes dispo : 37.0, 37.1, 37.2 |
+| build-tools | 37.0.0 | |
+| minSdk | 26 | impose les binaires ffmpeg-kit (API 26+) |
+| ffmpeg | `dev.ffmpegkit-maintained:ffmpeg-kit-audio:8.1.9` | binaire ffmpeg + API Java `com.arthenica.ffmpegkit.*` ; `ffmpeg-kit-extended` n'a pas été retenu (bundle sans classes Java) |
+| yt-dlp | `dev.ffmpegkit-maintained:yt-dlp-android:2.0.2` + wheel `yt_dlp-2026.12.12` dans `assets/python` | l'AAR embarque 2026.6.9 qui renvoie 403 ; le wheel épinglé est importé en premier (zipimport) |
+| JDK / Node | JDK 17, Node 24 | déjà installés |
+
+Contraintes Android 17 (targetSdk 37) à intégrer dès la conception :
+
+- **Verrouillage portrait** : pour les apps ciblant 37, les contraintes d'orientation sont ignorées sur les grands écrans (sw ≥ 600 dp), sans possibilité de désactivation. Le portrait ne tient que sur téléphone ; tablette = layout adaptatif 2 colonnes, pas de lock.
+- **Audio en arrière-plan** : si la lecture continue app en arrière-plan, il faut un service de premier plan avec type d'usage actif (`mediaPlayback`).
+- **Mémoire** : limiter la taille du cache MP3 et surveiller la double lecture WebView + FFmpeg sur appareil modeste.
+
+Environnement SDK local mis à jour le 15/12/2026 (fait) :
+
+| Paquet | Version installée |
+|---|---|
+| cmdline-tools | `latest` (build 17093898, inclut la nouvelle CLI `android`) |
+| platforms | `android-37.0`, `android-37.1`, `android-37.2` |
+| build-tools | `37.0.0` |
+| platform-tools | `37.0.3` |
+| emulator | `37.3.10` |
+| system-image | `system-images;android-37.0;google_apis;arm64-v8a` |
+| AVD | `Pixel_9_API_37` (booté, `emulator-5556`, Android 17 / API 37, arm64-v8a) |
+
+`ANDROID_HOME` n'est pas exporté dans le shell : utiliser `~/Library/Android/sdk` explicitement, ou l'exporter.
+`compileSdk 37` exige **AGP 9.x** (minimum 9.1.1, recommandé 9.2+, 9.5.0 courant en octobre 2026) — à fixer dès la création du projet, sinon le build échoue.
 
 ## Légende
 
@@ -12,156 +90,143 @@ Référence : `CLAUDE.md` (cahier des charges), `tasks-list.md` (état de l'app 
 
 ## Architecture choisie
 
-**Approche : WebView pleine page.** L'app web existante (`index.html` + `css/` + `js/`) est **bundlisée dans l'app mobile** et chargée dans un composant `<WebView>` plein écran. La coquille native (React Native) gère uniquement :
+**Approche : React Native Android + serveur local embarqué en natif.** L'app démarre un serveur HTTP loopback écrit en Kotlin/Java, qui sert l'interface web et les routes `/api/*` ; la WebView charge `http://127.0.0.1:<port>` et appelle ces routes en relatif, exactement comme aujourd'hui. Les conversions et l'extraction sont assurées par des bibliothèques Android : `FFmpegKit` (AAR local) et `yt-dlp-android`. `server/` desktop reste la **spécification fonctionnelle**, pas le code exécuté.
 
+Embarquer Node n'est pas retenu : `nodejs-mobile-react-native` est figé sur Node 16 (dernière release octobre 2024). Le portage consiste donc à réimplémenter les routes utiles en natif, pas à rejouer Express.
+
+La coquille React Native gère :
+
+- Démarrage/arrêt du serveur local et attente de son état prêt avant d'afficher l'app
+- WebView connectée au serveur local, sans serveur lancé sur un ordinateur
 - Verrouillage d'orientation **portrait**
-- **Status bar** (thème sombre, couleur de fond)
-- **Safe areas** (encoches iPhone, bords arrondis)
-- **Splash screen** + icône app
-- Bouton retour **Android** (fermer ou quitter)
-- Permissions réseau (pour que la WebView puisse charger l'API YouTube IFrame + l'API YouTube Data)
+- **Status bar**, safe areas, splash screen et bouton retour Android
+- Permissions réseau nécessaires aux API YouTube et au loopback local
 
-Pourquoi cette approche plutôt qu'une UI native :
+Pourquoi cette approche :
 
-- ✅ L'app web est déjà fonctionnelle et testée → zéro réécriture de logique métier (crossfade, recherche, sync, persistance).
-- ✅ L'API IFrame YouTube fonctionne nativement dans une WebView (c'est un `<iframe>` standard).
-- ✅ `localStorage` est supporté dans la WebView (iOS WKWebView + Android WebView) → la persistance de la clé API et des videoIds fonctionne.
-- ✅ Le CSS responsive existant (`@media (max-width: 720px)` → 1 colonne) s'adapte automatiquement au mobile.
-- ⚠️ Limitation : le rendu est celui d'un WebView, pas 100% natif. Les transitions/scrolls peuvent différer légèrement du natif pur. Acceptable pour ce projet.
+- ✅ Réutilise l'interface web existante et sa logique métier (crossfade, recherche, sync, DSP).
+- ✅ Les fonctions serveur existent bien dans l'APK : conversion MP3 par `FFmpegKit`, résolution par `yt-dlp-android`, cache dans le stockage privé.
+- ⚠️ Chaque route portée doit être vérifiée sur l'émulateur ; le périmètre v1 est volontairement réduit.
+- ⚠️ L'origine WebView ↔ serveur local, le stockage privé et le token local doivent être validés sur appareil.
 
 ### Structure de fichiers proposée
 
 ```
 yt-music-web-mixer/
-├── index.html                    # app web (existante)
-├── css/                           # styles web (existants)
-├── js/                            # logique web (existante)
-├── CLAUDE.md
-├── tasks-list.md
-├── mobile-app-tasks-list.md      # ← ce fichier
-└── mobile/                       # projet React Native
-    ├── android/                   # projet Android natif (généré)
-    ├── ios/                       # projet iOS natif (généré)
-    ├── src/
-    │   ├── App.tsx                # composant racine : Orientation + SafeArea + WebView
-    │   ├── components/
-    │   │   └── MixerWebView.tsx   # wrapper WebView avec config + handlers
-    │   ├── hooks/
-    │   │   └── useOrientationLock.ts  # verrouillage portrait
-    │   └── utils/
-    │       └── webViewConfig.ts   # config WebView (JS, storage, URIs)
-    ├── assets/
-    │   └── web/                   # ← copie de index.html + css/ + js/ (bundlisé)
-    ├── app.json                    # nom app, orientation, icône, splash
-    ├── package.json
-    └── babel.config.js
+├── index.html                    # app web existante
+├── css/                           # styles existants
+├── js/                            # logique existante
+├── server/                        # spec fonctionnelle à porter en natif
+├── mobile/                        # projet React Native Android
+│   ├── android/                   # Gradle, AAR ffmpeg, module serveur natif
+│   ├── src/
+│   │   ├── App.tsx                # shell, lifecycle serveur + WebView
+│   │   ├── components/MixerWebView.tsx
+│   │   └── services/LocalServer.ts
+│   ├── assets/web/                # frontend synchronisé/bundlé
+│   └── package.json
+└── mobile-app-tasks-list.md
 ```
 
 ---
 
-## 0. Choix technologiques & prérequis [ ]
+## 0. Stack Android retenue et faisabilité (jalon bloquant) [ ]
 
-- [ ] Décider : **React Native CLI (bare)** vs **Expo**
-  - **Recommandé : React Native CLI (bare)** — contrôle direct sur `android/app/src/main/assets/` et le bundle iOS, nécessaire pour charger des fichiers locaux en WebView sans les limitations d'Expo
-  - Alternative : Expo (plus rapide à setup) mais `expo-asset` + WebView local peut nécessiter `eject` ou prebuild
-- [ ] Vérifier les versions : Node ≥ 18, JDK 17, Android SDK, Xcode (pour iOS)
-- [ ] Créer le projet dans `mobile/` : `npx @react-native-community/cli@latest init YTMusicMixer --directory mobile`
-- [ ] Installer les dépendances principales :
-  - `react-native-webview` (WebView)
-  - `react-native-orientation-locker` (verrouillage orientation)
-  - `react-native-safe-area-context` (safe areas / encoches)
-  - `react-native-bootsplash` ou `react-native-splash-screen` (splash screen)
-  - `@react-native-community/masked-view` (si splash personnalisée)
+Socle de départ : projet React Native Android déjà fonctionnel sur cette machine (voir « Référence studease »), mais **mis à niveau** sur les versions courantes (voir « Versions cibles ») : Expo SDK 58 / RN 0.88 (ou bare RN 0.89.1), compile+target SDK 37, minSdk 26, JDK 17, Node 24, NDK 27.1.12297006.
 
----
+- [x] ffmpeg : retenu `dev.ffmpegkit-maintained:ffmpeg-kit-audio:8.1.9` (AAR, jni arm64-v8a + x86_64, API Java conservée). Le bundle `bundle-audio-shared-lgpl:0.10.5` seul a été écarté : il ne contient que `libffmpegkit.so`, sans aucune classe Java, donc inutilisable depuis Kotlin.
+- [x] Repli documenté si `ffmpeg-kit-extended` casse sur RN 0.89 : ancien `ffmpeg-kit-react-native` 6.0.2 + AAR local `ffmpeg-kit-full-gpl` (FFmpeg 6.0, GPL, minSdk 24, plus maintenu) — c'est ce que fait studease.
+- [x] `yt-dlp` : retenu `dev.ffmpegkit-maintained:yt-dlp-android:2.0.2` (Maven Central, MIT), qui embarque Python 3.13 en process via Chaquopy — aucun interpréteur à installer sur l'appareil.
+- [x] Runtime Node embarqué écarté : `nodejs-mobile-react-native` est figé sur Node 16 (dernière release octobre 2024) et ne suit plus RN/Hermes actuel.
+- [ ] Vérifier la licence retenue : `bundle-audio-*-lgpl` suffit pour MP3 (encodage/décodage) et reste redistribuable ; passer en `-gpl` seulement si un codec GPL devient nécessaire (alors l'APK devient GPL).
+- [x] Conséquence à acter : le « serveur » n'est pas Express dans l'APK, mais un serveur HTTP loopback natif (Kotlin/Java) réimplémentant les routes `/api/*` du projet, `yt-dlp-android` pour la résolution et `FFmpegKit` pour les conversions. `server/` desktop reste la référence fonctionnelle, pas le code exécuté.
+- [x] Prouver dans un APK sur l'émulateur API 37 : résolution réelle d'un identifiant YouTube par `yt-dlp-android`, conversion MP3 par `FFmpegKit`, durée/bitrate validés, cache dans le stockage privé, puis lecture `HTTP Range` depuis la WebView.
+- [x] Vérifier que la WebView (`http://localhost:<port>` — `127.0.0.1` est refusé par YouTube, erreur 150) résout bien tous les appels relatifs existants (`/api/...`) et que l'audio reste lisible avec Range.
+- [~] Périmètre v1 des routes à porter, avec `server/` comme spec : `system` (session/health/config), `youtube` (streams/meta), `audio` (audio/scratch/progress/prepare), `queue`, `library`, `messages`. `soundcloud.js`, `music-recognition.js`/`identify.js` (`fpcalc`) et `media.js` restent hors v1 sauf décision contraire. Porté à ce jour : `system`, `youtube`, `audio` (dont `progress`/`prepare`/`download`) ; `queue`, `library` et `msg` sont des stubs.
+- [ ] Si une route indispensable n'est pas portable, arrêter avant le portage UI et réviser l'architecture.
 
-## 1. Verrouillage orientation portrait [ ]
+## 1. Socle projet (studease, mis à niveau) [ ]
 
-- [ ] Installer `react-native-orientation-locker` (`npm install react-native-orientation-locker`)
-- [ ] Config native iOS : ajouter les orientations autorisées dans `Info.plist` (`UISupportedInterfaceOrientations` = portrait uniquement)
-- [ ] Config native Android : `android:screenOrientation="portrait"` dans `AndroidManifest.xml` (activité principale)
-- [ ] Hook `useOrientationLock.ts` : appeler `Orientation.lockToPortrait()` au montage du composant racine (`useEffect`)
-- [ ] Vérifier que la rotation ne déclenche pas de changement de layout (lock actif dès le splash)
-
----
-
-## 2. Coquille native (shell) [ ]
-
-- [ ] **Status bar** : `<StatusBar barStyle="light-content" backgroundColor="#0f1115" />` (thème sombre, couleur de fond `#0f1115` = `body` du CSS web)
-- [ ] **Safe areas** : wrapper principal avec `<SafeAreaProvider>` + `<SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: '#0f1115' }}>` (pas de bottom safe area — la barre de mixage web gère sa propre marge)
-- [ ] **Splash screen** : écran de démarrage fond `#0f1115` + logo/titre "🎵 YT Music Web Mixer" en blanc, disparaît quand la WebView a fini de charger (`onLoadEnd`)
-- [ ] **App.json** : nom d'app `YTMusicMixer`, `displayName`, icône, splash (fond `#0f1115`)
-- [ ] **Icône app** : générer icônes iOS (`Icon-60@2x.png`, etc.) et Android (`mipmap-*/ic_launcher.png`) — réutiliser le `favicon.ico` ou créer une icône dédiée
-- [ ] Vérifier que le contenu WebView remplit tout l'écran sous la status bar (pas de marge blanche en haut)
+- [x] Socle Gradle créé directement dans `mobile/` (RN 0.89.1, CLI) et réaligné : `buildToolsVersion 37.0.0`, `minSdk 26`, `compileSdk/targetSdk 37`, `ndkVersion 27.1.12297006`, `kotlinVersion` récent, `newArchEnabled=true`, `hermesEnabled=true`.
+- [x] Dépendance ffmpeg : `dev.ffmpegkit-maintained:ffmpeg-kit-audio:8.1.9` (aucun AAR local, aucune exclusion à maintenir).
+- [x] Paquets SDK installés et AGP compatible `compileSdk 37` (build debug et release verts).
+- [x] `YtDlp.init(context)` appelé une fois par `AudioCache.ensurePython()`, puis le wheel épinglé remplace l'extracteur de l'AAR.
+- [x] Projet `mobile/` créé, `react-native-webview` 14.0.1, `react-native-safe-area-context`, portrait et splash.
+- [x] Sans objet en pratique : le bundle JS est embarqué (`debuggableVariants = []`, `useDevSupport = false`), donc Metro n'est pas sollicité au démarrage.
 
 ---
 
-## 3. Intégration WebView — chargement de l'app web locale [ ]
+## 2. Serveur local et cycle de vie [ ]
 
-### 3.1 Copie des assets web
+- [x] `NanoHTTPD` 2.3.1, `LocalServer` démarré/arrêté par `MainActivity` (`onStart`/`onStop`).
+- [~] Frontend bundlé et routes `/api/*` servis depuis `127.0.0.1:18734`, allowlist statique d'assets et refus du path traversal testés ; le **token** (`/api/session`) est émis mais pas encore exigé sur les routes.
+- [x] Porter `system` : `GET /api/session` (jeton), `GET /api/health`, `GET /api/ready`, `GET /api/config`.
+- [x] Porter `youtube` : `GET /api/streams/:id` via `yt-dlp-android` (`-J`), `GET /api/meta/:id`, `GET /api/video-info/:id`.
+- [x] Porter `audio` : conversion MP3 par `FFmpegKit`, cache privé borné, `GET /api/audio/:id` avec `Range`, `/api/progress`, `/api/prepare`.
+- [~] Porter `queue` et `library` : playlist persistée (JSON privé) et streaming des fichiers locaux avec `Range`.
+- [x] Implémenter `LocalServer` côté RN : démarrage unique, readiness `/api/health`, erreurs visibles, arrêt/reprise, aucun processus orphelin.
+- [x] Ne monter la WebView qu'après readiness; au redémarrage, réutiliser cache et playlist persistés.
+- [x] Ne pas activer cleartext pour des hôtes réseau arbitraires; borner strictement le loopback.
 
-- [ ] Créer `mobile/assets/web/`
+---
+
+## 3. Orientation, shell et contraintes Android 17 [ ]
+
+- [x] `android:screenOrientation="portrait"` dans `AndroidManifest.xml` pour les téléphones.
+- [ ] Acter la limite Android 17 : ciblant l'API 37, le système ignore le lock sur les écrans sw ≥ 600 dp. Prévoir un layout adaptatif (2 colonnes) plutôt qu'un verrou sur tablette.
+- [ ] Vérifier que la rotation ne déclenche pas de changement de layout sur téléphone (lock actif dès le splash).
+- [ ] Si la lecture doit continuer app en arrière-plan : service de premier plan `mediaPlayback` (obligatoire en API 37).
+
+---
+
+## 4. Coquille native (shell) [ ]
+
+- [x] **Status bar** : `<StatusBar barStyle="light-content" backgroundColor="#0f1115" />` (thème sombre, couleur de fond `#0f1115` = `body` du CSS web)
+- [~] **Safe areas** : wrapper principal avec `<SafeAreaProvider>` + `<SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: '#0f1115' }}>` (pas de bottom safe area — la barre de mixage web gère sa propre marge)
+- [x] **Splash screen** : écran de démarrage fond `#0f1115` + logo/titre "🎵 YT Music Web Mixer" en blanc, disparaît quand la WebView a fini de charger (`onLoadEnd`)
+- [x] **App.json** : nom d'app `YTMusicMixer`, `displayName`, icône, splash (fond `#0f1115`)
+- [ ] **Icône app** : générer les icônes Android (`mipmap-*/ic_launcher.png`) — réutiliser le `favicon.ico` ou créer une icône dédiée
+- [x] Vérifier que le contenu WebView remplit tout l'écran sous la status bar (pas de marge blanche en haut)
+
+---
+
+## 5. WebView et assets web Android [ ]
+
+### 5.1 Copie des assets web
+
+- [x] Créer `mobile/assets/web/` (généré, git-ignoré)
 - [ ] Copier `index.html`, `css/`, `js/` depuis la racine du projet vers `mobile/assets/web/`
-- [ ] Ajouter un **script de synchronisation** (`mobile/scripts/sync-web-assets.sh`) : copie les fichiers web vers `assets/web/` avant le build (pour éviter de travailler sur des copies divergentes)
-- [ ] Exclure `assets/web/` de Git si on synchronise à chaque build, OU le committer pour des builds reproductibles (recommandé : committer)
+- [x] Définir l'URL d'origine locale du backend embarqué et configurer la WebView pour la charger après readiness; traiter HTTPS/API YouTube et origines distantes sans désactiver globalement les protections WebView.
+- [x] Vérifier que les endpoints du backend restent joignables depuis les scripts web, y compris audio HTTP Range et événements SSE si utilisés.
+- [x] Synchroniser `index.html`, `css/`, `js/` dans les assets Android avant build; conserver un build reproductible.
+- [x] Tester l'origine IFrame YouTube avec l'URL retenue (pas avec `file://`).
 
-### 3.2 Configuration WebView
-
-- [ ] Installer `react-native-webview` (`npm install react-native-webview`)
-- [ ] Composant `MixerWebView.tsx` :
   ```tsx
   <WebView
-    source={{ uri: Platform.OS === 'ios'
-      ? `file://${RNFS.MainBundlePath}/web/index.html`
-      : 'file:///android_asset/web/index.html' }}
-    originWhitelist={['*']}
-    allowingReadAccessToURLs={'file://'}
-    allowFileAccess={true}               // Android
-    allowFileAccessFromFileURLs={true}   // Android
-    allowUniversalAccessFromFileURLs={false} // sécurité : pas d'accès universel
-    javaScriptEnabled={true}
-    domStorageEnabled={true}             // Android : active localStorage
-    mediaPlaybackRequiresUserAction={false}  // autorise autoplay (muted)
-    allowsInlineMediaPlayback={true}     // iOS : lecture inline
-    allowsBackForwardNavigationGestures={false}
-    renderToHardwareTextureAndroid={true}
-    containerStyle={{ flex: 1, backgroundColor: '#0f1115' }}
-    onLoadEnd={handleLoadEnd}
-    onError={handleWebViewError}
-  />
-  ```
-- [ ] Configurer `react-native-fs` (ou equivalent) pour récupérer le chemin du bundle iOS (`RNFS.MainBundlePath`)
-- [ ] Ajouter `web/` aux ressources bundlisées :
-  - **iOS** : glisser le dossier `web/` dans Xcode → "Create folder references" (blue folder) pour que les sous-dossiers `css/` et `js/` soient préservés dans le bundle
-  - **Android** : copier `assets/web/` dans `android/app/src/main/assets/web/` (ou via le script de sync)
-- [ ] Vérifier que les chemins relatifs dans `index.html` (`css/styles.css`, `js/app.js`) résolvent correctement depuis le `file://` local
-
-### 3.3 Gestion de `origin` (YouTube IFrame)
-
-- [ ] L'app web ajoute `origin: window.location.origin` dans `playerVars` **uniquement en `http(s):`**. En `file://` dans la WebView, `window.location.origin` peut valoir `"null"` ou `"file://"`. Vérifier que `youtube.js` ne bloque pas l'ajout d'`origin` dans ce cas (adapter si besoin : ajouter `origin` en `file://` aussi, ou le retirer)
+- [ ] Dans la configuration WebView, activer JavaScript, DOM storage et lecture inline nécessaires; n'autoriser l'accès fichier/universel que si l'architecture retenue le requiert et après test de sécurité.
 - [ ] Tester le chargement des 2 lecteurs de test (`lfmxnzJAbl8`, `sBBxnnIQ-Vk`) au démarrage de l'app
 
 ---
 
-## 4. Compatibilité YouTube IFrame en WebView [ ]
+## 6. Compatibilité YouTube IFrame en WebView [ ]
 
-- [ ] **JavaScript activé** dans la WebView (`javaScriptEnabled={true}`) — requis pour l'API IFrame
-- [ ] **Chargement du script API** : `https://www.youtube.com/iframe_api` doit se charger → permissions réseau OK
-- [ ] **localStorage** activé :
-  - Android : `domStorageEnabled={true}` (sinon `localStorage` = vide, clé API et videoIds perdus)
-  - iOS : WKWebView active `localStorage` par défaut, mais peut être purgé si données effacées → documenter
+- [x] **JavaScript activé** dans la WebView (`javaScriptEnabled={true}`) — requis pour l'API IFrame
+- [x] **Chargement du script API** : `https://www.youtube.com/iframe_api` doit se charger → permissions réseau OK
+- [x] **localStorage** activé :
+  - Android : `domStorageEnabled={true}`; tester la persistance de la clé API, des videoIds et des réglages après redémarrage.
 - [ ] **Autoplay muted** : la politique du navigateur (WebView) exige `muted:1` pour l'autoplay. L'app web le fait déjà (`playerVars.mute = 1`). Vérifier que les 2 lecteurs démarrent bien en muted sans geste utilisateur
-- [ ] **Bouton unmute** : tester que le tap sur "Activer le son" déclenche `unMute()` correctement en WebView (iOS WKWebView peut bloquer le son sans geste — le tap compte comme geste)
-- [ ] **`playsinline: 1`** : déjà dans `playerVars` → la vidéo reste inline (pas de fullscreen automatique sur iOS)
-- [ ] Tester `loadVideoById`, `playVideo`, `pauseVideo`, `seekTo`, `setVolume`, `mute`, `unMute` depuis l'UI web dans la WebView
+- [ ] **Bouton unmute** : vérifier que le tap sur « Activer le son » déclenche `unMute()` dans la WebView.
+- [~] **`playsinline: 1`** : vérifier que la vidéo reste intégrée à la WebView.
+- [x] Tester `loadVideoById`, `playVideo`, `pauseVideo`, `seekTo`, `setVolume`, `mute`, `unMute` depuis l'UI web dans la WebView
 - [ ] Vérifier que `onError` (codes 100/101/150) s'affiche correctement dans la voie concernée
 
 ---
 
-## 5. Recherche YouTube Data en WebView [ ]
+## 7. Recherche YouTube Data en WebView [ ]
 
-- [ ] **`fetch()` vers `https://www.googleapis.com/youtube/v3/search`** : doit fonctionner en WebView (pas de restriction CORS côté mobile WebView pour `file://` → vérifier)
-- [ ] Si la recherche est bloquée en `file://` (possible sur iOS WKWebView), ajouter `allowUniversalAccessFromFileURLs={true}` **uniquement si nécessaire** (attention sécurité) ou migrer vers un mini-serveur local embarqué
+- [ ] **`fetch()` vers `https://www.googleapis.com/youtube/v3/search`** : valider depuis la WebView servie par l'origine locale retenue.
+- [ ] Si la recherche est bloquée, traiter la politique d'origine/CORS dans le serveur intégré sans ouvrir l'accès universel des fichiers.
+
 - [ ] Tester les états UI du panneau de recherche : `idle`, `loading`, `results`, `error`, `no-results`
 - [ ] Tester la gestion d'erreurs : 403/429 (quota), 400 (clé invalide), réseau/CORS
 - [ ] Tester le fallback sans clé : saisie d'URL/ID → extraction `videoId`
@@ -170,9 +235,9 @@ yt-music-web-mixer/
 
 ---
 
-## 6. Crossfader & contrôles de mixage en WebView [ ]
+## 8. Crossfader & contrôles de mixage en WebView [ ]
 
-- [ ] Tester le slider de crossfade en tactile (drag du thumb rectangle 15×30px) — vérifier la réactivité du touch sur iOS et Android
+- [ ] Tester le slider de crossfade en tactile sur Android.
 - [ ] Si le thumb est trop petit au touch (15×30px), envisager un **agrandissement de la zone tactile** sans changer le visuel (CSS `padding` invisible ou `touch-action: none` + events personnalisés)
 - [ ] Vérifier le calcul equal-power en temps réel (`playerA.setVolume(vA * master/100)`)
 - [ ] Tester `play both` / `pause both` / `sync B→A` / `sync continu` / `master volume`
@@ -181,7 +246,7 @@ yt-music-web-mixer/
 
 ---
 
-## 7. Adaptations mobile du CSS existant [ ]
+## 9. Adaptations Android du CSS existant [ ]
 
 Le CSS existant a déjà un breakpoint `@media (max-width: 720px)` → 1 colonne. En portrait mobile (~390-414px), l'app passe automatiquement en layout 1 colonne (deck A empilé au-dessus du deck B).
 
@@ -192,11 +257,11 @@ Le CSS existant a déjà un breakpoint `@media (max-width: 720px)` → 1 colonne
 - [ ] **Zoom au double-tap** : désactiver pour éviter le zoom involontaire sur les sliders → ajouter `<meta name="viewport" ... maximum-scale=1.0, user-scalable=no">` (ou `touch-action: manipulation` sur le body)
 - [ ] **Taille des boutons** : vérifier que les boutons de la barre de mixage et des decks sont assez grands au touch (min 44×44px recommandé Apple HIG). Si trop petits, ajouter un CSS mobile avec `min-height: 44px` sur `.mixer-btn`, `.deck-mute-btn`, `.deck-nav-btn`
 - [ ] **Modale Paramètres** : vérifier qu'elle s'affiche correctement en plein écran mobile (`max-width: 480px` → pleine largeur) et que le clavier virtuel ne masque pas l'input de clé API
-- [ ] **Safe area bottom** : la barre de mixage est `position: sticky; bottom: 0` → sur iPhone avec home indicator, vérifier qu'elle n'est pas masquée. Ajouter `padding-bottom: env(safe-area-inset-bottom)` si besoin
+- [ ] **Safe area bottom** : vérifier que la barre de mixage n'est pas masquée par la zone système Android; ajouter une marge si nécessaire.
 
 ---
 
-## 8. Communication RN ↔ WebView (postMessage) [ ]
+## 10. Communication RN ↔ WebView (postMessage) [ ]
 
 L'app web est autonome → communication RN↔WebView **minimale**. Prévoir un pont pour les features natives futures.
 
@@ -210,7 +275,7 @@ L'app web est autonome → communication RN↔WebView **minimale**. Prévoir un 
   };
   true; // requis pour injectedJavaScript
   ```
-- [ ] Côté RN, handler `onMessage` sur la WebView : parser le JSON et router selon `type`
+- [x] Côté RN, handler `onMessage` sur la WebView : parser le JSON et router selon `type`
 - [ ] Messages web → RN à implémenter (optionnel) :
   - `{ type: 'video_loaded', payload: { deck, videoId } }` → could trigger native notification or media session
   - `{ type: 'error', payload: { deck, code, message } }` → could show native toast
@@ -221,9 +286,9 @@ L'app web est autonome → communication RN↔WebView **minimale**. Prévoir un 
 
 ---
 
-## 9. Gestion du bouton retour (Android) [ ]
+## 11. Gestion du bouton retour (Android) [ ]
 
-- [ ] Handler `BackHandler` Android : intercepter le bouton retour matériel
+- [x] Handler `BackHandler` Android : intercepter le bouton retour matériel
 - [ ] Comportement :
   - Si la modal Paramètres est ouverte → fermer la modal (injecter JS qui appelle `closeModal()`)
   - Sinon → quitter l'app (ou minimiser) avec `BackHandler.exitApp()`
@@ -232,19 +297,14 @@ L'app web est autonome → communication RN↔WebView **minimale**. Prévoir un 
 
 ---
 
-## 10. Permissions réseau & config native [ ]
+## 12. Permissions réseau & config native [ ]
 
-- [ ] **Android `AndroidManifest.xml`** :
-  - `<uses-permission android:name="android.permission.INTERNET" />` (déjà présent par défaut)
-  - `android:usesCleartextTraffic="true"` si besoin (pour `http://` — pas nécessaire car YouTube est en HTTPS, mais utile pour un serveur local de dev)
-- [ ] **iOS `Info.plist`** :
-  - `NSAppTransportSecurity` avec `NSAllowsArbitraryLoads` uniquement si nécessaire (HTTPS requis par défaut, YouTube est en HTTPS → OK)
-  - Ajouter `NSAllowsLocalNetworking` si on utilise un serveur statique local en dev
-- [ ] Vérifier qu'aucune permission supplémentaire n'est requise (pas d'accès micro/caméra/localisation)
+- [x] Activer la permission `INTERNET` et vérifier la politique Android requise pour la WebView ↔ serveur loopback; garder les API distantes en HTTPS.
+- [ ] Vérifier qu'aucune permission supplémentaire n'est requise (pas d'accès micro/caméra/localisation).
 
 ---
 
-## 11. Optimisations performance mobile [ ]
+## 13. Optimisations performance Android [ ]
 
 - [ ] **Double lecture YouTube** : la lecture simultanée de 2 vidéos YouTube en WebView peut être lourde sur mobile (RAM/CPU limité). Afficher le warning de l'app web (lourdeur double lecture) de façon visible
 - [ ] **Hardware acceleration** Android : `android:hardwareAccelerated="true"` (déjà par défaut)
@@ -255,29 +315,26 @@ L'app web est autonome → communication RN↔WebView **minimale**. Prévoir un 
 
 ---
 
-## 12. Build & déploiement [ ]
+## 14. Build et déploiement Android [ ]
 
-### 12.1 Android (APK / AAB)
+### 14.1 Android (APK / AAB)
 
 - [ ] Configurer `android/app/build.gradle` : `applicationId`, `versionCode`, `versionName`
 - [ ] Générer la keystore de release : `keytool -genkeypair -v -storetype PKCS12 -keystore android/app/release.keystore ...`
 - [ ] Configurer `signingConfigs` dans `build.gradle`
-- [ ] Build APK debug : `cd mobile && npx react-native run-android`
-- [ ] Build AAB release : `cd android && ./gradlew bundleRelease`
-- [ ] Tester l'APK sur un appareil physique en mode portrait
+- [x] Build APK debug : `cd mobile && npx react-native run-android`
+- [~] Build AAB release : `cd android && ./gradlew bundleRelease`
+- [ ] Tester l'APK sur un appareil physique en mode portrait (émulateur API 37 seulement pour l'instant)
 
-### 12.2 iOS (IPA)
-
-- [ ] Ouvrir `ios/YTMusicMixer.xcworkspace` dans Xcode
-- [ ] Configurer le signing (Team, Bundle Identifier, Provisioning Profile)
-- [ ] Vérifier que le dossier `web/` est bien référencé comme "folder reference" (bleu) dans Xcode
-- [ ] Build sur simulateur : `npx react-native run-ios`
-- [ ] Build sur appareil physique : via Xcode (compte développeur Apple requis)
-- [ ] Vérifier `UISupportedInterfaceOrientations` = portrait uniquement dans Build Settings
 
 ---
 
-## 13. Tests [ ]
+## 15. Tests Android [ ]
+
+Suites automatisées en place (voir « Tests » plus haut) :
+
+- [x] `cd mobile && npm test` — 10 tests Jest sur `App.tsx` (URL, verrouillage WebView, hook de navigation, retour matériel, erreurs)
+- [x] `cd mobile && npm run test:android` — 13 tests instrumentés sur `LocalServer` (contrat HTTP, `Range`, HEAD, path traversal), qui ont révélé 3 défauts depuis corrigés
 
 - [ ] **Tests fonctionnels** (sur appareils/simulateurs) :
   - [ ] Lancement de l'app en portrait → 2 lecteurs se chargent (vidéos de test)
@@ -295,41 +352,58 @@ L'app web est autonome → communication RN↔WebView **minimale**. Prévoir un 
 - [ ] **Tests orientation** : rotation de l'appareil → reste en portrait
 - [ ] **Tests bouton retour Android** : ferme modal si ouverte, sinon quitte
 - [ ] **Tests performance** : double lecture sur appareil modeste (pas de crash, scroll fluide)
-- [ ] **Tests safe area** : iPhone avec encoche (notch) → rien de masqué
+- [ ] **Tests safe area** : vérifier sur un appareil Android avec encoche que rien n'est masqué.
 
 ---
 
-## 14. Documentation [ ]
+## 16. Documentation [ ]
 
-- [ ] Mettre à jour `CLAUDE.md` : ajouter une section "Version mobile (React Native)" décrivant l'architecture WebView, le dossier `mobile/`, le script de sync des assets web
-- [ ] Créer `mobile/README.md` : instructions de build et lancement (Android + iOS), dépendances, configuration native
-- [ ] Documenter les **limitations spécifiques au mobile** :
-  - Double lecture YouTube lourde sur mobile → recommander 1 voie à la fois sur appareil modeste
-  - `localStorage` en WebView peut être purgé par le système (iOS notamment) → ne pas garantir la persistance
-  - Le zoom tactile est désactivé (`user-scalable=no`) pour éviter les zooms involontaires sur les sliders
-  - Le sync continu n'est jamais parfait (200-500ms de drift normal)
-  - Le bouton retour Android ferme la modal si ouverte, sinon quitte l'app
-- [ ] Documenter le **pont RN ↔ WebView** (types de messages, contrat) dans `mobile/src/utils/webViewConfig.ts`
+- [ ] Mettre à jour `CLAUDE.md` : documenter l'architecture Android React Native + backend local embarqué, le dossier `mobile/` et la synchronisation des assets web.
+- [~] Créer `mobile/README.md` : instructions de build et lancement Android, runtime backend, dépendances et outils embarqués.
+- [x] Documenter le pont RN ↔ WebView, les données persistées et les fonctions serveur effectivement portées.
 
 ---
 
-## 15. Évolutions futures (optionnel) [ ]
+## 17. Évolutions futures Android (optionnel) [ ]
 
-- [ ] **Media Session API native** : afficher les métadonnées du morceau en cours dans le centre de contrôle iOS / Android (title, artist, artwork) via `MediaSession` ou un module natif
-- [ ] **Stockage sécurisé natif** : migrer la clé API YouTube de `localStorage` (WebView) vers Keychain (iOS) / Keystore (Android) pour plus de sécurité
-- [ ] **Notifications locales** : alerter quand une vidéo est terminée (état ENDED)
-- [ ] **Partage natif** : bouton de partage du morceau en cours (Share sheet iOS / Android)
-- [ ] **Picture-in-Picture** : activer le PiP pour le lecteur principal
-- [ ] **Mode paysage optionnel** : autoriser le paysage sur tablette uniquement, layout 2 colonnes forcé
-- [ ] **Push de l'app sur les stores** : Google Play Store (AAB), App Store (IPA) — nécessite comptes développeur
+- [ ] **Media Session API native** : afficher les métadonnées du morceau en cours dans les contrôles média Android.
+- [ ] **Stockage sécurisé natif** : migrer la clé API YouTube vers le stockage sécurisé Android.
+- [ ] **Notifications locales** : alerter quand une vidéo est terminée (état ENDED).
+- [ ] **Partage natif** : ouvrir la feuille de partage Android.
+- [ ] **Picture-in-Picture** : activer le PiP pour le lecteur principal.
+- [ ] **Mode paysage optionnel** : autoriser le paysage sur tablette, layout 2 colonnes forcé.
+- [ ] **Publication Google Play** (AAB) — nécessite un compte développeur.
 
 ---
 
 ## Notes
 
-- **Approche WebView = zéro réécriture de logique métier.** Toute la logique (crossfade, recherche, sync, persistance) reste dans les fichiers JS existants. La WebView charge `index.html` tel quel.
-- **Le verrouillage portrait se fait au niveau natif** (`Info.plist` iOS + `AndroidManifest.xml` Android) ET via `react-native-orientation-locker` au runtime. Double verrou pour fiabilité.
-- **Assets web bundlisés** : les fichiers `index.html` + `css/` + `js/` sont copiés dans `mobile/assets/web/` puis référencés dans le bundle natif (iOS Xcode folder reference + Android `assets/`).
-- **`localStorage` en WebView** : activé par `domStorageEnabled={true}` (Android) et par défaut sur iOS WKWebView. La clé API, les videoIds et les réglages persistent au rechargement.
-- **L'image de référence** (screenshot joint) montre l'interface web actuelle : header `🎵 YT Music Web Mixer` + ⚙️, 2 decks côte à côte (A bleu à gauche, B rose à droite) avec recherche + lecteur + résultats, barre de mixage en bas (crossfade + boutons + master). La version mobile en portrait empile les 2 decks verticalement (layout responsive existant).
-- **Priorité d'implémentation suggérée** : 0 (setup) → 1 (orientation) → 2 (shell) → 3 (WebView + assets) → 4 (YouTube IFrame) → 5 (recherche) → 6 (crossfader) → 7 (CSS mobile) → 10 (permissions) → 12 (build) → 13 (tests) → 8/9 (pont/back) → 14 (doc). Les sections 8, 9, 11, 15 sont optionnelles.
+- **Approche Android :** l'app React Native embarque un serveur HTTP loopback natif; la WebView charge cette origine et appelle les routes `/api/*` en relatif. Aucun serveur sur ordinateur n'est nécessaire.
+- **Le verrouillage portrait** se fait au niveau natif Android (`AndroidManifest.xml`), avec la limite API 37 : ignoré sur les écrans sw ≥ 600 dp.
+- **Assets web bundlisés** : `index.html` + `css/` + `js/` sont synchronisés dans les assets Android et servis par le serveur local.
+- **Portabilité non présumée** : `server/` est la spec; chaque route retenue est réécrite en Kotlin/Java et vérifiée sur l'émulateur. `fpcalc` (identification musicale) est hors v1.
+- **Priorité d'implémentation suggérée** : 0 (stack + preuve MP3) → 1 (socle Gradle repris) → 2 (serveur local) → 3 (orientation) → 4 (shell) → 5 (WebView/assets) → fonctions web → APK/tests → documentation.
+
+---
+
+## Référence studease (projet Android fonctionnel sur cette machine)
+
+Chemin : `/Users/alaingaldemas/Documents/studease`. Sert de modèle de configuration et de preuve que la chaîne ffmpeg fonctionne, pas de code à copier — sa stack est en retard sur les versions cibles.
+
+| Élément | Valeur constatée (baseline) | Cible du projet |
+|---|---|---|
+| Stack | Expo SDK 54 (`expo ~54.0.33`), React Native 0.81.5, React 19.1.0 | Expo SDK 58 (RN 0.88) ou RN 0.89.1 |
+| Moteur JS | Hermes, `newArchEnabled=true`, `edgeToEdgeEnabled=true` | identique |
+| Android | `minSdk 24`, `compileSdk`/`targetSdk 36`, `buildToolsVersion 36.0.0`, `kotlinVersion 2.1.20` | `minSdk 26`, SDK 37, build-tools 37.0.0 |
+| NDK / JDK | `ndkVersion 27.1.12297006`, JDK 17 (Zulu 17.0.13), Node 24.16 | identique |
+| ffmpeg | `ffmpeg-kit-react-native` 6.0.2 + AAR local `ffmpeg-kit-full-gpl.aar` (59,6 Mo) | `ffmpeg-kit-extended` 1.0.3 + bundle Maven LGPL 0.10.5 |
+| Port Metro | `run.js` lance Android sur `8082` | identique |
+| Émulateur | `emulator-5554`, arm64-v8a, API 34; AVD `Pixel_3a_API_34`, `Pixel_7a_API_34` | AVD API 37 à créer |
+| SDK local | `~/Library/Android/sdk` : build-tools 36.0.0, ndk 26.1/27.0/27.1, platforms 23→36, system-images 34/35 | ajouter platform 37 + image système 37 + cmdline-tools |
+
+Points de vigilance repris de ce projet :
+
+- L'ancien AAR ffmpeg est un binaire local de ~60 Mo : si le repli est utilisé, le committer ou le télécharger au build, jamais les deux à moitié.
+- `usesCleartextTraffic` est piloté par une variable Gradle : sur notre app, l'autoriser seulement pour le loopback de dev.
+- `ffmpeg-kit-react-native` 6.0.2 reste compatible RN 0.81 mais n'aura plus de correctif : c'est un repli, pas la cible.
+- `yt-dlp-android` embarque yt-dlp dans l'AAR : pas de mise à jour à chaud, il faut bumper la dépendance pour suivre YouTube.
