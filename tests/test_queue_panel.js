@@ -99,7 +99,7 @@ async function waitFor(predicate, label) {
     makeEntry(1, { status: 'downloading', progress: { percent: 37 }, title: 'Beta', uploader: 'Chaîne B' }),
     makeEntry(2, { src: 'sc', duration: 0, thumbnailUrl: '', title: 'Gamma', uploader: 'Chaîne C', cueAt: 0 }),
   ];
-  const calls = { get: 0, del: [], post: [], failReadbackAfterPost: false, failNextGet: false };
+  const calls = { get: 0, del: [], post: [], patch: [], failReadbackAfterPost: false, failNextGet: false };
   const { dom, win } = makeDom();
   const playedItems = [];
 
@@ -120,6 +120,20 @@ async function waitFor(predicate, label) {
         calls.failNextGet = true;
       }
       return Promise.resolve({ ok: true, status: 201, json: () => Promise.resolve({ ok: true, added: body.items.length, count: entries.length }) });
+    }
+    if (method === 'PATCH') {
+      const urlStr = String(url);
+      const index = Number(urlStr.split('/').pop());
+      const body = JSON.parse(String(options.body || '{}'));
+      calls.patch.push({ index, included: body.included });
+      if (!entries[index]) {
+        return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({ ok: false, error: 'Index hors de la file.' }) });
+      }
+      entries[index] = Object.assign({}, entries[index], { included: body.included !== false });
+      return Promise.resolve({
+        ok: true, status: 200,
+        json: () => Promise.resolve({ ok: true, index, included: entries[index].included, count: entries.length }),
+      });
     }
     if (method === 'DELETE') {
       const urlStr = String(url);
@@ -216,6 +230,41 @@ async function waitFor(predicate, label) {
   await waitFor(() => playedItems.length === 1, 'clic play transmis à l’application');
   ok(playedItems[0].title === 'Alpha' && win.QueuePanel.count() === 3,
     'la piste joue via callback et reste dans la playlist');
+
+  // --- Inclusion dans la lecture : case à cocher ------------------------
+  const boxes = win.document.querySelectorAll('.queue-include');
+  ok(boxes.length === 3, 'une case à cocher par ligne');
+  ok(boxes[0].checked && boxes[1].checked && boxes[2].checked, 'cases cochées par défaut');
+  ok(boxes[0].getAttribute('title') === 'tooltips.playlist.includeEntry', 'case accessible (libellé i18n)');
+  ok(boxes[0].getAttribute('aria-label') === 'tooltips.playlist.includeEntryAria', 'case nommée pour les lecteurs d’écran');
+
+  boxes[1].click(); // décoche
+  await waitFor(() => calls.patch.length === 1, 'décochage enregistré côté serveur');
+  ok(calls.patch[0].index === 1 && calls.patch[0].included === false, 'PATCH /api/queue/1 {included:false}');
+  ok(rows[1].classList.contains('is-excluded'), 'la ligne décochée est atténuée');
+  ok(win.document.querySelectorAll('.queue-row').length === 3, 'la ligne décochée reste dans la playlist');
+
+  boxes[1].click(); // recoche
+  await waitFor(() => calls.patch.length === 2, 'recochage enregistré');
+  ok(calls.patch[1].included === true && !rows[1].classList.contains('is-excluded'),
+    'recochage : la ligne retrouve son aspect');
+
+  // Une tête de playlist décochée n'est pas proposée à la lecture.
+  boxes[0].click();
+  await waitFor(() => calls.patch.length === 3, 'décochage de la tête enregistré');
+  ok(win.QueuePanel.top() && win.QueuePanel.top().title === 'Beta', 'top() saute les entrées décochées');
+  boxes[0].click();
+  await waitFor(() => calls.patch.length === 4, 'tête recochée');
+
+  // Tout décoché : le bouton du mix est inactif, puis réactivé.
+  const patchesBeforeAll = calls.patch.length;
+  [...win.document.querySelectorAll('.queue-include')].forEach((box) => { if (box.checked) box.click(); });
+  await waitFor(() => calls.patch.length === patchesBeforeAll + 3, 'les trois décochages sont enregistrés');
+  ok(mixToggle.disabled === true, '▶ Lancer le mix désactivé quand aucun morceau n’est coché');
+  ok(win.QueuePanel.top() === null, 'aucune tête de playlist quand tout est décoché');
+  [...win.document.querySelectorAll('.queue-include')].forEach((box) => { if (!box.checked) box.click(); });
+  await waitFor(() => mixToggle.disabled === false, 'bouton du mix réactivé après recochage');
+  await waitFor(() => calls.patch.length === patchesBeforeAll + 6, 'recochages enregistrés');
 
   // --- Morceau chargé sur une voie : ligne surlignée --------------------
   win.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'vid00000000' });

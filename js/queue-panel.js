@@ -151,7 +151,8 @@
       var item = items[i];
       parts.push(item.index + ':' + item.id + ':' + item.src + ':' + item.status + ':'
         + (item.progress && item.progress.percent) + ':' + item.ready + ':'
-        + item.cueAt + ':' + item.cueEndAt + ':' + item.title);
+        + item.cueAt + ':' + item.cueEndAt + ':' + item.title + ':'
+        + (item.included === false ? 0 : 1));
     }
     return parts.join('|');
   }
@@ -176,7 +177,7 @@
       return Object.assign({
         addedAt: Date.now(), src: 'yt', path: '', url: '', size: 0,
         title: '', uploader: '', duration: 0, thumbnailUrl: '', cueAt: 0,
-        cueEndAt: 0, cached: false, status: 'queued', ready: false,
+        cueEndAt: 0, included: true, cached: false, status: 'queued', ready: false,
         resolved: true, progress: null, file: '',
       }, item, { index: index });
     });
@@ -350,6 +351,22 @@
     var row = el('div', 'queue-row');
     row.dataset.index = String(item.index);
     row.dataset.position = String(position);
+    if (item.included === false) row.classList.add('is-excluded');
+
+    // Inclusion dans la lecture de la playlist : cochée par défaut. La ligne
+    // reste dans la liste ; seuls le mix et la tête de playlist l'ignorent.
+    var include = document.createElement('input');
+    include.type = 'checkbox';
+    include.className = 'queue-include';
+    include.checked = item.included !== false;
+    include.dataset.position = String(position);
+    if (window.I18n) {
+      window.I18n.bindAttribute(include, 'title', 'tooltips.playlist.includeEntry');
+      window.I18n.bindAttribute(include, 'aria-label', item.title
+        ? 'tooltips.playlist.includeEntryAria'
+        : 'tooltips.playlist.includeEntry', item.title ? { track: item.title } : undefined);
+    }
+    row.appendChild(include);
 
     row.appendChild(el('span', 'queue-index', String(position + 1)));
 
@@ -455,6 +472,12 @@
 
   function mix() { return window.PlaylistMix; }
 
+  // Position dans la playlist complète de la piste jouée par le mix (repli sur
+  // l'index du mix quand le module ne fournit pas `position`).
+  function currentPosition(st) {
+    return Number.isInteger(st.position) ? st.position : st.index;
+  }
+
   // État du mix : un seul bouton marche/arrêt (aria-pressed), deux classes sur
   // les lignes concernées, une ligne de texte. Aucun bouton par ligne.
   function renderMixUi() {
@@ -473,7 +496,7 @@
         window.I18n.bindAttribute(els.mixToggle, 'aria-label', mixTooltipKey);
         window.I18n.bindAttribute(els.mixToggle, 'title', mixTooltipKey);
       }
-      els.mixToggle.disabled = !running && !state.items.length;
+      els.mixToggle.disabled = !running && !includedCount();
     }
     // Uniquement quand des MP3 de la liste ne sont pas résolubles : bouton
     // d'association d'un dossier, à un clic, sans toucher à la playlist.
@@ -492,8 +515,10 @@
     var rows = els.body ? els.body.querySelectorAll('.queue-row') : [];
     for (var i = 0; i < rows.length; i++) {
       var pos = Number(rows[i].dataset.position);
-      rows[i].classList.toggle('is-mixing', running && pos === st.index);
-      rows[i].classList.toggle('is-next', running && pos === st.index + 1);
+      // `position` / `nextPosition` = position dans la playlist complète ;
+      // `index` compte les seules entrées cochées.
+      rows[i].classList.toggle('is-mixing', running && pos === currentPosition(st));
+      rows[i].classList.toggle('is-next', running && pos === st.nextPosition);
     }
     // Mix arrêté : c'est le morceau chargé sur une voie qui est surligné.
     applyNowPlaying();
@@ -548,8 +573,69 @@
       });
   }
 
-  // Tête de playlist : jouée par le bouton de tête de chaque voie.
-  function top() { return state.items.length ? state.items[0] : null; }
+  // Tête de playlist : jouée par le bouton de tête de chaque voie. Une entrée
+  // décochée n'est pas « la suivante » : on ne la propose pas.
+  function top() {
+    for (var i = 0; i < state.items.length; i++) {
+      if (state.items[i].included !== false) return state.items[i];
+    }
+    return null;
+  }
+
+  // ===== Inclusion dans la lecture (case à cocher) =======================
+
+  function includedCount() {
+    return state.items.filter(function (item) { return item.included !== false; }).length;
+  }
+
+  // La case est déjà à sa nouvelle valeur dans le DOM : on ne repeint que la
+  // teinte de la ligne, sans reconstruire la liste (1 274 entrées intouchées).
+  function paintIncluded(position, value) {
+    if (!els.body) return;
+    var row = els.body.querySelector('.queue-row[data-position="' + position + '"]');
+    if (!row) return;
+    row.classList.toggle('is-excluded', !value);
+    var box = row.querySelector('.queue-include');
+    if (box && box.checked !== value) box.checked = value;
+  }
+
+  // Cocher/décocher : état local immédiat, puis enregistrement serveur. Un
+  // échec remet la case et la ligne dans leur état précédent — jamais de
+  // playlist silencieusement différente de ce qui est affiché.
+  function setIncludedAt(position, value) {
+    var item = state.items[position];
+    if (!item) return Promise.resolve(false);
+    var previous = item.included !== false;
+    var next = !!value;
+    item.included = next;
+    paintIncluded(position, next);
+    renderMixUi();
+    if (state.ephemeral || !available()) return Promise.resolve(true);
+    return api().fetch('/api/queue/' + encodeURIComponent(Number(item.index)), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ included: next }),
+    })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return true;
+      })
+      .catch(function (err) {
+        item.included = previous;
+        paintIncluded(position, previous);
+        renderMixUi();
+        if (window.console) console.warn('queue-panel: inclusion non enregistrée — ' + (err && err.message ? err.message : err));
+        return false;
+      });
+  }
+
+  function onBodyChange(event) {
+    var target = event.target;
+    if (!target || !target.classList || !target.classList.contains('queue-include')) return;
+    var position = Number(target.dataset.position);
+    if (!Number.isInteger(position) || position < 0) return;
+    setIncludedAt(position, target.checked);
+  }
 
   function take(index) { return removeAt(index); }
 
@@ -573,6 +659,7 @@
       thumbnailUrl: item.thumbnailUrl || '',
       cueAt: Number(item.cueAt) || 0,
       cueEndAt: Number(item.cueEndAt) || 0,
+      included: item.included !== false,
     };
   }
 
@@ -674,6 +761,8 @@
       thumbnailUrl: typeof row.thumbnailUrl === 'string' ? row.thumbnailUrl : '',
       cueAt: Number(row.cueAt) || 0,
       cueEndAt: Number(row.cueEndAt) || 0,
+      // Une playlist v1/v2 sans ce champ reste entièrement incluse.
+      included: row.included !== false,
     };
   }
 
@@ -821,6 +910,7 @@
       thumbnailUrl: '',
       cueAt: 0,
       cueEndAt: 0,
+      included: true,
     };
   }
 
@@ -980,7 +1070,11 @@
       els.root.querySelectorAll('[data-close-modal="queue"]').forEach(function (node) {
         node.addEventListener('click', close);
       });
-      if (els.body) els.body.addEventListener('click', onBodyClick);
+      if (els.body) {
+        els.body.addEventListener('click', onBodyClick);
+        // Case d'inclusion : événement `change` (coche/décoche), pas `click`.
+        els.body.addEventListener('change', onBodyChange);
+      }
 
       // Champ de recherche : filtre d'affichage. Une requête non vide est
       // effacée par ✕ ou Échap sans fermer la popup.

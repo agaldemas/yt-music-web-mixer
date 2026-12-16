@@ -80,6 +80,18 @@ function ok(v, m) { if (!v) throw new Error(m); pass++; }
   const drivePath = store.add([{ src: 'local', path: 'C:/tmp/x.mp3' }]);
   ok(drivePath.added === 0, 'chemin avec lecteur Windows refusé');
 
+  // Inclusion dans la lecture (case à cocher) : cochée par défaut, modifiable
+  // par index, sans retirer la ligne ni décaler les suivantes.
+  ok(store.list()[0].included === true, 'entrée cochée par défaut');
+  ok(store.setIncluded(0, false).included === false && store.list()[0].included === false,
+    'entrée décochée sans être retirée');
+  ok(store.list().length === 61, 'la liste garde sa taille après décochage');
+  ok(store.setIncluded(0, true).included === true, 'entrée recochée');
+  ok(store.setIncluded(59, false).included === false, 'ligne SoundCloud décochée');
+  let badIncluded = null;
+  try { store.setIncluded(999, false); } catch (e) { badIncluded = e.code || e.status; }
+  ok(badIncluded === 'no-such-index', 'inclusion hors bornes rejetée');
+
   // Persistance : le fichier survit et se relit à l'identique.
   await new Promise((r) => setTimeout(r, 120));
   const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -92,6 +104,8 @@ function ok(v, m) { if (!v) throw new Error(m); pass++; }
   ok(reloaded.list()[59].src === 'sc', 'ordre conservé au rechargement');
   ok(reloaded.list()[59].cueAt === 37, 'cue conservé au rechargement');
   ok(reloaded.list()[59].cueEndAt === 90, 'cue de fin conservé au rechargement');
+  ok(reloaded.list()[59].included === false, 'décochage conservé au rechargement');
+  ok(reloaded.list()[58].included === true, 'les autres entrées restent cochées');
 
   // Vidage complet.
   const cleared = reloaded.clear();

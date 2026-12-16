@@ -1309,6 +1309,7 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 54 | 34 | Fiche technique du flux dans le popup « ! » du bandeau titre : MP3 en cache décrit par `js/audio-info.js` (module dual) via `GET /api/audio-info/:id`, sous la description | 🟢 Interface / 🖧 Back-end | ✅ |
 | 55 | 35 | Fixtures audio réelles versionnées dans `tests/samples/` (MP3 + WAV) et `test_identify_samples.js` : identification rejouable sans volume externe, WAV identifié de bout en bout, `SKIP` si fixture absente | 🟢 Tests | ✅ |
 | 56 | 36 | Édition complète des métadonnées après identification : champs toujours éditables, tags réécrits, pochette remplaçable, nouveau nom + suppression de l'ancien fichier | 🟢 Interface / 🖧 ID3 | ✅ |
+| 57 | 37 | Case d'inclusion par entrée de playlist (cochée par défaut) : entrée conservée mais ignorée par le mix et par la tête de playlist | 🟢 Interface + champ serveur | ✅ |
 
 ---
 
@@ -2220,6 +2221,93 @@ une, écrit le MP3 sous le nouveau nom puis supprime l'ancien, et met la playlis
 - [x] `npm test` 47/47, `npm run check:syntax` 122/122, `npm run i18n:check` OK.
 - [x] Non-vacuité vérifiée : sabotage volontaire d'une assertion du cas symlink (`'Jazz'` → `'Rock!'`),
       test rouge puis restauré — la branche s'exécute vraiment et compare le tag réellement écrit.
+
+---
+
+## 37. Inclusion d'une entrée dans la lecture de la playlist
+
+**Demande.** « Pour chaque élément de la playlist dans la fenêtre dédiée, je voudrais une case à cocher, à
+gauche, initialement cochée, pour indiquer l'inclusion dans la playlist ; l'utilisateur peut
+décocher/cocher la case du morceau, pour ne pas le prendre en compte dans la lecture de la playlist. »
+
+**Comportement.** Chaque ligne de la popup `♫ Playlist` commence par une case à cocher, cochée par
+défaut. Décochée, l'entrée **reste dans la playlist** (ordre, index, export JSON et compteur inchangés)
+mais n'est plus lue : `▶ Lancer le mix` l'ignore, et la tête de playlist des decks passe à l'entrée cochée
+suivante. Le choix est enregistré côté serveur, donc il survit au rechargement et se retrouve dans le
+JSON exporté.
+
+### 37.1 Serveur (`server/queue-store.js`, `server/routes/queue.js`)
+
+- [x] Champ `included` (booléen) sur chaque entrée, **cochée par défaut** : `pickFields()` fait
+      `row.included !== false`, donc les fichiers `cache/queue.json` écrits avant ce champ restent
+      entièrement inclus (aucune migration).
+- [x] `setIncluded(index, included)` dans le store : même validation d'index que `removeAt()` (404
+      `no-such-index`), écriture atomique sérialisée, aucun décalage d'index.
+- [x] `PATCH /api/queue/:index` avec `{ included: boolean }` → `200 {index, included, count}` ;
+      `400` si l'index est invalide ou si `included` n'est pas un booléen, `404` hors bornes,
+      `403` sans `X-Local-Token`. La route est déclarée après `PATCH /api/queue/local-path` pour que
+      ce dernier continue de gagner.
+- [x] `describe()` renvoie `included`, et `normalizeItem()` l'accepte à l'ajout : une playlist importée
+      conserve ses cases décochées.
+- [x] Aucune route nouvelle au-delà de ce PATCH : le champ suit la ligne, la ligne ne bouge pas.
+
+### 37.2 Interface (`js/queue-panel.js`, `css/styles.css`, locales)
+
+- [x] `buildRow()` insère `<input type="checkbox" class="queue-include">` **en première colonne**,
+      `checked` selon `item.included`, avec `title`/`aria-label` localisés (`tooltips.playlist.includeEntry`,
+      `includeEntryAria`).
+- [x] Bascule sur l'événement `change` (délégation sur `#queue-body`) : état local immédiat, puis
+      `PATCH`. Un échec remet la case et la ligne dans leur état précédent (jamais de playlist
+      silencieusement différente de l'affichage).
+- [x] Aucun re-rendu complet au clic : `paintIncluded()` ne touche que la ligne concernée
+      (classe `is-excluded`, textes à 45 % d'opacité). Une playlist de 1 270 entrées n'est pas reconstruite.
+- [x] `signatureOf()` inclut `included` : un changement fait dans une autre fenêtre rafraîchit la liste
+      au polling de 3 s.
+- [x] `top()` saute les entrées décochées ; le bouton `▶ Lancer le mix` est désactivé quand plus aucune
+      entrée n'est cochée.
+- [x] JSON : `included` ajouté à `exportRow()` / `normalizeImportRow()` (défaut `true`), donc le
+      round-trip `⬇ Save` → `⬆ Load` conserve les cases. `version` reste 2 (champ optionnel).
+- [x] CSS : une colonne de 18 px en tête de grille (mobile comprise, les colonnes suivantes décalées),
+      `.queue-include` (accent-color bleu) et `.queue-row.is-excluded` (titres, vignette, durée et cue
+      atténués).
+
+### 37.3 Mix (`js/playlist-mix.js`)
+
+- [x] `start()` ne garde que les entrées cochées et mémorise leur **position dans la playlist complète**
+      (`state.positions`), sinon le surlignage des lignes désignerait la mauvaise piste.
+- [x] `status()` expose `position` et `nextPosition` (positions complètes) en plus de `index` (rang dans
+      les entrées cochées, qui reste la base du compteur `Mix i/n`).
+- [x] Tout décoché : `start()` ne démarre pas et publie un message d'aide
+      (« Tous les morceaux sont décochés… »).
+- [x] `resumeFrom()` (▶ manuel sur une ligne) joue l'entrée cliquée **même décochée**, puis reprend
+      l'enchaînement sur les entrées cochées qui la suivent.
+
+### 37.4 Écueils
+
+- ⚠️ **Le décochage n'est pas une suppression** : ne jamais retirer la ligne (sinon l'ordre de la setlist
+  et les index de suppression changent sous le curseur de l'utilisateur).
+- ⚠️ **Deux index différents** : `index` = rang dans la liste affichée (utilisé par ▶ et 🗑), position =
+  rang dans les entrées cochées du mix. Confondre les deux décale le surlignage dès la première entrée
+  décochée.
+- ⚠️ **`row.included !== false` partout**, jamais `row.included === true` : un champ absent doit valoir
+  « cochée » (fichiers de playlist et JSON antérieurs).
+
+### 37.5 Validation
+
+- [x] `tests/test_queue_playlist.js` : cochée par défaut, `setIncluded()` ne retire ni ne décale la
+      ligne, index hors bornes → `no-such-index`, décochage relu après redémarrage, les autres entrées
+      restent cochées.
+- [x] `tests/test_queue_panel.js` : une case par ligne, cochée par défaut, libellés i18n, décoche →
+      `PATCH /api/queue/1 {included:false}` + ligne atténuée + entrée toujours présente, recoche,
+      `top()` saute une tête décochée, `▶ Lancer le mix` désactivé quand tout est décoché puis réactivé.
+- [x] `tests/test_playlist_mix.js` : entrée décochée jamais préchargée, `total` = nombre d'entrées
+      cochées, `position`/`nextPosition` corrects, enchaînement qui saute la décochée, refus explicite
+      quand tout est décoché.
+- [x] `npm run check:syntax` 122/122, `npm test` 47/47, `npm run i18n:check` OK.
+- [x] Vérifié sur un serveur de test (port 5410, `cache/queue.json` sauvegardé puis restauré, serveur
+      arrêté ensuite) : `PATCH /api/queue/1270 {included:false}` → `200 {included:false}`, relecture
+      `included:false` à l'index 1270, champ écrit dans `cache/queue.json`, `404` hors bornes, `400`
+      sans `included`, `403` sans jeton.
 
 ---
 

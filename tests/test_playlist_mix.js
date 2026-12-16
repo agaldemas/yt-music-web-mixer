@@ -387,6 +387,37 @@ function ytEntry(id, extra) {
       'enchaînement réalisé dès que la suivante est prête');
   }
 
+  // --- Entrées décochées : ignorées par le mix ---------------------------
+  {
+    const order = [
+      ytEntry('DDDDDDDDDDA'),
+      ytEntry('EEEEEEEEEEB', { included: false }),
+      ytEntry('FFFFFFFFFFC'),
+    ];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t.Mix.setFadeSec(1);
+    const st = await t.Mix.start();
+    ok(st && st.total === 2, 'les entrées décochées ne comptent pas dans le mix');
+    ok(st.position === 0, 'position de la piste en cours dans la playlist complète');
+    ok(!t.calls.cue.some((c) => c.id === 'EEEEEEEEEEB'), 'une entrée décochée n’est jamais préchargée');
+    t.players.A.cur = 199.5;
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.Mix.status().index === 1 && t.Mix.status().position === 2,
+      'l’enchaînement saute la décochée et joue la suivante cochée');
+    ok(t.Mix.status().nextPosition === null, 'plus de suivante après la dernière cochée');
+  }
+
+  // --- Tout décoché : refus explicite, aucun démarrage --------------------
+  {
+    const t = setup([ytEntry('GGGGGGGGGGA', { included: false })]);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    const st = await t.Mix.start();
+    ok(st === null && t.Mix.isRunning() === false, 'aucun démarrage quand tout est décoché');
+    ok(/décoch/i.test(t.Mix.status().hint || ''), 'message d’aide quand tous les morceaux sont décochés');
+  }
+
   if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }
   console.log('Mix de playlist : toutes les assertions passent.');
 })().catch((err) => { console.error(err); process.exit(1); });

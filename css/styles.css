@@ -2344,13 +2344,29 @@ body.mode-iframe .deck-scratch { display: none; }
 .queue-list { display: flex; flex-direction: column; }
 .queue-row {
   display: grid;
-  grid-template-columns: 26px 96px minmax(0, 1fr) 54px 92px 72px 36px 36px 36px;
+  grid-template-columns: 18px 26px 96px minmax(0, 1fr) 54px 92px 72px 36px 36px 36px;
   align-items: center;
   gap: 10px;
   padding: 7px 4px;
   border-bottom: 1px solid #232733;
 }
 .queue-row:last-child { border-bottom: 0; }
+/* Case d'inclusion dans la lecture : cochée par défaut, décochée = ligne
+   conservée mais ignorée par le mix automatique. */
+.queue-include {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: #3b82f6;
+  cursor: pointer;
+}
+.queue-row.is-excluded .queue-title,
+.queue-row.is-excluded .queue-artist,
+.queue-row.is-excluded .queue-thumb,
+.queue-row.is-excluded .queue-duration,
+.queue-row.is-excluded .queue-cue {
+  opacity: 0.45;
+}
 .queue-index {
   color: #6b7280;
   font-size: 0.75rem;
@@ -2467,20 +2483,20 @@ body.mode-iframe .deck-scratch { display: none; }
 
 @media (max-width: 720px) {
   .queue-row {
-    grid-template-columns: 20px 64px minmax(0, 1fr) 32px 32px 32px;
+    grid-template-columns: 18px 20px 64px minmax(0, 1fr) 32px 32px 32px;
     align-items: start;
   }
   .queue-thumb, .queue-thumb-wrap { width: 64px; }
   .queue-thumb { height: 36px; }
-  .queue-index, .queue-thumb-wrap { grid-row: 1 / span 3; }
+  .queue-include, .queue-index, .queue-thumb-wrap { grid-row: 1 / span 3; }
   .queue-main { grid-row: 1; }
   .queue-duration, .queue-cue, .queue-status {
-    grid-column: 3;
+    grid-column: 4;
     text-align: left;
   }
-  .queue-identify { grid-column: 4; grid-row: 1 / span 3; }
-  .queue-play { grid-column: 5; grid-row: 1 / span 3; }
-  .queue-del { grid-column: 6; grid-row: 1 / span 3; }
+  .queue-identify { grid-column: 5; grid-row: 1 / span 3; }
+  .queue-play { grid-column: 6; grid-row: 1 / span 3; }
+  .queue-del { grid-column: 7; grid-row: 1 / span 3; }
 }
 
 /* Bandeau « prêt au cue » (réutilise .deck-error) */

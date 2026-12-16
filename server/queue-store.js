@@ -68,6 +68,9 @@ function pickFields(row) {
     // Absente des anciens fichiers : 0:00, jamais une ligne cassée.
     cueAt: Number.isFinite(Number(row.cueAt)) && Number(row.cueAt) >= 0 ? Number(row.cueAt) : 0,
     cueEndAt: Number.isFinite(Number(row.cueEndAt)) && Number(row.cueEndAt) > 0 ? Number(row.cueEndAt) : 0,
+    // Inclusion dans la lecture de la playlist : cochée par défaut, y compris
+    // pour les fichiers écrits avant ce champ.
+    included: row.included !== false,
   };
 }
 
@@ -145,6 +148,21 @@ function createQueueStore(options) {
     return { added: added.length, skipped, items: added, count: entries.length };
   }
 
+  // Cocher/décocher une entrée : elle reste dans la playlist mais n'est plus
+  // lue par le mix automatique. L'index est la position affichée.
+  function setIncluded(index, included) {
+    load();
+    if (!Number.isInteger(index) || index < 0 || index >= entries.length) {
+      const err = new Error('Index hors de la file.');
+      err.status = 404;
+      err.code = 'no-such-index';
+      throw err;
+    }
+    entries[index].included = included !== false;
+    void persist();
+    return { index, included: entries[index].included, count: entries.length };
+  }
+
   function removeAt(index) {
     load();
     if (!Number.isInteger(index) || index < 0 || index >= entries.length) {
@@ -186,7 +204,7 @@ function createQueueStore(options) {
     return { removed: count, count: 0 };
   }
 
-  return { list, add, removeAt, renameLocalPath, clear, find, path: file };
+  return { list, add, removeAt, setIncluded, renameLocalPath, clear, find, path: file };
 }
 
 module.exports = { createQueueStore, MAX_ENTRIES };

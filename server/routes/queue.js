@@ -46,6 +46,8 @@ function normalizeItem(raw) {
     cueAt: Number.isFinite(Number(raw.cueAt)) && Number(raw.cueAt) >= 0 ? Number(raw.cueAt) : 0,
     // Fin programmée de l'extrait (0 = jusqu'à la fin du morceau).
     cueEndAt: Number.isFinite(Number(raw.cueEndAt)) && Number(raw.cueEndAt) > 0 ? Number(raw.cueEndAt) : 0,
+    // Inclusion dans la lecture de la playlist (case à cocher) : cochée par défaut.
+    included: raw.included !== false,
   };
   // MP3 d'un dossier : l'identité est le chemin relatif, validé par le store.
   if (src === 'local') {
@@ -96,6 +98,8 @@ function describe(entry) {
     size: entry.size || 0,
     cueAt: Number(entry.cueAt) || 0,
     cueEndAt: Number(entry.cueEndAt) || 0,
+    // Cochée par défaut : une entrée ajoutée avant ce champ reste inclue.
+    included: entry.included !== false,
     thumbnailUrl: meta.thumbnailUrl || entry.thumbnailUrl
       || (entry.src === 'yt' ? 'https://i.ytimg.com/vi/' + entry.id + '/hqdefault.jpg' : ''),
     views: Number(meta.views) || 0,
@@ -180,6 +184,25 @@ module.exports = function register(app, ctx) {
       res.json(Object.assign({ ok: true }, result));
     } catch (error) {
       res.status(400).json({ ok: false, error: error.message || 'Chemin local invalide.' });
+    }
+  });
+
+  // --- PATCH /api/queue/:index ---
+  // Cocher/décocher une entrée : elle reste dans la playlist mais n'est plus
+  // lue par `▶ Lancer le mix`. Aucun retrait, aucun décalage d'index.
+  app.patch('/api/queue/:index', express.json({ limit: '2kb' }), (req, res) => {
+    const index = Number(req.params.index);
+    if (!Number.isInteger(index) || index < 0) {
+      return res.status(400).json({ ok: false, error: 'Index invalide : entier positif attendu.' });
+    }
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    if (typeof body.included !== 'boolean') {
+      return res.status(400).json({ ok: false, error: 'Champ « included » booléen attendu.' });
+    }
+    try {
+      res.json(Object.assign({ ok: true }, store.setIncluded(index, body.included)));
+    } catch (err) {
+      res.status(err.status || 400).json({ ok: false, error: err.message, code: err.code || 'invalid' });
     }
   });
 

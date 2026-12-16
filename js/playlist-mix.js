@@ -27,6 +27,9 @@
   var state = {
     running: false,
     order: [],
+    // Position dans la playlist complète, parallèle à `order` : le mix ne joue
+    // que les entrées cochées, l'UI surligne des lignes par leur position.
+    positions: [],
     idx: -1,
     deck: 'A',
     fadeSec: 4,
@@ -89,6 +92,20 @@
     return entry.title || entry.path || entry.id || '';
   }
 
+  // Une entrée décochée dans la popup reste dans la playlist mais n'est pas
+  // lue par le mix.
+  function includedOf(rows) {
+    return (rows || []).filter(function (row) { return row && row.included !== false; });
+  }
+
+  function positionOf(rows, entry) {
+    var key = entryKey(entry);
+    for (var i = 0; i < rows.length; i++) {
+      if (entryKey(rows[i]) === key) return i;
+    }
+    return -1;
+  }
+
   function endOf(entry, deck) {
     if (!entry) return 0;
     var cueAt = Math.max(0, Number(entry.cueAt) || 0);
@@ -123,6 +140,10 @@
       fadeSec: state.fadeSec,
       title: titleOf(state.order[state.idx]),
       next: titleOf(state.order[state.idx + 1]),
+      // Positions dans la playlist complète (les entrées décochées ne sont pas
+      // dans `order`, donc `index` et `position` diffèrent).
+      position: Number.isInteger(state.positions[state.idx]) ? state.positions[state.idx] : state.idx,
+      nextPosition: Number.isInteger(state.positions[state.idx + 1]) ? state.positions[state.idx + 1] : null,
       // MP3 locaux sans source utilisable : la ligne d'état le dit.
       folderMissing: !!(localCount && !(FL && typeof FL.hasFolder === 'function' && FL.hasFolder())
         && !(window.MusicLibrary && typeof window.MusicLibrary.available === 'function' && window.MusicLibrary.available())),
@@ -384,8 +405,22 @@
   function start() {
     if (state.running) return Promise.resolve(status());
     var QP = window.QueuePanel;
-    var order = QP && typeof QP.items === 'function' ? QP.items() : [];
-    if (!order.length) return Promise.resolve(null);
+    var all = QP && typeof QP.items === 'function' ? QP.items() : [];
+    // Seules les entrées cochées sont jouées ; `positions` garde leur place
+    // dans la playlist affichée (surlignage des lignes).
+    var order = [];
+    var positions = [];
+    all.forEach(function (row, position) {
+      if (!row || row.included === false) return;
+      order.push(row);
+      positions.push(position);
+    });
+    if (!all.length) return Promise.resolve(null);
+    if (!order.length) {
+      state.hint = 'Tous les morceaux sont décochés : cochez au moins une entrée pour lancer le mix.';
+      notify();
+      return Promise.resolve(null);
+    }
 
     var mode = window.state && window.state.resolvedMode;
     var ready = mode === 'piped'
@@ -414,6 +449,7 @@
       var ok = results[0];
       if (!ok) return null;
       state.order = order.slice();
+      state.positions = positions.slice();
       state.idx = -1;
       state.deck = 'A';
       state.fading = false;
@@ -536,8 +572,22 @@
     }
     if (index < 0) return Promise.resolve(null);
 
-    state.order = order.map(function (row) { return Object.assign({}, row); });
-    state.idx = index;
+    // Reprise : l'entrée cliquée est jouée même si elle est décochée, puis
+    // l'enchaînement reprend sur les entrées cochées qui la suivent.
+    var rows = [];
+    var positions = [];
+    order.forEach(function (row, position) {
+      if (!row) return;
+      if (row.included === false && position !== index) return;
+      rows.push(Object.assign({}, row));
+      positions.push(position);
+    });
+    var resumeIndex = positions.indexOf(index);
+    if (resumeIndex < 0) return Promise.resolve(null);
+
+    state.order = rows;
+    state.positions = positions;
+    state.idx = resumeIndex;
     state.deck = deck;
     state.fading = false;
     state.hint = '';
@@ -550,7 +600,7 @@
     if (state.timer) { window.clearInterval(state.timer); state.timer = null; }
     state.expected = { A: null, B: null };
     state.ready = { A: false, B: false };
-    state.expected[deck] = entryKey(state.order[index]);
+    state.expected[deck] = entryKey(state.order[resumeIndex]);
     state.ready[deck] = true;
     if (window.state && window.state.stopAt) window.state.stopAt = { A: null, B: null };
     state.running = true;
@@ -558,7 +608,7 @@
     state.timer = window.setInterval(tick, timing.tickMs);
     notify();
 
-    var nextIndex = index + 1;
+    var nextIndex = resumeIndex + 1;
     if (nextIndex < state.order.length) {
       loadEntry(nextIndex, OTHER[deck]).then(function () {
         if (generation === state.gen && state.running) notify();

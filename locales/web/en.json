@@ -38,6 +38,8 @@
       "identifyLocalAria": "Identify local MP3 “{{track}}” in the playlist",
       "removeEntry": "Remove from the playlist",
       "removeEntryAria": "Remove “{{track}}” from the playlist",
+      "includeEntry": "Include in playlist playback (the mix skips unchecked entries)",
+      "includeEntryAria": "Include “{{track}}” in playlist playback",
       "mixStop": "Stop automatic playlist playback",
       "searchClear": "Clear the search"
     },
