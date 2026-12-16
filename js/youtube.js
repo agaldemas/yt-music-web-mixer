@@ -106,6 +106,10 @@
         try { return this._yt.getVideoData(); } catch (_) { return null; }
       },
       getPlayerState: function () { return this._ready ? this._yt.getPlayerState() : -1; },
+      getVolume: function () {
+        if (!this._ready || typeof this._yt.getVolume !== 'function') return 100;
+        try { return this._yt.getVolume(); } catch (_) { return 100; }
+      },
       dispose: function () {
         if (this._disposed) return;
         this._disposed = true;
