@@ -187,6 +187,23 @@ function main() {
     assert('embed non coupé', env.player.muted === false);
   }
 
+  console.log('\n=== Test 8 : état de lecture exposé au natif ===');
+  {
+    const env = makeEnv({ mode: 'iframe', playing: false });
+    assert('aucune lecture quand tout est à l\'arrêt',
+      global.window.MobileBackgroundAudio.isPlaying() === false);
+    env.setPlaying(true);
+    assert('embed seul (iframe) → lecture signalée au natif',
+      global.window.MobileBackgroundAudio.isPlaying() === true);
+    env.setHidden(true);
+    assert('lecture signalée aussi quand le relais tourne',
+      global.window.MobileBackgroundAudio.isPlaying() === true);
+    env.setHidden(false);
+    env.setPlaying(false);
+    assert('tout arrêté : plus de lecture signalée',
+      global.window.MobileBackgroundAudio.isPlaying() === false);
+  }
+
   console.log(`\nBackground audio (Android) : ${pass} vérifications passées, ${fail} échec(s).`);
   process.exit(fail === 0 ? 0 : 1);
 }

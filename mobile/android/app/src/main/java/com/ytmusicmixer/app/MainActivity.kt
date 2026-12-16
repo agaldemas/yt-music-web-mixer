@@ -30,11 +30,11 @@ class MainActivity : ReactActivity() {
   }
 
   override fun onStop() {
-    // Keep the loopback server alive while audio outlives the activity: the web
-    // client keeps polling /api/progress and may load the next track.
-    if (!PlaybackService.isRunning) {
-      stopLocalServer()
-    }
+    // Never stop the loopback server here. The page becomes hidden at the same
+    // moment the activity stops, and the YouTube background relay starts
+    // streaming /api/audio at that instant: killing the server on that race cut
+    // the relay a few seconds in, once the already-buffered tail was consumed.
+    // The server is cheap; its lifetime is the activity's (see onDestroy).
     super.onStop()
   }
 

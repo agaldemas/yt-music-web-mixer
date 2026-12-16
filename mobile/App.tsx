@@ -116,6 +116,13 @@ true;
     for (var i = 0; i < media.length; i++) {
       if (!media[i].paused && !media[i].ended && media[i].currentTime > 0) return true;
     }
+    // Mode YouTube : le lecteur vit dans une iframe cross-origin, donc aucun
+    // <audio> de la page ne joue. Le relais sait, lui, si une voie produit du son.
+    if (window.MobileBackgroundAudio && typeof window.MobileBackgroundAudio.isPlaying === 'function') {
+      try {
+        if (window.MobileBackgroundAudio.isPlaying()) return true;
+      } catch (error) { /* module pas prêt */ }
+    }
     var icons = document.querySelectorAll('.dt-play .dt-icon, .dt-icon');
     for (var j = 0; j < icons.length; j++) {
       if ((icons[j].textContent || '').indexOf('\u23f8') !== -1) return true;
@@ -164,11 +171,11 @@ true;
     }
   }
 
-  function report() {
+  function report(force) {
     var playing = isPlaying();
     var title = playing ? deckTitle() : '';
     var key = playing + '|' + title;
-    if (key === lastKey) return;
+    if (key === lastKey && !force) return;
     lastKey = key;
     updateSession(playing, title);
     if (!window.ReactNativeWebView) return;
@@ -179,8 +186,16 @@ true;
     }));
   }
 
-  setInterval(report, 1000);
-  report();
+  // Le passage en arrière-plan est le moment critique : on signale l'état tout
+  // de suite (l'activité stoppe au même instant), puis une seconde plus tard au
+  // cas où le relais YouTube n'aurait démarré qu'entre-temps.
+  document.addEventListener('visibilitychange', function () {
+    report(true);
+    setTimeout(function () { report(true); }, 1200);
+  });
+
+  setInterval(function () { report(false); }, 1000);
+  report(false);
 })();
 true;
 `;

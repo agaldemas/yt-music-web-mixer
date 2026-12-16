@@ -40,7 +40,7 @@
     return s && s.players ? s.players[deck] : null;
   }
 
-  function isPlaying(player) {
+  function isPlayingInternal(player) {
     if (!player || typeof player.getPlayerState !== 'function') return false;
     try {
       return player.getPlayerState() === 1; // YT.PlayerState.PLAYING
@@ -114,7 +114,7 @@
   /** Silences the embed and starts the companion at the embed position. */
   function handOffDeck(deck) {
     var player = playerFor(deck);
-    if (!isPlaying(player) || !needsCompanion(deck)) return;
+    if (!isPlayingInternal(player) || !needsCompanion(deck)) return;
     var companion = prepareCompanion(deck);
     if (!companion) return;
 
@@ -213,7 +213,7 @@
     if (document.hidden) return;
     for (var i = 0; i < DECKS.length; i++) {
       var deck = DECKS[i];
-      if (!isPlaying(playerFor(deck)) || !needsCompanion(deck)) continue;
+      if (!isPlayingInternal(playerFor(deck)) || !needsCompanion(deck)) continue;
       prepareCompanion(deck);
     }
   }
@@ -226,7 +226,33 @@
   setInterval(prepareAhead, PREPARE_INTERVAL_MS);
   prepareAhead();
 
+  /**
+   * True while a deck is really producing sound — relaying through a companion,
+   * or an IFrame player reporting PLAYING. The native hook polls this so the
+   * foreground service starts even when no <audio> element of the page is
+   * playing (YouTube embeds live in a cross-origin frame).
+   */
+  function isPlaying() {
+    for (var i = 0; i < DECKS.length; i++) {
+      var companion = companions[DECKS[i]];
+      if (companion && companion.relaying && !companion.el.paused) return true;
+    }
+    for (var j = 0; j < DECKS.length; j++) {
+      if (isPlayingPlayer(playerFor(DECKS[j]))) return true;
+    }
+    return false;
+  }
+
+  function isPlayingPlayer(player) {
+    return !!player && isPlayingInternal(player);
+  }
+
   // Exposed for diagnostics (and the Android smoke test): driving the handoff
   // by hand is the only way to check it without leaving the app.
-  window.MobileBackgroundAudio = { handOff: handOff, handBack: handBack, companions: companions };
+  window.MobileBackgroundAudio = {
+    handOff: handOff,
+    handBack: handBack,
+    companions: companions,
+    isPlaying: isPlaying,
+  };
 })();

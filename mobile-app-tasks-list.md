@@ -63,7 +63,7 @@ Deux suites, exécutables séparément :
 
 Contraintes Android 17 (targetSdk 37) à intégrer dès la conception :
 
-- **Verrouillage portrait** : pour les apps ciblant 37, les contraintes d'orientation sont ignorées sur les grands écrans (sw ≥ 600 dp), sans possibilité de désactivation. Le portrait ne tient que sur téléphone ; tablette = layout adaptatif 2 colonnes, pas de lock.
+- **Verrouillage portrait (écarté)** : pour les apps ciblant 37, les contraintes d'orientation sont ignorées sur les grands écrans (sw ≥ 600 dp), sans possibilité de désactivation. L'app ne verrouille donc rien : `fullSensor` sur téléphone, et le layout adaptatif (2 colonnes … 1 colonne) porte la lisibilité à toutes les tailles.
 - **Audio en arrière-plan** : si la lecture continue app en arrière-plan, il faut un service de premier plan avec type d'usage actif (`mediaPlayback`).
 - **Mémoire** : limiter la taille du cache MP3 et surveiller la double lecture WebView + FFmpeg sur appareil modeste.
 
@@ -172,12 +172,14 @@ Socle de départ : projet React Native Android déjà fonctionnel sur cette mach
 
 ## 3. Orientation, shell et contraintes Android 17 [ ]
 
-- [x] `android:screenOrientation="portrait"` dans `AndroidManifest.xml` pour les téléphones.
-- [ ] Acter la limite Android 17 : ciblant l'API 37, le système ignore le lock sur les écrans sw ≥ 600 dp. Prévoir un layout adaptatif (2 colonnes) plutôt qu'un verrou sur tablette.
-- [ ] Vérifier que la rotation ne déclenche pas de changement de layout sur téléphone (lock actif dès le splash).
+- [x] `android:screenOrientation="fullSensor"` dans `AndroidManifest.xml` : l'app suit la rotation, plus aucun verrou d'orientation.
+- [x] Layout adaptatif plutôt qu'un verrou (l'API 37 ignore le lock au-delà de sw 600 dp) : `.decks` passe à deux colonnes dès qu'il y a de la largeur, une seule en portrait étroit.
+- [x] Paysage sur téléphone : en-tête compact, barre de mixage collante sur une ligne (crossfader + master visibles, groupe de synchronisation en fin de barre), decks A et B côte à côte. Vérifié en Chromium à 915×412, 844×390 et 667×375 : 2 colonnes, aucun débordement horizontal.
+- [ ] Vérifier la rotation sur appareil : elle ne doit pas interrompre la lecture (`configChanges` couvre déjà `orientation|screenSize`, donc pas de recréation d'activité).
 - [x] **Lecture en arrière-plan** (API 37) : `PlaybackService` (foreground service `mediaPlayback`) + wake lock + notification, démarré/arrêté par `PlaybackModule.kt` sur signal du hook JS (`{type:'playback'}`). `MainActivity.onStop()` ne coupe plus le serveur tant que le service tourne.
 - [x] **Mode DJ en arrière-plan** : fonctionne (le son sort d'un `<audio>` same-origin servi par le serveur embarqué).
-- [x] **Mode YouTube en arrière-plan** (16/12, à revalider sur téléphone) : l'embed coupe son audio quand la page devient `hidden`. `js/mobile-background-audio.js` prépare un `<audio>` relais `/api/audio/:id` (conversion demandée d'avance via `POST /api/prepare/:id`), bascule la voie dessus au changement d'écran et resynchronise l'embed au retour. Cause du premier échec : l'embed était coupé *avant* que le relais puisse jouer → silence pendant la conversion. Désormais l'embed n'est muté qu'une fois le relais réellement audible (`readyState >= 3`), sinon il garde le son. Vérifié sur émulateur : `src=/api/audio/FTQbiNvZqaY`, `readyState=4`, position qui avance (32,7 → 41,7 s), volume 90 %, retour embed seeké à 41,75 s + `unMute` + `playVideo`. Tests : `tests/test_mobile_background_audio.js` (22 vérifs, dont le cas « relais pas prêt »).
+- [x] **Mode YouTube en arrière-plan** (16/12) : l'embed coupe son audio quand la page devient `hidden`. `js/mobile-background-audio.js` prépare un `<audio>` relais `/api/audio/:id` (conversion demandée d'avance via `POST /api/prepare/:id`), bascule la voie dessus au changement d'écran et resynchronise l'embed au retour. L'embed n'est muté qu'une fois le relais audible (`readyState >= 3`).
+  Deux causes du « son qui continue quelques secondes puis s'arrête » (signalé sur téléphone) : (1) `MainActivity.onStop()` coupait le serveur loopback — le relais perdait sa source au bout du tampon ; il n'est plus arrêté qu'en `onDestroy()` ; (2) le hook natif ne voyait aucune lecture en mode YouTube (aucun `<audio>` dans la page, l'embed est dans une iframe cross-origin) donc `PlaybackService` ne démarrait pas — le module expose maintenant `isPlaying()` et le hook rapporte l'état dès `visibilitychange`. Vérifié sur émulateur : bascule automatique au passage en arrière-plan, relais toujours en lecture 33 s après HOME (36,8 → 69,3 s), service au premier plan, `/api/health` 200. Tests : `tests/test_mobile_background_audio.js` (26 vérifs).
 - [x] **Mémoire (crash émulateur)** : le renderer Android dépassait 2,3 Go et le lowmemorykiller le tuait (écran figé). Mesures : `[scratch] PCM=99,4 Mo` par voie (morceau entier) et tracé d'onde décodé plein régime (3,8 Go pour un mix de 3 h). Correctifs : fenêtre scratch ±60 s (`js/scratch.js`), tracé en 8 kHz puis décodage progressif par tranches de 2 min avec seulement 600 pics conservés (`AudioEngine.decodePeaksProgressive`), et libération du PCM complet après le tracé. Résultat mesuré : renderer 279 Mo stables, tracé 3 h = 2 Ko de pics, tranche scratch 703 Ko / 22 Mo PCM.
 - [x] **AVD** : `Pixel_9_API_37` était configuré sans GPU (`hw.gpu.enabled=no`) avec 2 Go de RAM → rendu logiciel + kill. Passé à `hw.gpu.enabled=yes`, `hw.gpu.mode=host`, `hw.ramSize=6144`, `vm.heapSize=512`.
 - [x] **Bascule de mode (YouTube ↔ DJ ↔ SoundCloud)** : la voie reste détruite puis recréée (le mode DJ n'affiche pas de vidéo), mais le cadre n'est plus vide pendant l'opération : `.deck-player.is-switching` affiche un voile sombre « Bascule vers … » jusqu'au montage du nouveau lecteur. Vérifié sur émulateur : classe posée puis retirée pour YouTube → DJ et DJ → YouTube.
@@ -255,10 +257,11 @@ Socle de départ : projet React Native Android déjà fonctionnel sur cette mach
 
 ## 9. Adaptations Android du CSS existant [ ]
 
-Le CSS existant a déjà un breakpoint `@media (max-width: 720px)` → 1 colonne. En portrait mobile (~390-414px), l'app passe automatiquement en layout 1 colonne (deck A empilé au-dessus du deck B).
+Le CSS existant empile les decks sous 980 px **en portrait** (`@media (max-width: 980px) and (orientation: portrait)`). En portrait mobile (~390-414px), l'app passe donc en layout 1 colonne (deck A empilé au-dessus du deck B), et un téléphone en **paysage** (667-915 px de large) garde les deux decks côte à côte. Le bloc `@media (orientation: landscape) and (max-height: 620px)` rend la vue utilisable sur 375-412 px de haut : en-tête compact, `.decks` forcé à 2 colonnes, barre de mixage collante sur une ligne avec défilement horizontal (crossfader et master visibles en premier, groupe de synchronisation à droite).
 
-- [ ] Vérifier le rendu 1 colonne : deck A → deck B → barre de mixage (flex-wrap)
-- [ ] Si on veut **forcer 2 colonnes côte à côte** même en portrait (comme sur l'image de référence), surcharger la media query ou forcer `.decks { grid-template-columns: 1fr 1fr }` dans un CSS mobile dédié. ⚠️ Les lecteurs seront très étroits (~180px chacun) → peu lisible. À valider visuellement.
+- [x] Rendu 1 colonne en portrait : deck A → deck B → barre de mixage (`flex-wrap`)
+- [x] Rendu 2 colonnes en paysage, barre de mixage sur une seule ligne : vérifié à 915×412, 844×390 et 667×375
+- [ ] Forcer **2 colonnes côte à côte aussi en portrait** (comme sur l'image de référence) : écarté pour l'instant, les lecteurs tomberaient à ~180px chacun → peu lisible.
 - [ ] **Viewport meta** : `index.html` a déjà `<meta name="viewport" content="width=device-width, initial-scale=1.0">` → correct pour mobile
 - [ ] **Scroll** : vérifier que le scroll vertical dans les résultats de recherche (`.deck-results { max-height: 260px; overflow-y: auto }`) fonctionne au touch en WebView
 - [ ] **Zoom au double-tap** : désactiver pour éviter le zoom involontaire sur les sliders → ajouter `<meta name="viewport" ... maximum-scale=1.0, user-scalable=no">` (ou `touch-action: manipulation` sur le body)
@@ -356,7 +359,7 @@ Suites automatisées en place (voir « Tests » plus haut) :
   - [ ] Persistance : reloader l'app → videoIds et clé API restaurés
   - [ ] Fallback sans clé : saisie d'URL/ID manuelle
   - [ ] Gestion d'erreurs : vidéo supprimée (101/150), quota dépassé (429)
-- [ ] **Tests orientation** : rotation de l'appareil → reste en portrait
+- [ ] **Tests orientation** : rotation de l'appareil → decks côte à côte en paysage, empilés en portrait, lecture non interrompue
 - [ ] **Tests bouton retour Android** : ferme modal si ouverte, sinon quitte
 - [ ] **Tests performance** : double lecture sur appareil modeste (pas de crash, scroll fluide)
 - [ ] **Tests safe area** : vérifier sur un appareil Android avec encoche que rien n'est masqué.
