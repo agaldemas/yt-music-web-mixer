@@ -1,0 +1,26 @@
+sequenceDiagram
+  autonumber
+  participant UI as WebView (web-mixer, mode DJ)
+  participant S as LocalServer :18734
+  participant C as AudioCache
+  participant Y as yt-dlp (Python/Chaquopy)
+  participant F as FFmpegKit
+  participant D as cacheDir/audio
+
+  UI->>S: GET /api/health
+  S-->>UI: capabilities.audio = true → mode DJ activé
+  UI->>S: POST /api/prepare/:id
+  S->>C: ensure(id) (202, étapes en parallèle)
+  C->>Y: extract_info(id)
+  Y-->>C: URL googlevideo + filesize_approx
+  C->>Y: YoutubeDL.download (ranges chunkés)
+  Y-->>D: id.src.webm
+  C->>F: FFmpegKit -i src -codec:a libmp3lame -b:a 96k
+  F-->>D: id.tmp.mp3 → id.mp3
+  loop tant que la conversion tourne
+    UI->>S: GET /api/progress/:id
+    S-->>UI: stage + percent
+  end
+  UI->>S: GET /api/audio/:id (Range)
+  S-->>UI: 206 partial (mp3)
+  Note over UI: blob → MediaElementAudioSourceNode<br/>EQ 3 bandes · filtre DJ · pitch/tempo · analyseur

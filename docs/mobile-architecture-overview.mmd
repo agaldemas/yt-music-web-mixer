@@ -1,0 +1,56 @@
+flowchart TB
+  subgraph REPO["Repo web-mixer (source de vérité)"]
+    WEB["index.html · sequencer.html<br/>js/*.js · css/ · locales/"]
+    SYNC["scripts/sync-web-assets.sh<br/>tâche preBuild"]
+    WHL["assets/python/<br/>yt_dlp-2026.12.12-py3-none-any.whl"]
+    WEB --> SYNC
+  end
+
+  subgraph APK["APK Android — com.ytmusicmixer.app"]
+    subgraph RN["Couche React Native 0.89.1 (Hermes)"]
+      APP["App.tsx<br/>SafeAreaProvider → MixerScreen"]
+      WV["WebView<br/>react-native-webview 14<br/>START_URL = http://localhost:18734/index.html"]
+      HOOK["NAVIGATION_HOOK injecté à chaque page<br/>postMessage {type:'page', path}"]
+      BK["BackHandler matériel<br/>history.back() injecté / exitApp()"]
+      APP --> WV
+      WV --> HOOK
+      BK --> WV
+    end
+
+    subgraph NAT["Couche native Kotlin"]
+      ACT["MainActivity : ReactActivity<br/>onStart → startLocalServer()<br/>onStop → stopLocalServer()"]
+      SRV["LocalServer : NanoHTTPD 2.3.1<br/>127.0.0.1:18734"]
+      CACHE["AudioCache<br/>verrou par piste · étapes extract/download/convert<br/>cache/audio/&lt;id&gt;.mp3 · prune(keep=12)"]
+      PY["Python 3.13 — Chaquopy<br/>yt-dlp 2026.12.12 (wheel zipimport)<br/>yt-dlp 2026.6.9 de l'AAR court-circuité"]
+      FF["FFmpegKit — ffmpeg-kit-audio 8.1.9<br/>transcode → MP3 96 k"]
+      ACT --> SRV
+      SRV --> CACHE
+      CACHE --> PY
+      CACHE --> FF
+    end
+
+    subgraph CONT["Contenu embarqué"]
+      AWEB["assets/web/**<br/>(bundle web copié au build)"]
+      ADISK[("filesDir/python/*.whl<br/>cacheDir/audio/*.mp3")]
+    end
+  end
+
+  subgraph EXT["Services externes"]
+    YT["YouTube IFrame Player API<br/>(mode iframe)"]
+    GV["googlevideo.com<br/>(flux audio, mode DJ)"]
+    TH["i.ytimg.com<br/>(vignettes)"]
+  end
+
+  SYNC --> AWEB
+  WHL --> ADISK
+  SRV -->|"sert /index.html /js /css /locales"| AWEB
+  WV -->|"HTTP loopback"| SRV
+  SRV -->|"/api/streams/:id /api/meta/:id /api/video-info/:id"| CACHE
+  SRV -->|"/api/audio/:id /api/download/:id (Range 206)"| CACHE
+  SRV -->|"/api/progress /api/prepare /api/download-ready"| CACHE
+  SRV -->|"/api/health capabilities.audio=true"| WV
+  WV -->|"embed youtube.com/embed"| YT
+  PY -->|"extraction + download chunké"| GV
+  WV -->|"miniatures"| TH
+  FF --> ADISK
+  PY --> ADISK
