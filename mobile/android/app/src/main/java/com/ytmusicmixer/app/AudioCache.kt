@@ -16,8 +16,8 @@ import java.util.concurrent.locks.ReentrantLock
  *
  * yt-dlp (through its Python API, embedded by Chaquopy) resolves the best
  * audio format, the bytes are downloaded, then ffmpeg transcodes them to MP3
- * with a 96 kbps lame stream, which is what the web client expects from
- * `/api/audio/:id` (seekable, cacheable, saveable).
+ * with a high-quality 256 kbps LAME stream, which is what the web client
+ * expects from `/api/audio/:id` (seekable, cacheable, saveable).
  *
  * One lock per track id so two decks asking for the same video share a single
  * extraction instead of racing.
@@ -37,7 +37,7 @@ object AudioCache {
     /** Stage + percentage reported by `/api/progress/:id`. */
     data class Stage(val name: String, val percent: Int)
 
-    private const val MP3_BITRATE = "96k"
+    private const val MP3_BITRATE = "256k"
     private const val MIN_VALID_BYTES = 2048L
 
     /** Pinned yt-dlp wheel shipped in `assets/python`; refresh when YouTube breaks it. */

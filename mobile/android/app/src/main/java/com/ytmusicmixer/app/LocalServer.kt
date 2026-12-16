@@ -188,7 +188,7 @@ class LocalServer(
                     append(",\"description\":").append(quote(meta.description.take(4000)))
                     append(",\"audioAvailable\":true")
                     append(",\"audioStreams\":[{\"url\":\"/api/audio/").append(id)
-                    append("\",\"format\":\"MP3\",\"bitrate\":96,\"mimeType\":\"audio/mpeg\",\"videoOnly\":false}]")
+                    append("\",\"format\":\"MP3\",\"bitrate\":256,\"mimeType\":\"audio/mpeg\",\"videoOnly\":false}]")
                     append(",\"videoStreams\":[]}")
                 },
             )
