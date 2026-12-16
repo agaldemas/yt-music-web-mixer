@@ -119,6 +119,13 @@ yt-music-web-mixer/
 
 - For new features and bug fixes, run `npm test` and `npm run check:syntax` (plus `npm run i18n:check` when locale files change). For browser/API changes, also smoke-test the live app on `http://127.0.0.1:5410`; confirm the port is free before starting it and stop only the PID you started.
 
+## 📱 Android app (`mobile/`)
+
+A React Native 0.89.1 shell (`mobile/App.tsx`) hosts the same web UI in a `WebView` served by an **embedded loopback server** (`mobile/android/app/src/main/java/com/ytmusicmixer/app/LocalServer.kt`, NanoHTTPD on `127.0.0.1:18734`). The WebView loads `http://localhost:18734/index.html` — `localhost`, never `127.0.0.1`: YouTube rejects numeric loopback origins (iframe error 150). `AudioCache.kt` turns a video id into a cached MP3 with yt-dlp (Python 3.13 via Chaquopy — the extractor is a wheel pinned in `assets/python/`, imported ahead of the outdated one the AAR bundles) and ffmpeg (`dev.ffmpegkit-maintained:ffmpeg-kit-audio`). `mobile/scripts/sync-web-assets.sh` copies the web sources into `assets/web` on every build; that copy is git-ignored. Full picture, diagrams and the HTTP contract: [`docs/mobile-architecture.md`](docs/mobile-architecture.md). Implementation status and remaining routes: [`mobile-app-tasks-list.md`](mobile-app-tasks-list.md).
+
+- Tests: `cd mobile && npm test` (Jest, shell + navigation) and `npm run test:android` (instrumented `LocalServer` contract; needs a running emulator — the suite binds port 0, so it can run while the app itself listens on 18734).
+- Android only: no iOS work, and `server/` stays the functional specification rather than code shipped in the APK.
+
 ## ❌ Forbidden Practices
 
 - ❌ Connecting YouTube iframe to Web Audio API (impossible due to CORS/cross-origin).
