@@ -647,6 +647,8 @@
     saveButton.addEventListener('click', saveTags);
     var cancel = document.getElementById('identify-song-cancel');
     if (cancel) cancel.addEventListener('click', closeDialog);
+    var closeButton = document.getElementById('identify-song-close');
+    if (closeButton) closeButton.addEventListener('click', closeDialog);
     dialog.addEventListener('cancel', function () { closeDialog(); });
   }
 

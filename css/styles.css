@@ -1187,6 +1187,29 @@ body.mode-iframe [id^="deck-load-local-"] { display: none; }
 .identify-dialog::backdrop { background: rgba(0, 0, 0, .72); }
 .identify-dialog-form { display: grid; gap: 12px; }
 .identify-dialog-form h2 { margin: 0; font-size: 1.1rem; }
+/* En-tête : titre à gauche, croix de fermeture en haut à droite (même
+   convention que les autres fenêtres de l'application). */
+.identify-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.identify-dialog-close {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: #9ca3af;
+  background: #1f232e;
+  border: 1px solid #2c3340;
+  border-radius: 6px;
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.identify-dialog-close:hover { color: #fff; border-color: #4b5563; }
+.identify-dialog-close:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
 .identify-song-status { min-height: 1.2em; margin: 0; color: #aeb5c2; }
 .identify-song-process {
   max-height: 112px;

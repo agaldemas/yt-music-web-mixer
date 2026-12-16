@@ -20,6 +20,7 @@ const html = `<!doctype html><html><body>
       <input id="identify-tag-date"><input id="identify-tag-genre"><input id="identify-tag-track">
     </div>
     <button id="identify-song-cancel"></button><button id="identify-song-save" disabled></button>
+    <button id="identify-song-close"></button>
   </dialog>
 </body></html>`;
 const dom = new JSDOM(html, { url: 'http://127.0.0.1:5400/', runScripts: 'outside-only', pretendToBeVisual: true });
@@ -225,6 +226,13 @@ win.IdentifySong.init();
 
   win.IdentifySong.identify('A');
   await wait();
+
+  // --- Croix de fermeture en haut à droite ----------------------------
+  const closeButton = win.document.getElementById('identify-song-close');
+  assert(closeButton, 'la fenêtre porte une croix de fermeture');
+  assert.strictEqual(dialog.open, true, 'la fenêtre est ouverte avant le clic');
+  closeButton.click();
+  assert.strictEqual(dialog.open, false, 'la croix ferme la fenêtre');
 
   console.log('Identify UI: deck et playlist locale, aperçu, non-écrasement et sauvegarde confirmés.');
 })().catch((error) => {
