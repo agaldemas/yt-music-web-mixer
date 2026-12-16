@@ -1,0 +1,5 @@
+<resources>
+    <string name="playback_channel_name">Lecture</string>
+    <string name="playback_channel_description">Maintient la lecture quand l\'application est en arrière-plan.</string>
+    <string name="playback_notification_text">Lecture en arrière-plan</string>
+</resources>

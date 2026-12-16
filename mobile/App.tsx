@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
+  NativeModules,
+  PermissionsAndroid,
+  Platform,
   StatusBar,
   StyleSheet,
   Text,
@@ -25,6 +28,19 @@ const START_URL = `${LOCAL_ORIGIN}/index.html`;
 type WebViewHandle = {
   injectJavaScript: (code: string) => void;
 };
+
+/** Native side of background playback (PlaybackModule.kt). */
+type PlaybackHandle = {
+  start: (title: string) => void;
+  stop: () => void;
+};
+/**
+ * Resolved on use, not at import time: the module only exists once the native
+ * side is registered, and unit tests inject their own stub.
+ */
+function playbackModule(): PlaybackHandle | undefined {
+  return NativeModules.Playback as PlaybackHandle | undefined;
+}
 
 /**
  * Runs in every page loaded by the WebView.
@@ -67,6 +83,108 @@ const NAVIGATION_HOOK = `
 true;
 `;
 
+/**
+ * Runs in every page loaded by the WebView.
+ *
+ * Reports play/pause to the native side so [PlaybackService] can keep the
+ * process (and the loopback server) alive once the app leaves the foreground.
+ * DJ mode plays through `<audio>` elements, iframe mode through the YouTube
+ * player object, hence the two probes. Polling rather than listeners keeps it
+ * robust to the web app rebuilding its players.
+ */
+  const PLAYBACK_HOOK = `
+(function () {
+  if (window.__ytMixerPlaybackHooked) return true;
+  window.__ytMixerPlaybackHooked = true;
+  var lastKey = null;
+
+  function deckTitle() {
+    var nodes = document.querySelectorAll('.deck-a [class*=now], .deck-b [class*=now]');
+    for (var i = 0; i < nodes.length; i++) {
+      var text = (nodes[i].textContent || '').replace(/\\s+/g, ' ').trim();
+      if (text) return text;
+    }
+    return document.title || '';
+  }
+
+  // DOM only, on purpose: calling into the app's player objects from an
+  // injected hook can block the main thread when a YouTube iframe is being
+  // rebuilt, which froze the whole page. The deck transport renders the pause
+  // glyph while playing, in DJ mode as well as in iframe mode.
+  function isPlaying() {
+    var media = document.querySelectorAll('audio, video');
+    for (var i = 0; i < media.length; i++) {
+      if (!media[i].paused && !media[i].ended && media[i].currentTime > 0) return true;
+    }
+    var icons = document.querySelectorAll('.dt-play .dt-icon, .dt-icon');
+    for (var j = 0; j < icons.length; j++) {
+      if ((icons[j].textContent || '').indexOf('\u23f8') !== -1) return true;
+    }
+    return false;
+  }
+
+  // Chromium keeps a hidden page's media alive only while it owns an active
+  // Media Session: without this the player abandons audio focus and pauses as
+  // soon as the app leaves the foreground.
+  function updateSession(playing, title) {
+    if (!navigator.mediaSession) return;
+    try {
+      if (playing) {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: title || document.title,
+          artist: 'YT Music Web Mixer',
+        });
+        navigator.mediaSession.playbackState = 'playing';
+      } else {
+        navigator.mediaSession.playbackState = 'paused';
+      }
+    } catch (error) {
+      /* MediaMetadata unsupported: playback still works, just not locked-screen metadata */
+    }
+  }
+
+  function pauseEverything() {
+    var media = document.querySelectorAll('audio, video');
+    for (var i = 0; i < media.length; i++) media[i].pause();
+  }
+
+  function resumeEverything() {
+    var media = document.querySelectorAll('audio, video');
+    for (var i = 0; i < media.length; i++) {
+      if (media[i].currentTime > 0) media[i].play().catch(function () {});
+    }
+  }
+
+  if (navigator.mediaSession) {
+    try {
+      navigator.mediaSession.setActionHandler('play', resumeEverything);
+      navigator.mediaSession.setActionHandler('pause', pauseEverything);
+    } catch (error) {
+      /* handlers unsupported on this WebView version */
+    }
+  }
+
+  function report() {
+    var playing = isPlaying();
+    var title = playing ? deckTitle() : '';
+    var key = playing + '|' + title;
+    if (key === lastKey) return;
+    lastKey = key;
+    updateSession(playing, title);
+    if (!window.ReactNativeWebView) return;
+    window.ReactNativeWebView.postMessage(JSON.stringify({
+      type: 'playback',
+      playing: playing,
+      title: title,
+    }));
+  }
+
+  setInterval(report, 1000);
+  report();
+})();
+true;
+`;
+
 function App() {
   return (
     <SafeAreaProvider>
@@ -83,6 +201,21 @@ function MixerScreen() {
   const webRef = useRef<WebViewHandle | null>(null);
   // Path reported by the injected hook, so back knows whether it is on the mixer.
   const pathRef = useRef('/index.html');
+  // Mirrors the native playback service, so it is started/stopped on change only.
+  const playbackRef = useRef(false);
+
+  // Android 13+ hides the foreground-service notification without this grant;
+  // the service still runs, but the user loses the visible control.
+  useEffect(() => {
+    if (Platform.OS !== 'android' || typeof Platform.Version !== 'number' || Platform.Version < 33) {
+      return;
+    }
+    PermissionsAndroid.request(
+      PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
+    ).catch(() => {
+      /* Denied: playback keeps working, the notification is just hidden. */
+    });
+  }, []);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -109,9 +242,25 @@ function MixerScreen() {
       const message = JSON.parse(event.nativeEvent.data) as {
         type?: string;
         path?: string;
+        playing?: boolean;
+        title?: string;
       };
       if (message.type === 'page' && typeof message.path === 'string') {
         pathRef.current = message.path;
+        return;
+      }
+      if (message.type === 'playback') {
+        const playing = message.playing === true;
+        if (playing === playbackRef.current) {
+          return;
+        }
+        playbackRef.current = playing;
+        const module = playbackModule();
+        if (playing) {
+          module?.start(message.title || 'YT Music Web Mixer');
+        } else {
+          module?.stop();
+        }
       }
     } catch {
       // Ignore non-JSON messages: the web app posts its own payloads too.
@@ -150,7 +299,7 @@ function MixerScreen() {
           allowUniversalAccessFromFileURLs={false}
           mixedContentMode="never"
           setSupportMultipleWindows={false}
-          injectedJavaScript={NAVIGATION_HOOK}
+          injectedJavaScript={NAVIGATION_HOOK + PLAYBACK_HOOK}
           onMessage={handleMessage}
           renderToHardwareTextureAndroid
           onLoadEnd={handleLoadEnd}

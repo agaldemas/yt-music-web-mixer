@@ -30,8 +30,22 @@ class MainActivity : ReactActivity() {
   }
 
   override fun onStop() {
-    stopLocalServer()
+    // Keep the loopback server alive while audio outlives the activity: the web
+    // client keeps polling /api/progress and may load the next track.
+    if (!PlaybackService.isRunning) {
+      stopLocalServer()
+    }
     super.onStop()
+  }
+
+  override fun onDestroy() {
+    // The foreground playback service owns the lifetime of the loopback server
+    // while audio is playing. Do not tear it down when Android recreates the
+    // activity behind the user's back.
+    if (!PlaybackService.isRunning) {
+      stopLocalServer()
+    }
+    super.onDestroy()
   }
 
   /**

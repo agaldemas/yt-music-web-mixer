@@ -7,10 +7,12 @@
  */
 import React from 'react';
 import ReactTestRenderer, { act } from 'react-test-renderer';
-import { BackHandler, Text } from 'react-native';
+import { BackHandler, NativeModules, Text } from 'react-native';
 import App from '../App';
 
 const mockInjectJavaScript = jest.fn();
+const mockPlaybackStart = jest.fn();
+const mockPlaybackStop = jest.fn();
 
 jest.mock('react-native-safe-area-context', () => {
   const react = require('react');
@@ -40,6 +42,13 @@ let exitApp: jest.SpyInstance;
 
 beforeEach(() => {
   mockInjectJavaScript.mockClear();
+  mockPlaybackStart.mockClear();
+  mockPlaybackStop.mockClear();
+  // App.tsx resolves the bridge at call time, so a plain assignment is enough.
+  (NativeModules as Record<string, unknown>).Playback = {
+    start: mockPlaybackStart,
+    stop: mockPlaybackStop,
+  };
   hardwareBack = null;
   jest.spyOn(BackHandler, 'addEventListener').mockImplementation(((
     _event: string,
@@ -115,6 +124,41 @@ describe('MixerScreen', () => {
     // A _blank click must navigate in place: the WebView has a single window.
     expect(hook).toContain("target === '_blank'");
     expect(hook.trim().endsWith('true;')).toBe(true);
+  });
+
+  it('injects the playback hook that reports play/pause', async () => {
+    const tree = await renderApp();
+    const hook: string = webView(tree).props.injectedJavaScript;
+    expect(hook).toContain('__ytMixerPlaybackHooked');
+    expect(hook).toContain("type: 'playback'");
+  });
+
+  it('starts the background service when the page reports playback', async () => {
+    const tree = await renderApp();
+    await sendPage(
+      tree,
+      JSON.stringify({ type: 'playback', playing: true, title: 'Toto - Africa' }),
+    );
+
+    expect(mockPlaybackStart).toHaveBeenCalledWith('Toto - Africa');
+    expect(mockPlaybackStop).not.toHaveBeenCalled();
+  });
+
+  it('stops the background service when playback pauses', async () => {
+    const tree = await renderApp();
+    await sendPage(tree, JSON.stringify({ type: 'playback', playing: true, title: 'A' }));
+    await sendPage(tree, JSON.stringify({ type: 'playback', playing: false }));
+
+    expect(mockPlaybackStart).toHaveBeenCalledTimes(1);
+    expect(mockPlaybackStop).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not restart the service for an unchanged playback state', async () => {
+    const tree = await renderApp();
+    await sendPage(tree, JSON.stringify({ type: 'playback', playing: true, title: 'A' }));
+    await sendPage(tree, JSON.stringify({ type: 'playback', playing: true, title: 'A' }));
+
+    expect(mockPlaybackStart).toHaveBeenCalledTimes(1);
   });
 
   it('leaves the app when back is pressed on the mixer', async () => {

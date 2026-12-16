@@ -14,8 +14,8 @@ class MainApplication : Application(), ReactApplication {
       context = applicationContext,
       packageList =
         PackageList(this).packages.apply {
-          // Packages that cannot be autolinked yet can be added manually here, for example:
-          // add(MyReactNativePackage())
+          // Native bridge for background playback (no autolinking involved).
+          add(PlaybackPackage())
         },
       // The JS bundle is always embedded (see `debuggableVariants = []` in app/build.gradle):
       // this app never runs against Metro, so never ask for a dev server.
