@@ -5,7 +5,31 @@
 
   const BARS = 600;
 
+  /** Trace une série de pics (0..1) dans le path SVG du transport. */
+  function renderPeaks(path, peaks, { halfHeight = 50 } = {}) {
+    if (!path) return;
+    if (!peaks || !peaks.length) {
+      path.removeAttribute('d');
+      return;
+    }
+    const count = Math.min(peaks.length, BARS);
+    let maxPeak = 0;
+    for (let bar = 0; bar < count; bar++) {
+      if (peaks[bar] > maxPeak) maxPeak = peaks[bar];
+    }
+    if (!maxPeak) maxPeak = 1;
+    let d = '';
+    for (let bar = 0; bar < count; bar++) {
+      const x = ((bar + 0.5) * BARS / count).toFixed(2);
+      const height = Math.max(0.6, (peaks[bar] / maxPeak) * halfHeight);
+      d += 'M' + x + ' ' + (50 - height).toFixed(2) + 'V' + (50 + height).toFixed(2);
+    }
+    path.setAttribute('d', d);
+  }
+
+  /** Trace un AudioBuffer décodé (chemin historique, séquenceur). */
   function render(path, buffer, { halfHeight = 50 } = {}) {
+    if (!path) return;
     if (!buffer || !buffer.length) {
       path.removeAttribute('d');
       return;
@@ -22,14 +46,12 @@
         from = to;
       }
     }
-    const maxPeak = Math.max(...peaks) || 1;
-    const d = Array.from(peaks, (peak, bar) => {
-      const x = ((bar + 0.5) * BARS / count).toFixed(2);
-      const height = Math.max(0.6, (peak / maxPeak) * halfHeight);
-      return `M${x} ${(50 - height).toFixed(2)}V${(50 + height).toFixed(2)}`;
-    }).join('');
-    path.setAttribute('d', d);
+    renderPeaks(path, peaks, { halfHeight });
   }
 
-  window.TrackWaveform = { render };
+  window.TrackWaveform = {
+    BARS: BARS,
+    render: render,
+    renderPeaks: renderPeaks,
+  };
 })();

@@ -568,10 +568,17 @@
     setDownloadStatus(deck, '', false);
   }
 
-  function setWaveform(deck, buffer) {
+  // `data` est soit un AudioBuffer (séquenceur), soit une série de pics
+  // précalculés (Float32Array) produite par AudioEngine.decodePeaksProgressive.
+  function setWaveform(deck, data) {
     var root = $('.deck-transport', deck);
     var path = root && root.querySelector('.dt-waveform path');
-    if (path && window.TrackWaveform) window.TrackWaveform.render(path, buffer);
+    if (!path || !window.TrackWaveform) return;
+    if (data && (data instanceof Float32Array || Array.isArray(data))) {
+      window.TrackWaveform.renderPeaks(path, data);
+    } else {
+      window.TrackWaveform.render(path, data);
+    }
   }
 
   window.DeckTransport = {

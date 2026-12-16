@@ -26,20 +26,36 @@
   }
 
   /**
-   * Extrait une tranche MP3 de `durationSec` secondes centrée sur `targetSec`
+   * Extrait une tranche MP3 centrée sur `targetSec`.
+   *
+   * Par défaut la fenêtre dure `windowDurationSec` (compat), avec 30 s avant la
+   * cible. Passer `{ beforeSec, afterSec }` pour une fenêtre explicitement
+   * centrée — c'est ce qu'utilise le scratch : 60 s avant et 60 s après le cue,
+   * au lieu de décoder le morceau entier (≈100 Mo de PCM par voie).
+   *
    * @param {ArrayBuffer} arrayBuffer - Buffer complet du fichier local
-   * @param {number} totalDurationSec - Durée totale estimée ou mesurée du morceau (ex: audio.duration)
+   * @param {number} totalDurationSec - Durée totale estimée ou mesurée du morceau
    * @param {number} targetSec - Position courante de lecture (secondes)
-   * @param {number} [windowDurationSec=180] - Durée de la tranche voulue (défaut 3 min)
+   * @param {number} [windowDurationSec=180] - Durée de la tranche voulue (compat)
+   * @param {{beforeSec?: number, afterSec?: number}} [options]
    * @returns {{ buffer: ArrayBuffer, sliceStartSec: number, sliceDurationSec: number }}
    */
-  function sliceMp3Window(arrayBuffer, totalDurationSec, targetSec, windowDurationSec) {
+  function sliceMp3Window(arrayBuffer, totalDurationSec, targetSec, windowDurationSec, options) {
+    var opts = options || {};
     var winDur = windowDurationSec || 180;
+    var beforeSec = (typeof opts.beforeSec === 'number') ? Math.max(0, opts.beforeSec) : 30;
+    var afterSec = (typeof opts.afterSec === 'number') ? Math.max(0, opts.afterSec) : null;
+    if (afterSec === null) {
+      afterSec = Math.max(0, winDur - beforeSec);
+      winDur = beforeSec + afterSec;
+    } else {
+      winDur = beforeSec + afterSec;
+    }
     var totalDur = Math.max(1, totalDurationSec || 1);
     var bytes = new Uint8Array(arrayBuffer);
-    
-    // Si le fichier est court (< 10 min), on ne découpe pas
-    if (totalDur <= winDur || bytes.length < 15 * 1024 * 1024) {
+
+    // Fichier court : décoder tout est moins coûteux que de découper.
+    if (totalDur <= winDur || bytes.length < 6 * 1024 * 1024) {
       return {
         buffer: arrayBuffer.slice(0),
         sliceStartSec: 0,
@@ -47,7 +63,7 @@
       };
     }
 
-    var startSec = Math.max(0, targetSec - 30);
+    var startSec = Math.max(0, (targetSec || 0) - beforeSec);
     if (startSec + winDur > totalDur) {
       startSec = Math.max(0, totalDur - winDur);
     }
@@ -74,6 +90,9 @@
   }
 
   window.Mp3Slice = {
-    sliceMp3Window: sliceMp3Window
+    sliceMp3Window: sliceMp3Window,
+    // Aligne un offset brut sur le prochain en-tête de frame MPEG (utilisé par
+    // le scratch quand il télécharge une plage d'octets sur un flux serveur).
+    findFrameStart: findMp3FrameHeader
   };
 })();

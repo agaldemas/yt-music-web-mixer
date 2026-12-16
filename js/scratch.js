@@ -73,6 +73,16 @@
   // micro-clics de bouge pas).
   var MOVE_THRESHOLD_PX = 3;
 
+  // ===== Fenêtre scratch (±1 min autour du cue) =====
+  // Décoder le morceau entier coûte ~100 Mo de PCM par voie (271 s mesurées :
+  // 99,4 Mo). Sur Android le renderer montait à 2,3 Go et le lowmemorykiller
+  // le tuait (écran figé). On ne garde donc qu'une tranche : 60 s avant et
+  // 60 s après la position, redécoupée quand la tête sort de la marge.
+  var WINDOW_BEFORE_S = 60;
+  var WINDOW_AFTER_S = 60;
+  var WINDOW_MARGIN_S = 10;   // marge avant de re-découper (évite le sur-décodage)
+  var BYTE_SIZE_CACHE = {};   // url -> taille totale en octets (sonde Range)
+
   // États de la platine pour l'affichage (badge + attribut data-scratch-state).
   var STATE_IDLE = 'idle';
   var STATE_LOADING = 'loading';
@@ -94,6 +104,9 @@
       loadPromise: null,   // promesse du décodage en cours (réutilisée, pas recréée)
       loadVideoId: '',     // videoId pour lequel le buffer a été/est décodé
       lastUrl: '',         // URL décodée (évite de re-décoder si identical)
+      windowStart: null,   // début (s, temps du morceau) de la tranche en mémoire
+      windowEnd: null,     // fin (s) de la tranche en mémoire
+      windowVideoId: '',   // morceau auquel la tranche appartient
       precacheStarted: false, // vrai si le préchargement auto a déjà été lancé
       lastAngle: 0,        // dernier angle (rad) du pointeur
       lastTime: 0,         // timestamp du dernier move (ms)
@@ -221,6 +234,147 @@
     return url;
   }
 
+  // ===== Fenêtre glissante =====
+
+  function currentVideoId(deck) {
+    return window.state && window.state.videoIds ? window.state.videoIds[deck] : '';
+  }
+
+  /** Position de lecture courante de la voie (s). */
+  function deckPosition(deck) {
+    var player = window.state && window.state.players ? window.state.players[deck] : null;
+    var t = player && typeof player.getCurrentTime === 'function' ? player.getCurrentTime() : 0;
+    return isFinite(t) && t > 0 ? t : 0;
+  }
+
+  /** Durée du morceau chargé (s), 0 si inconnue. */
+  function deckDuration(deck) {
+    var AE = window.AudioEngine;
+    var audio = AE && typeof AE.getDeckAudioElement === 'function' ? AE.getDeckAudioElement(deck) : null;
+    if (audio && isFinite(audio.duration) && audio.duration > 0) return audio.duration;
+    var player = window.state && window.state.players ? window.state.players[deck] : null;
+    var d = player && typeof player.getDuration === 'function' ? player.getDuration() : 0;
+    return isFinite(d) && d > 0 ? d : 0;
+  }
+
+  /** Vrai si la tranche en mémoire couvre encore la position de lecture. */
+  function windowIsFresh(deck, position) {
+    var p = platters[deck];
+    if (!p || p.windowStart === null || p.windowEnd === null) return false;
+    if (p.windowVideoId !== currentVideoId(deck)) return false;
+    return position >= p.windowStart + WINDOW_MARGIN_S && position <= p.windowEnd - WINDOW_MARGIN_S;
+  }
+
+  function rememberWindow(deck, sliceStartSec, sliceDurationSec, anchorSec) {
+    var p = platters[deck];
+    if (!p) return;
+    p.windowStart = sliceStartSec;
+    p.windowEnd = sliceStartSec + sliceDurationSec;
+    p.windowVideoId = currentVideoId(deck);
+    console.debug('%c[scratch:' + deck + '] fenêtre ' + p.windowStart.toFixed(0) + 's→'
+      + p.windowEnd.toFixed(0) + 's  (anchor=' + (anchorSec || 0).toFixed(1) + 's, '
+      + (sliceDurationSec * 2 * 44100 * 4 / 1024 / 1024).toFixed(0) + ' Mo PCM max)',
+      'color:#08e');
+  }
+
+  /** Taille totale du flux (octets), mémorisée par URL. */
+  function totalBytesOf(url) {
+    if (BYTE_SIZE_CACHE[url]) return Promise.resolve(BYTE_SIZE_CACHE[url]);
+    return fetch(url, { headers: { Range: 'bytes=0-0' } }).then(function (res) {
+      var range = res.headers.get('content-range') || '';
+      var match = /\/(\d+)$/.exec(range);
+      var total = match ? parseInt(match[1], 10) : 0;
+      if (!total) {
+        var length = res.headers.get('content-length');
+        total = length ? parseInt(length, 10) : 0;
+      }
+      if (total > 0) BYTE_SIZE_CACHE[url] = total;
+      return total;
+    }).catch(function () { return 0; });
+  }
+
+  /** Télécharge une plage d'octets du flux (206 attendu). */
+  function fetchByteRange(url, startByte, endByte) {
+    return fetch(url, { headers: { Range: 'bytes=' + startByte + '-' + endByte } })
+      .then(function (res) {
+        if (!res.ok && res.status !== 206) throw new Error('HTTP ' + res.status);
+        return res.arrayBuffer();
+      });
+  }
+
+  // Découpe et décode une tranche de ±WINDOW_* autour de `position`.
+  // Renvoie null quand la source ne se prête pas au découpage (le chemin
+  // historique — tee complet — reste alors utilisé).
+  function loadWindow(deck, position) {
+    var AE = window.AudioEngine;
+    var p = platters[deck];
+    if (!AE || !p || !window.Mp3Slice) return null;
+
+    var player = window.state && window.state.players ? window.state.players[deck] : null;
+    var playerState = player && typeof player._getState === 'function' ? player._getState() : null;
+    var duration = deckDuration(deck);
+
+    // --- Fichier local : découpe en mémoire, sans copie du morceau entier ---
+    if (playerState && playerState.localArrayBuffer) {
+      var totalDur = duration || 180;
+      var slice = window.Mp3Slice.sliceMp3Window(
+        playerState.localArrayBuffer, totalDur, position,
+        WINDOW_BEFORE_S + WINDOW_AFTER_S,
+        { beforeSec: WINDOW_BEFORE_S, afterSec: WINDOW_AFTER_S }
+      );
+      var localStart = now();
+      return AE.loadDeckBufferFromBlob(deck, slice.buffer).then(function (decoded) {
+        AE.setDeckBufferSliceOffset(deck, slice.sliceStartSec);
+        p.bufferReady = true;
+        p.loading = false;
+        p.loadPromise = null;
+        rememberWindow(deck, slice.sliceStartSec, slice.sliceDurationSec, position);
+        console.debug('%c[scratch:' + deck + '] tranche locale PRÊTE en '
+          + (now() - localStart).toFixed(0) + 'ms (offset=' + slice.sliceStartSec.toFixed(1) + 's)',
+          'color:#0a0;font-weight:bold');
+        if (!p.active) setState(deck, STATE_IDLE, 'Prêt');
+        return decoded;
+      });
+    }
+
+    // --- Flux du serveur embarqué : plage HTTP bornée ---
+    var url = getStreamUrlForDeck(deck);
+    if (!url || !duration || !/\/api\/audio\//.test(url)) return null;
+
+    var remoteStart = now();
+    return totalBytesOf(url).then(function (totalBytes) {
+      if (!totalBytes) return null;
+      var bytesPerSec = totalBytes / duration;
+      var startSec = Math.max(0, position - WINDOW_BEFORE_S);
+      var endSec = Math.min(duration, position + WINDOW_AFTER_S);
+      // Pré-roll d'une frame pour ne pas couper au milieu d'un en-tête MPEG.
+      var startByte = Math.max(0, Math.floor(startSec * bytesPerSec) - 2048);
+      var endByte = Math.min(totalBytes - 1, Math.floor(endSec * bytesPerSec));
+      return fetchByteRange(url, startByte, endByte).then(function (raw) {
+        var alignOffset = 0;
+        if (typeof window.Mp3Slice.findFrameStart === 'function') {
+          var idx = window.Mp3Slice.findFrameStart(new Uint8Array(raw), 0);
+          if (idx > 0) alignOffset = idx;
+        }
+        var sliced = alignOffset > 0 ? raw.slice(alignOffset) : raw;
+        var sliceStartSec = (startByte + alignOffset) / bytesPerSec;
+        return AE.loadDeckBufferFromBlob(deck, sliced).then(function (decoded) {
+          AE.setDeckBufferSliceOffset(deck, sliceStartSec);
+          p.bufferReady = true;
+          p.loading = false;
+          p.loadPromise = null;
+          rememberWindow(deck, sliceStartSec, (decoded && decoded.duration) || (endSec - startSec), position);
+          console.debug('%c[scratch:' + deck + '] tranche réseau PRÊTE en '
+            + (now() - remoteStart).toFixed(0) + 'ms (offset=' + sliceStartSec.toFixed(1) + 's, '
+            + (sliced.byteLength / 1024).toFixed(0) + ' Ko)',
+            'color:#0a0;font-weight:bold');
+          if (!p.active) setState(deck, STATE_IDLE, 'Prêt');
+          return decoded;
+        });
+      });
+    });
+  }
+
   // Lance le décodage du buffer scratch s'il n'est pas déjà prêt ou en cours.
   // RÉUTILISE la promesse en cours (p.loadPromise) : si le préchargement a déjà
   // démarré au premier 'playing', l'engage au clic attend la même promesse au
@@ -231,13 +385,42 @@ function ensureBuffer(deck) {
     if (!AE || !p) return Promise.reject(new Error('AudioEngine absent'));
 
     // === Chemins de réutilisation (instantanés) ===
+    var position = deckPosition(deck);
     if (p.bufferReady && AE.getDeckBuffer(deck)) {
-      console.debug('%c[scratch:' + deck + '] ensureBuffer: ✓ DÉJÀ PRÊT (instantané)', 'color:#0a0;font-weight:bold');
-      return Promise.resolve();
+      if (windowIsFresh(deck, position)) {
+        console.debug('%c[scratch:' + deck + '] ensureBuffer: ✓ DÉJÀ PRÊT (instantané)', 'color:#0a0;font-weight:bold');
+        return Promise.resolve();
+      }
+      // La tête est sortie de la fenêtre (ou le morceau a changé) : on libère
+      // l'ancienne tranche avant d'en décoder une nouvelle.
+      console.debug('[scratch:' + deck + '] ensureBuffer: tête hors fenêtre → libération du buffer');
+      if (typeof AE.clearDeckBuffer === 'function') {
+        try { AE.clearDeckBuffer(deck); } catch (e) { /* ignore */ }
+      }
+      p.bufferReady = false;
     }
     if (p.loadPromise) {
       console.debug('%c[scratch:' + deck + '] ensureBuffer: ⟳ réutilise le décodage EN COURS'
         + '  (loading=' + p.loading + '  active=' + p.active + ')', 'color:#e80');
+      return p.loadPromise;
+    }
+
+    // === Fenêtre glissante ±60 s autour de la position ===
+    // Prioritaire sur le tee complet : c'est elle qui borne la mémoire.
+    var windowLoad = loadWindow(deck, position);
+    if (windowLoad) {
+      p.loading = true;
+      if (p.active) setState(deck, STATE_LOADING, 'Découpage…');
+      p.loadPromise = windowLoad.then(function (decoded) {
+        return decoded;
+      }, function (err) {
+        p.loading = false;
+        p.loadPromise = null;
+        p.windowStart = null;
+        p.windowEnd = null;
+        console.warn('[scratch:' + deck + '] tranche échouée → décodage complet de secours:', err && err.message);
+        return ensureBuffer(deck);
+      });
       return p.loadPromise;
     }
 
@@ -267,6 +450,13 @@ function ensureBuffer(deck) {
           console.warn('[scratch:' + deck + '] ensureBuffer: tee résolu sans buffer → fallback XHR');
           return ensureBuffer(deck);
         }
+        // audio-player.js libère le PCM complet après le tracé : si le tee
+        // arrive sans buffer stocké, on repart sur le décodage de secours.
+        if (!AE.getDeckBuffer(deck)) {
+          p.loading = false;
+          p.loadPromise = null;
+          return ensureBuffer(deck);
+        }
         p.bufferReady = true;
         p.loading = false;
         p.loadPromise = null;
@@ -294,40 +484,6 @@ function ensureBuffer(deck) {
     var player = window.state && window.state.players ? window.state.players[deck] : null;
     var currentTime = (player && typeof player.getCurrentTime === 'function') ? player.getCurrentTime() : 0;
     var playerState = player && typeof player._getState === 'function' ? player._getState() : null;
-
-    // Découpage instantané en mémoire si c'est un gros fichier local (Blob / ArrayBuffer)
-    if (playerState && playerState.localArrayBuffer && window.Mp3Slice) {
-      var audioEl = player && typeof player._getAudioElement === 'function' ? player._getAudioElement() : null;
-      var totalDur = (audioEl && audioEl.duration) || 180;
-      var sliceResult = window.Mp3Slice.sliceMp3Window(playerState.localArrayBuffer, totalDur, currentTime, 180);
-      
-      p.loading = true;
-      if (p.active) setState(deck, STATE_LOADING, 'Découpage…');
-      
-      var t0 = now();
-      var sliceDecode = AE.loadDeckBufferFromBlob(deck, sliceResult.buffer).then(function (decoded) {
-        var chain = AE.hasDeck(deck) ? window.AudioEngine : null;
-        p.bufferReady = true;
-        p.loading = false;
-        p.loadPromise = null;
-        if (window.AudioEngine && window.AudioEngine.setDeckBufferSliceOffset) {
-          window.AudioEngine.setDeckBufferSliceOffset(deck, sliceResult.sliceStartSec);
-        }
-        console.debug('%c[scratch:' + deck + '] ensureBuffer: ✓ tranche locale PRÊTE en ' + (now() - t0).toFixed(0) + 'ms'
-          + '  (offset=' + sliceResult.sliceStartSec.toFixed(1) + 's)', 'color:#0a0;font-weight:bold');
-        if (!p.active) setState(deck, STATE_IDLE, 'Prêt');
-        return decoded;
-      });
-
-      p.loadPromise = sliceDecode.then(null, function (err) {
-        p.loading = false;
-        p.loadPromise = null;
-        if (p.active) setState(deck, STATE_ERROR, 'Erreur');
-        throw err;
-      });
-
-      return p.loadPromise;
-    }
 
     var scratchUrl = url;
     if (/\/api\/audio\//.test(url)) {
@@ -729,6 +885,10 @@ function disengage(deck) {
     p.loadPromise = null;
     p.lastUrl = '';
     p.precacheStarted = false;
+    p.windowStart = null;
+    p.windowEnd = null;
+    p.windowVideoId = '';
+    BYTE_SIZE_CACHE = {};
     if (window.AudioEngine && typeof window.AudioEngine.clearDeckBuffer === 'function') {
       try { window.AudioEngine.clearDeckBuffer(deck); } catch (e) {}
     }

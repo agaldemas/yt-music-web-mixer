@@ -1021,6 +1021,128 @@
     });
   }
 
+  // ===== Tracé d'onde : décodage basse fréquence =====
+  //
+  // Le tracé n'a besoin que de pics relatifs : décoder le morceau entier en
+  // 44,1 kHz stéréo coûte ~99 Mo de PCM par voie (mesuré sur 271 s) et faisait
+  // tuer le renderer Android par le lowmemorykiller. Un OfflineAudioContext
+  // mono 8 kHz ramène ça à ~17 Mo pour un tracé visuellement identique (600
+  // barres). Aucun node n'est branché sur le graphe : rien n'est audible.
+  var PEAKS_SAMPLE_RATE = 8000;
+
+  function decodePeaksBuffer(arrayBuffer) {
+    if (!arrayBuffer) return Promise.resolve(null);
+    var OfflineCtor = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!OfflineCtor) return Promise.resolve(null);
+    var offline;
+    try {
+      offline = new OfflineCtor(1, 1, PEAKS_SAMPLE_RATE);
+    } catch (e) {
+      return Promise.resolve(null);
+    }
+    var copy = arrayBuffer.slice(0);
+    var t0 = performance.now();
+    return offline.decodeAudioData(copy).then(function (decoded) {
+      console.debug('%c[waveform] pics décodés en ' + (performance.now() - t0).toFixed(0) + 'ms'
+        + '  rate=' + decoded.sampleRate + 'Hz'
+        + '  PCM=' + (decoded.length * decoded.numberOfChannels * 4 / 1024 / 1024).toFixed(1) + ' Mo',
+        'color:#08e');
+      return decoded;
+    }).catch(function (err) {
+      console.warn('[waveform] décodage des pics échoué:', err && err.message);
+      return null;
+    });
+  }
+
+  // Tracé progressif : décodage par tranches, seuls les pics sont gardés.
+  //
+  // Un mix de 3 h décodé d'un bloc coûte 3,8 Go en 44,1 kHz stéréo et 346 Mo
+  // même en 8 kHz : de quoi tuer le renderer Android. On découpe donc le
+  // fichier en tranches de `chunkSec`, décodées une par une en 8 kHz, et on ne
+  // conserve que la crête de chaque barre (Float32Array de `bars` valeurs).
+  // Mémoire : une tranche à la fois (≈ 4 Mo), indépendamment de la durée.
+  var PEAKS_CHUNK_SEC = 120;
+
+  function decodePeaksProgressive(arrayBuffer, durationSec, bars, onProgress) {
+    var totalBars = Math.max(1, Math.floor(bars) || 600);
+    var peaks = new Float32Array(totalBars);
+    var totalDur = Number(durationSec) || 0;
+    var OfflineCtor = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!arrayBuffer || !OfflineCtor) return Promise.resolve(peaks);
+
+    // Durée inconnue : on se rabat sur une tranche bornée (2 min).
+    var usableDur = totalDur > 0 ? totalDur : PEAKS_CHUNK_SEC;
+    var chunks = [];
+    if (window.Mp3Slice && totalDur > PEAKS_CHUNK_SEC * 1.5) {
+      for (var start = 0; start < usableDur; start += PEAKS_CHUNK_SEC) {
+        chunks.push(start);
+      }
+    } else {
+      chunks.push(0);
+    }
+
+    function decodeChunk(rangeStartSec) {
+      var slice;
+      if (chunks.length === 1 && !(window.Mp3Slice && totalDur > PEAKS_CHUNK_SEC * 1.5)) {
+        slice = { buffer: arrayBuffer, sliceStartSec: 0, sliceDurationSec: usableDur };
+      } else {
+        var half = PEAKS_CHUNK_SEC / 2;
+        slice = window.Mp3Slice.sliceMp3Window(
+          arrayBuffer, usableDur, rangeStartSec + half,
+          PEAKS_CHUNK_SEC, { beforeSec: half, afterSec: half }
+        );
+      }
+      var offline;
+      try {
+        offline = new OfflineCtor(1, 1, PEAKS_SAMPLE_RATE);
+      } catch (err) {
+        return Promise.resolve();
+      }
+      return offline.decodeAudioData(slice.buffer).then(function (decoded) {
+        var sliceStart = slice.sliceStartSec || 0;
+        var sliceDur = decoded.duration || slice.sliceDurationSec || PEAKS_CHUNK_SEC;
+        if (!usableDur) usableDur = sliceStart + sliceDur;
+        var fromBar = Math.max(0, Math.floor(sliceStart / usableDur * totalBars));
+        var toBar = Math.min(totalBars, Math.ceil((sliceStart + sliceDur) / usableDur * totalBars));
+        var barCount = Math.max(1, toBar - fromBar);
+        for (var ch = 0; ch < decoded.numberOfChannels; ch++) {
+          var data = decoded.getChannelData(ch);
+          var perBar = data.length / barCount;
+          for (var bar = 0; bar < barCount; bar++) {
+            var from = Math.floor(bar * perBar);
+            var to = Math.floor((bar + 1) * perBar);
+            var peak = peaks[fromBar + bar];
+            for (var i = from; i < to; i++) {
+              var v = data[i] < 0 ? -data[i] : data[i];
+              if (v > peak) peak = v;
+            }
+            peaks[fromBar + bar] = peak;
+          }
+        }
+      }).catch(function () { /* tranche illisible : on garde les autres */ });
+    }
+
+    var index = 0;
+    var startedAt = performance.now();
+    function next() {
+      if (index >= chunks.length) {
+        console.debug('%c[waveform] tracé progressif : ' + chunks.length + ' tranche(s) de '
+          + PEAKS_CHUNK_SEC + 's en ' + (performance.now() - startedAt).toFixed(0) + 'ms'
+          + '  (pics=' + totalBars + ', PCM conservé=' + (totalBars * 4 / 1024).toFixed(0) + ' Ko)',
+          'color:#08e');
+        return Promise.resolve(peaks);
+      }
+      var rangeStart = chunks[index++];
+      return decodeChunk(rangeStart).then(function () {
+        if (typeof onProgress === 'function') {
+          try { onProgress(index / chunks.length); } catch (err) { /* ignore */ }
+        }
+        return next();
+      });
+    }
+    return next();
+  }
+
   // Enregistre la promesse de décodage scratch AVANT que le download ne termine.
   // audio-player.js compose : scratchPromise = fetchDownload.then(decode), puis
   // appelle setDeckBufferLoadPromise(deck, scratchPromise) dès le début du fetch.
@@ -1322,6 +1444,8 @@ function makeDistortionCurve(amount) {
     getDeckBuffer: getDeckBuffer,
     clearDeckBuffer: clearDeckBuffer,
     loadDeckBufferFromBlob: loadDeckBufferFromBlob,
+    decodePeaksBuffer: decodePeaksBuffer,
+    decodePeaksProgressive: decodePeaksProgressive,
     setDeckBufferLoadPromise: setDeckBufferLoadPromise,
     getDeckBufferLoadPromise: getDeckBufferLoadPromise,
     setDeckBufferSliceOffset: setDeckBufferSliceOffset,

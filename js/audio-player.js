@@ -307,9 +307,13 @@
       window.DeckTransport?.setWaveform?.(deckId, buffer);
     }
 
-    function prepareScratchDecode(AE, buffer, generation, scratchEnabled) {
-      if (!AE || typeof AE.loadDeckBufferFromBlob !== 'function') return Promise.resolve(null);
-      var promise = new Promise(function (resolve) {
+    // Tracé d'onde : décodage progressif par tranches de 2 min en 8 kHz, seuls
+    // les pics sont conservés (mémoire indépendante de la durée du morceau).
+    // Le scratch a son propre chemin borné (±60 s).
+    function prepareWaveformDecode(AE, buffer, generation) {
+      var decoder = AE && (AE.decodePeaksProgressive || AE.decodePeaksBuffer);
+      if (!decoder) return Promise.resolve(null);
+      return new Promise(function (resolve) {
         function detachMetadata() {
           audio.removeEventListener('loadedmetadata', decodeWhenReady);
           state.cancelMetadataDecode = null;
@@ -319,8 +323,14 @@
           if (!isCurrent(generation)) return resolve(null);
           Promise.resolve().then(function () {
             if (!isCurrent(generation)) return null;
-            return AE.loadDeckBufferFromBlob(deckId, buffer);
-          }).then(resolve, function () { resolve(null); });
+            var duration = (audio && audio.duration) || 0;
+            var bars = (window.TrackWaveform && window.TrackWaveform.BARS) || 600;
+            if (AE.decodePeaksProgressive) return AE.decodePeaksProgressive(buffer, duration, bars);
+            return AE.decodePeaksBuffer(buffer);
+          }).then(function (decoded) {
+            if (decoded && isCurrent(generation)) setWaveform(decoded);
+            resolve(decoded);
+          }, function () { resolve(null); });
         }
         if (audio.readyState >= 1 && audio.duration) {
           decodeWhenReady();
@@ -329,11 +339,6 @@
           audio.addEventListener('loadedmetadata', decodeWhenReady);
         }
       });
-      promise.then(function (decoded) {
-        if (decoded && isCurrent(generation)) setWaveform(decoded);
-      });
-      if (typeof AE.setDeckBufferLoadPromise === 'function') AE.setDeckBufferLoadPromise(deckId, promise);
-      return promise;
     }
 
     function loadDeckArrayBuffer(url, operation, scratchEnabled) {
@@ -452,7 +457,7 @@
         if (!isCurrent(generation) || !r) return null;
         var blob = new Blob([r.buf], { type: r.mime });
         state.blobUrl = URL.createObjectURL(blob);
-        prepareScratchDecode(AE, r.buf, generation, scratchEnabled);
+        prepareWaveformDecode(AE, r.buf, generation, scratchEnabled);
         audio.src = state.blobUrl;
         audio.load();
         console.debug('[audio:' + deckId + '] chargé en ' + (performance.now() - _t0).toFixed(0) + 'ms');
@@ -787,7 +792,7 @@
               reportLoadError(new Error('Cette piste dépasse la limite de ' + Math.round(max / 60) + ' minutes.'));
             }
           });
-          prepareScratchDecode(AE, rawBuf, operation.generation, true);
+          prepareWaveformDecode(AE, rawBuf, operation.generation, true);
           audio.src = state.blobUrl;
           audio.load();
           var fileName = file.name || 'audio-local';
