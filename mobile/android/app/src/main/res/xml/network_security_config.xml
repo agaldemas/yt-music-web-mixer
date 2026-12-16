@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cleartext stays off globally; only the loopback listener of the embedded
+     server (http://localhost:18734, bound to 127.0.0.1) is exempt. Everything
+     remote is HTTPS. The page must be loaded from "localhost", not the raw IP:
+     YouTube refuses embeds whose origin is a numeric loopback address
+     (iframe error 150), while "localhost" is accepted. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

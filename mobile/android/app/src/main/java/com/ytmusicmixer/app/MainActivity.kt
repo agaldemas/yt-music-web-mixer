@@ -1,0 +1,55 @@
+package com.ytmusicmixer.app
+
+import android.util.Log
+import com.facebook.react.ReactActivity
+import com.facebook.react.ReactActivityDelegate
+import com.facebook.react.defaults.DefaultReactActivityDelegate
+
+class MainActivity : ReactActivity() {
+
+  private var server: LocalServer? = null
+
+  /**
+   * Returns the name of the main component registered from JavaScript. This is used to schedule
+   * rendering of the component.
+   */
+  override fun getMainComponentName(): String = "YTMusicMixer"
+
+  /**
+   * Returns the instance of the [ReactActivityDelegate].
+   */
+  override fun createReactActivityDelegate(): ReactActivityDelegate =
+      DefaultReactActivityDelegate(this, mainComponentName)
+
+  override fun onStart() {
+    super.onStart()
+    if (BuildConfig.DEBUG) {
+      android.webkit.WebView.setWebContentsDebuggingEnabled(true)
+    }
+    startLocalServer()
+  }
+
+  override fun onStop() {
+    stopLocalServer()
+    super.onStop()
+  }
+
+  /**
+   * The WebView loads http://127.0.0.1:PORT, so the listener must exist before React
+   * mounts. Starting it here (rather than from JS) removes the readiness race.
+   */
+  private fun startLocalServer() {
+    if (server != null) return
+    server = try {
+      LocalServer(applicationContext).also { it.start() }
+    } catch (e: Exception) {
+      Log.e("LocalServer", "start failed on port ${LocalServer.PORT}", e)
+      null
+    }
+  }
+
+  private fun stopLocalServer() {
+    server?.stop()
+    server = null
+  }
+}

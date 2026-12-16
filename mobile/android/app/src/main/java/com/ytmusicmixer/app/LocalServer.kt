@@ -1,0 +1,406 @@
+package com.ytmusicmixer.app
+
+import android.content.Context
+import android.content.res.AssetManager
+import fi.iki.elonen.NanoHTTPD
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.io.InputStream
+import java.net.InetAddress
+import java.security.SecureRandom
+
+/**
+ * Loopback HTTP server embedded in the APK.
+ *
+ * It serves the bundled web app (`assets/web`) and the `/api/…` routes that the
+ * web client calls in relative form, so the existing frontend runs unchanged
+ * against an on-device backend instead of the desktop Express server.
+ *
+ * Bound to 127.0.0.1 only: nothing outside the device (and nothing outside the
+ * app sandbox, since no other app can reach an unexported loopback listener of a
+ * different UID on modern Android) can call it.
+ */
+class LocalServer(
+    private val context: Context,
+    private val port: Int = PORT,
+) : NanoHTTPD(HOST, port) {
+
+    companion object {
+        const val HOST = "127.0.0.1"
+        const val PORT = 18734
+        private const val WEB_ROOT = "web"
+
+        private val MIME = mapOf(
+            "html" to "text/html; charset=utf-8",
+            "js" to "text/javascript; charset=utf-8",
+            "mjs" to "text/javascript; charset=utf-8",
+            "css" to "text/css; charset=utf-8",
+            "json" to "application/json; charset=utf-8",
+            "svg" to "image/svg+xml",
+            "png" to "image/png",
+            "jpg" to "image/jpeg",
+            "jpeg" to "image/jpeg",
+            "gif" to "image/gif",
+            "webp" to "image/webp",
+            "ico" to "image/x-icon",
+            "mp3" to "audio/mpeg",
+            "wav" to "audio/wav",
+            "ogg" to "audio/ogg",
+            "m4a" to "audio/mp4",
+            "woff" to "font/woff",
+            "woff2" to "font/woff2",
+            "ttf" to "font/ttf",
+            "map" to "application/json; charset=utf-8",
+        )
+    }
+
+    /** Per-launch token, mirrored by `GET /api/session` (same contract as the desktop server). */
+    val token: String = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+
+    /**
+     * Never gzip a HEAD response.
+     *
+     * NanoHTTPD 2.3.1 writes the gzip body even for HEAD (no request-method
+     * check in `sendBody`), and `fetch(..., {method: 'HEAD'})` — which the web
+     * client uses on `/api/download-ready/:id` — never reads it. The leftover
+     * bytes stay in the keep-alive connection and corrupt the next response.
+     */
+    override fun useGzipWhenAccepted(r: Response): Boolean =
+        r.requestMethod != Method.HEAD && super.useGzipWhenAccepted(r)
+
+    override fun serve(session: IHTTPSession): Response {
+        val rawPath = session.uri.substringBefore('?')
+        android.util.Log.d("LocalServer", "${session.method} $rawPath")
+        return try {
+            when {
+                rawPath == "/api/session" -> json(Response.Status.OK, """{"token":"$token"}""")
+                rawPath == "/api/health" || rawPath == "/api/ready" -> json(
+                    Response.Status.OK,
+                    """{"ok":true,"ready":true,"port":$port,"host":"$HOST","capabilities":{"metadata":true,"audio":true,"scPreviewBatch":0}}""",
+                )
+                rawPath == "/api/config" -> json(Response.Status.OK, """{"maxTrackDurationSec":1800,"scratchMaxDurationSec":600}""")
+                rawPath == "/api/queue" -> json(
+                    Response.Status.OK,
+                    """{"ok":true,"count":0,"maxEntries":50,"totals":{"durationSec":0,"cached":0,"downloading":0,"unresolved":0},"items":[]}""",
+                )
+                rawPath == "/api/msg/list" -> json(Response.Status.OK, """{"ok":true,"head":null,"pending":0}""")
+                rawPath == "/api/library" -> json(Response.Status.OK, """{"configured":false,"name":"","audio":true}""")
+                rawPath == "/api/msg/events" -> newFixedLengthResponse(Response.Status.NO_CONTENT, "text/plain", "")
+                rawPath.startsWith("/api/streams/") -> streams(rawPath.removePrefix("/api/streams/"))
+                rawPath.startsWith("/api/meta/") -> meta(rawPath.removePrefix("/api/meta/"))
+                rawPath.startsWith("/api/video-info/") -> videoInfo(rawPath.removePrefix("/api/video-info/"))
+                rawPath.startsWith("/api/progress/") -> progress(rawPath.removePrefix("/api/progress/"))
+                rawPath.startsWith("/api/download-ready/") ->
+                    downloadReady(rawPath.removePrefix("/api/download-ready/"))
+                rawPath.startsWith("/api/prepare/") -> prepare(rawPath.removePrefix("/api/prepare/"))
+                rawPath.startsWith("/api/audio/") -> serveAudio(session, rawPath.removePrefix("/api/audio/"))
+                rawPath.startsWith("/api/download/") -> downloadMp3(session, rawPath.removePrefix("/api/download/"))
+                rawPath.startsWith("/api/") -> json(
+                    Response.Status.NOT_IMPLEMENTED,
+                    """{"error":"not_implemented","route":"$rawPath"}""",
+                )
+                else -> serveAsset(session, rawPath)
+            }
+        } catch (e: FileNotFoundException) {
+            json(Response.Status.NOT_FOUND, """{"error":"not_found","path":"$rawPath"}""")
+        } catch (e: IllegalArgumentException) {
+            // normalize() refuses ".." this way; answer like any missing asset
+            // instead of letting the exception kill the connection.
+            json(Response.Status.NOT_FOUND, """{"error":"not_found","path":"$rawPath"}""")
+        } catch (e: IOException) {
+            json(Response.Status.INTERNAL_ERROR, """{"error":"io_error"}""")
+        }
+    }
+
+    private fun serveAsset(session: IHTTPSession, rawPath: String): Response {
+        val relative = normalize(rawPath)
+        val assetPath = "$WEB_ROOT/$relative"
+        val assets: AssetManager = context.assets
+
+        val length = assetLength(assets, assetPath)
+        if (length < 0) throw FileNotFoundException(rawPath)
+
+        val mime = MIME[assetPath.substringAfterLast('.', "").lowercase()] ?: "application/octet-stream"
+        val headers = mutableMapOf(
+            "Access-Control-Allow-Origin" to "*",
+            "Accept-Ranges" to "bytes",
+            "Cache-Control" to "no-cache",
+        )
+
+        val range = session.headers["range"]
+        if (range != null && length > 0) {
+            val parsed = parseRange(range, length)
+            if (parsed != null) {
+                val (start, end) = parsed
+                val chunk = end - start + 1
+                headers["Content-Range"] = "bytes $start-$end/$length"
+                val stream = assets.open(assetPath).also { it.skipFully(start) }
+                return newFixedLengthResponse(Response.Status.PARTIAL_CONTENT, mime, stream, chunk).apply {
+                    headers.forEach { (k, v) -> addHeader(k, v) }
+                }
+            }
+        }
+
+        // A HEAD response must advertise the real size while sending no body:
+        // the declared length drives the Content-Length header, and the empty
+        // stream is what actually gets written.
+        val body: InputStream = if (session.method == Method.HEAD) ByteArrayInputStream(ByteArray(0)) else assets.open(assetPath)
+        return newFixedLengthResponse(Response.Status.OK, mime, body, length).apply {
+            headers.forEach { (k, v) -> addHeader(k, v) }
+        }
+    }
+
+    private fun json(status: Response.Status, payload: String): Response =
+        newFixedLengthResponse(status, "application/json; charset=utf-8", payload).apply {
+            addHeader("Cache-Control", "no-store")
+            addHeader("Access-Control-Allow-Origin", "*")
+        }
+
+    // --- audio pipeline routes -------------------------------------------
+
+    private val VIDEO_ID = Regex("^[A-Za-z0-9_-]{11}$")
+
+    /** NanoHTTPD has no 502 in its enum; the client expects a gateway error here. */
+    private val BAD_GATEWAY: Response.IStatus = object : Response.IStatus {
+        override fun getRequestStatus(): Int = 502
+        override fun getDescription(): String = "502 Bad Gateway"
+    }
+
+    private fun gatewayError(payload: String): Response =
+        newFixedLengthResponse(BAD_GATEWAY, "application/json; charset=utf-8", payload).apply {
+            addHeader("Cache-Control", "no-store")
+        }
+
+    private fun streams(id: String): Response {
+        if (!VIDEO_ID.matches(id)) return invalidId()
+        return try {
+            val meta = AudioCache.describe(context, id)
+            json(
+                Response.Status.OK,
+                buildString {
+                    append("{\"title\":").append(quote(meta.title))
+                    append(",\"duration\":").append(meta.durationSec)
+                    append(",\"thumbnailUrl\":").append(quote(meta.thumbnailUrl))
+                    append(",\"uploader\":").append(quote(meta.uploader))
+                    append(",\"proxyUrl\":\"\",\"views\":0,\"uploadDate\":\"\"")
+                    append(",\"description\":").append(quote(meta.description.take(4000)))
+                    append(",\"audioAvailable\":true")
+                    append(",\"audioStreams\":[{\"url\":\"/api/audio/").append(id)
+                    append("\",\"format\":\"MP3\",\"bitrate\":96,\"mimeType\":\"audio/mpeg\",\"videoOnly\":false}]")
+                    append(",\"videoStreams\":[]}")
+                },
+            )
+        } catch (e: Throwable) {
+            gatewayError("""{"error":${quote(messageOf(e))},"code":"extract"}""")
+        }
+    }
+
+    private fun meta(id: String): Response {
+        if (!VIDEO_ID.matches(id)) return invalidId()
+        return try {
+            val meta = AudioCache.describe(context, id)
+            json(
+                Response.Status.OK,
+                buildString {
+                    append("{\"id\":").append(quote(id))
+                    append(",\"title\":").append(quote(meta.title))
+                    append(",\"uploader\":").append(quote(meta.uploader))
+                    append(",\"duration\":").append(meta.durationSec)
+                    append(",\"thumbnailUrl\":").append(quote(meta.thumbnailUrl))
+                    append(",\"description\":").append(quote(meta.description.take(4000)))
+                    append(",\"views\":0,\"uploadDate\":\"\"}")
+                },
+            )
+        } catch (e: Throwable) {
+            gatewayError("""{"error":${quote(messageOf(e))},"code":"extract"}""")
+        }
+    }
+
+    private fun videoInfo(id: String): Response {
+        if (!VIDEO_ID.matches(id)) return invalidId()
+        return try {
+            val meta = AudioCache.metaOf(id) ?: AudioCache.describe(context, id)
+            json(
+                Response.Status.OK,
+                """{"title":${quote(meta.title)},"uploader":${quote(meta.uploader)},"thumbnailUrl":${quote(meta.thumbnailUrl)}}""",
+            )
+        } catch (e: Throwable) {
+            json(Response.Status.NOT_FOUND, """{"error":"Titre indisponible."}""")
+        }
+    }
+
+    private fun progress(id: String): Response {
+        if (!VIDEO_ID.matches(id)) return invalidId()
+        val stage = AudioCache.stageOf(id)
+        val body = buildString {
+            append("{\"videoId\":").append(quote(id))
+            append(",\"ready\":").append(AudioCache.isReady(context, id))
+            append(",\"progress\":")
+            if (stage == null) {
+                append("null")
+            } else {
+                append("{\"stage\":").append(quote(stage.name))
+                append(",\"percent\":").append(stage.percent).append("}")
+            }
+            append("}")
+        }
+        return json(Response.Status.OK, body)
+    }
+
+    private fun downloadReady(id: String): Response {
+        if (!VIDEO_ID.matches(id)) return json(Response.Status.BAD_REQUEST, """{"error":"videoId invalide."}""")
+        return if (AudioCache.isReady(context, id)) {
+            newFixedLengthResponse(Response.Status.OK, "text/plain", "")
+        } else {
+            newFixedLengthResponse(Response.Status.NO_CONTENT, "text/plain", "")
+        }
+    }
+
+    /** Warm the cache without streaming (the client preloads the next track). */
+    private fun prepare(id: String): Response {
+        if (!VIDEO_ID.matches(id)) return invalidId()
+        if (!AudioCache.isReady(context, id) && AudioCache.stageOf(id) == null) {
+            Thread {
+                try {
+                    AudioCache.ensure(context, id)
+                    AudioCache.prune(context)
+                } catch (_: Throwable) {
+                    // Failures surface through /api/progress; nothing to report here.
+                }
+            }.start()
+        }
+        return json(Response.Status.ACCEPTED, """{"queued":true}""")
+    }
+
+    private fun serveAudio(session: IHTTPSession, id: String): Response {
+        if (!VIDEO_ID.matches(id)) return invalidId()
+        val file = try {
+            AudioCache.ensure(context, id)
+        } catch (e: Throwable) {
+            return gatewayError("""{"error":${quote(messageOf(e))},"code":"extract"}""")
+        }
+        return serveFile(session, file, "audio/mpeg", null)
+    }
+
+    private fun downloadMp3(session: IHTTPSession, id: String): Response {
+        if (!VIDEO_ID.matches(id)) return invalidId()
+        val file = try {
+            AudioCache.ensure(context, id)
+        } catch (e: Throwable) {
+            return gatewayError("""{"error":${quote(messageOf(e))},"code":"extract"}""")
+        }
+        val name = AudioCache.metaOf(id)?.title?.replace(Regex("[^A-Za-z0-9 _-]"), "").orEmpty()
+        val safe = if (name.isBlank()) id else name
+        return serveFile(session, file, "audio/mpeg", "$safe.mp3")
+    }
+
+    private fun invalidId(): Response =
+        json(Response.Status.BAD_REQUEST, """{"error":"videoId invalide."}""")
+
+    private fun messageOf(e: Throwable): String {
+        val text = (e as? com.chaquo.python.PyException)?.message ?: e.message ?: e.toString()
+        return text.lineSequence().lastOrNull { it.isNotBlank() }?.take(300) ?: text.take(300)
+    }
+
+    /** Serves a cache file with HTTP Range support (required for seeking). */
+    private fun serveFile(
+        session: IHTTPSession,
+        file: File,
+        mime: String,
+        downloadName: String?,
+    ): Response {
+        val length = file.length()
+        val headers = mutableMapOf("Accept-Ranges" to "bytes", "Cache-Control" to "no-store")
+        if (downloadName != null) {
+            headers["Content-Disposition"] = "attachment; filename=\"$downloadName\""
+        }
+        val range = session.headers["range"]
+        if (range != null && length > 0) {
+            val parsed = parseRange(range, length)
+            if (parsed != null) {
+                val (start, end) = parsed
+                val chunk = end - start + 1
+                headers["Content-Range"] = "bytes $start-$end/$length"
+                val stream = java.io.FileInputStream(file).apply { channel.position(start) }
+                return newFixedLengthResponse(Response.Status.PARTIAL_CONTENT, mime, stream, chunk).apply {
+                    headers.forEach { (key, value) -> addHeader(key, value) }
+                }
+            }
+        }
+        return newFixedLengthResponse(
+            Response.Status.OK,
+            mime,
+            java.io.FileInputStream(file),
+            length,
+        ).apply {
+            headers.forEach { (key, value) -> addHeader(key, value) }
+        }
+    }
+
+    private fun quote(value: String): String =
+        "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "") + "\""
+
+    /** Rejects traversal and maps a directory request onto `index.html`. */
+    private fun normalize(rawPath: String): String {
+        val clean = rawPath.trimStart('/')
+        if (clean.isEmpty()) return "index.html"
+        require(!clean.split('/').contains(".."))
+        return if (clean.endsWith("/")) "${clean}index.html" else clean
+    }
+
+    private fun assetLength(assets: AssetManager, path: String): Long = try {
+        assets.openFd(path).use { it.length }
+    } catch (e: IOException) {
+        // Compressed assets have no file descriptor: fall back to a full read.
+        try {
+            assets.open(path).use { input ->
+                val buffer = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                }
+                total
+            }
+        } catch (e2: IOException) {
+            -1L
+        }
+    }
+
+    private fun parseRange(header: String, length: Long): Pair<Long, Long>? {
+        val spec = header.removePrefix("bytes=").substringBefore(',')
+        val parts = spec.split('-', limit = 2)
+        if (parts.size != 2) return null
+        val startText = parts[0].trim()
+        val endText = parts[1].trim()
+        return when {
+            startText.isEmpty() && endText.isEmpty() -> null
+            startText.isEmpty() -> {
+                val suffix = endText.toLongOrNull() ?: return null
+                val start = (length - suffix).coerceAtLeast(0)
+                start to (length - 1)
+            }
+            else -> {
+                val start = startText.toLongOrNull() ?: return null
+                val end = endText.toLongOrNull()?.coerceAtMost(length - 1) ?: (length - 1)
+                if (start > end || start >= length) null else start to end
+            }
+        }
+    }
+
+    private fun InputStream.skipFully(count: Long) {
+        var remaining = count
+        while (remaining > 0) {
+            val skipped = skip(remaining)
+            if (skipped <= 0) {
+                if (read() < 0) break
+                remaining -= 1
+            } else {
+                remaining -= skipped
+            }
+        }
+    }
+}

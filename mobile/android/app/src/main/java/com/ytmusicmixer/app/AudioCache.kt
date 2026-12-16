@@ -1,0 +1,309 @@
+package com.ytmusicmixer.app
+
+import android.content.Context
+import com.arthenica.ffmpegkit.FFmpegKit
+import com.arthenica.ffmpegkit.ReturnCode
+import com.chaquo.python.Python
+import dev.ffmpegkit_maintained.ytdlp.YtDlp
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
+
+/**
+ * On-device replacement for the desktop audio pipeline.
+ *
+ * yt-dlp (through its Python API, embedded by Chaquopy) resolves the best
+ * audio format, the bytes are downloaded, then ffmpeg transcodes them to MP3
+ * with a 96 kbps lame stream, which is what the web client expects from
+ * `/api/audio/:id` (seekable, cacheable, saveable).
+ *
+ * One lock per track id so two decks asking for the same video share a single
+ * extraction instead of racing.
+ */
+object AudioCache {
+
+    /** Metadata kept in memory for `/api/streams/:id` and `/api/meta/:id`. */
+    data class TrackMeta(
+        val id: String,
+        val title: String,
+        val uploader: String,
+        val durationSec: Int,
+        val thumbnailUrl: String,
+        val description: String,
+    )
+
+    /** Stage + percentage reported by `/api/progress/:id`. */
+    data class Stage(val name: String, val percent: Int)
+
+    private const val MP3_BITRATE = "96k"
+    private const val MIN_VALID_BYTES = 2048L
+
+    /** Pinned yt-dlp wheel shipped in `assets/python`; refresh when YouTube breaks it. */
+    private const val YT_DLP_WHEEL = "yt_dlp-2026.12.12-py3-none-any.whl"
+
+    private val locks = ConcurrentHashMap<String, ReentrantLock>()
+    private val stages = ConcurrentHashMap<String, Stage>()
+    private val metas = ConcurrentHashMap<String, TrackMeta>()
+
+    @Volatile
+    private var pythonReady = false
+
+    fun audioDir(context: Context): File = File(context.cacheDir, "audio").apply { mkdirs() }
+
+    /** Starts Python and installs the pinned yt-dlp wheel (safe to call often). */
+    fun warmUp(context: Context) = ensurePython(context)
+
+    fun mp3File(context: Context, id: String): File = File(audioDir(context), "$id.mp3")
+
+    fun isReady(context: Context, id: String): Boolean =
+        mp3File(context, id).let { it.exists() && it.length() > MIN_VALID_BYTES }
+
+    fun stageOf(id: String): Stage? = stages[id]
+
+    fun metaOf(id: String): TrackMeta? = metas[id]
+
+    /** Extracts metadata only (no media download) and caches it. */
+    fun describe(context: Context, id: String): TrackMeta {
+        metas[id]?.let { return it }
+        val extracted = extract(context, id)
+        metas[id] = extracted.meta
+        return extracted.meta
+    }
+
+    /**
+     * Blocking: returns the cached MP3, extracting it first when needed.
+     * Throws [IllegalStateException] with a user-readable message on failure.
+     */
+    fun ensure(context: Context, id: String): File {
+        val file = mp3File(context, id)
+        if (isReady(context, id)) return file
+
+        val lock = locks.getOrPut(id) { ReentrantLock() }
+        lock.lock()
+        try {
+            if (isReady(context, id)) return file
+
+            stages[id] = Stage("extract", 2)
+            val extracted = extract(context, id)
+            metas[id] = extracted.meta
+
+            // yt-dlp downloads far faster than a plain HttpURLConnection (which
+            // googlevideo throttles to a crawl): it chunks the ranges itself.
+            stages[id] = Stage("download", 8)
+            val source = downloadWithYtDlp(context, id, extracted) { percent ->
+                stages[id] = Stage("download", 8 + percent * 62 / 100)
+            }
+
+            stages[id] = Stage("convert", 72)
+            val target = File(audioDir(context), "$id.tmp.mp3")
+            if (target.exists()) target.delete()
+            transcode(source, target)
+            source.delete()
+
+            if (!target.exists() || target.length() <= MIN_VALID_BYTES) {
+                target.delete()
+                throw IllegalStateException("ffmpeg n'a produit aucun MP3 exploitable.")
+            }
+            if (file.exists()) file.delete()
+            if (!target.renameTo(file)) {
+                target.copyTo(file, overwrite = true)
+                target.delete()
+            }
+            return file
+        } finally {
+            stages.remove(id)
+            lock.unlock()
+        }
+    }
+
+    /** Deletes cached tracks beyond [keep] files, oldest first. */
+    fun prune(context: Context, keep: Int = 12) {
+        val files = audioDir(context).listFiles { f -> f.name.endsWith(".mp3") } ?: return
+        if (files.size <= keep) return
+        files.sortedBy { it.lastModified() }.dropLast(keep).forEach { it.delete() }
+    }
+
+    // --- extraction -------------------------------------------------------
+
+    private class Extracted(
+        val meta: TrackMeta,
+        val sizeEstimate: Long,
+    )
+
+    private fun ensurePython(context: Context) {
+        if (pythonReady) return
+        synchronized(this) {
+            if (pythonReady) return
+            YtDlp.init(context)
+            installBundledYtDlp(context)
+            pythonReady = true
+        }
+    }
+
+    /**
+     * Puts a recent yt-dlp ahead of the one shipped by the yt-dlp-android AAR.
+     *
+     * YouTube breaks older extractors within weeks (the bundled 2026.6.9 got
+     * "HTTP 403 Forbidden" on every media URL), and the AAR refuses in-app
+     * updates, so a pinned wheel is bundled in the APK and imported straight
+     * from the zip (zipimport): no extraction, one asset to refresh.
+     */
+    private fun installBundledYtDlp(context: Context) {
+        val dir = File(context.filesDir, "python").apply { mkdirs() }
+        val target = File(dir, YT_DLP_WHEEL)
+        val stamp = File(dir, "wheel.name")
+        val installed = stamp.takeIf { it.exists() }?.readText()
+        if (!target.exists() || installed != YT_DLP_WHEEL) {
+            context.assets.open("python/$YT_DLP_WHEEL").use { input ->
+                FileOutputStream(target).use { output -> input.copyTo(output) }
+            }
+            stamp.writeText(YT_DLP_WHEEL)
+        }
+
+        // Drop any yt_dlp the AAR may have imported, then put the wheel first.
+        // Done through the API (no `exec`: Chaquopy cannot build a frame for it
+        // from a Java thread and raises "SystemError: frame does not exist").
+        val sys = Python.getInstance().getModule("sys")
+        val builtins = Python.getInstance().getModule("builtins")
+        val modules = sys.get("modules")!!
+        // dict_keys is not indexable: wrap it in list() before reading it.
+        val stale = builtins.callAttr("list", modules.callAttr("keys")).asList()
+            .map { it.toString() }
+            .filter { it == "yt_dlp" || it.startsWith("yt_dlp.") }
+        stale.forEach { modules.callAttr("__delitem__", it) }
+        sys.get("path")!!.callAttr("insert", 0, target.absolutePath)
+    }
+
+    private fun extract(context: Context, id: String): Extracted {
+        ensurePython(context)
+        val python = Python.getInstance()
+        val module = python.getModule("yt_dlp")
+        val options = python.getModule("builtins").callAttr("dict")
+        options.callAttr("__setitem__", "skip_download", true)
+        options.callAttr("__setitem__", "quiet", true)
+        options.callAttr("__setitem__", "no_warnings", true)
+        options.callAttr("__setitem__", "noplaylist", true)
+        options.callAttr("__setitem__", "format", "bestaudio/best")
+        options.callAttr("__setitem__", "extract_flat", false)
+
+        val json = try {
+            val ydl = module.callAttr("YoutubeDL", options)
+            val info = ydl.callAttr("extract_info", "https://www.youtube.com/watch?v=$id", false)
+            val sanitized = ydl.callAttr("sanitize_info", info)
+            python.getModule("json").callAttr("dumps", sanitized).toString()
+        } catch (e: Throwable) {
+            throw IllegalStateException("Extraction yt-dlp échouée : ${messageOf(e)}")
+        }
+
+        val root = JSONObject(json)
+        val url = root.optString("url")
+        if (url.isEmpty()) {
+            throw IllegalStateException("Aucun flux audio direct renvoyé par yt-dlp.")
+        }
+
+        val meta = TrackMeta(
+            id = id,
+            title = root.optString("title", ""),
+            uploader = root.optString("uploader", root.optString("channel", "")),
+            durationSec = root.optInt("duration", 0),
+            thumbnailUrl = root.optString("thumbnail", ""),
+            description = root.optString("description", ""),
+        )
+        val sizeEstimate = maxOf(root.optLong("filesize", 0L), root.optLong("filesize_approx", 0L))
+        return Extracted(meta, sizeEstimate)
+    }
+
+    private fun messageOf(e: Throwable): String {
+        val text = (e as? com.chaquo.python.PyException)?.message ?: e.message ?: e.toString()
+        return text.lineSequence().lastOrNull { it.isNotBlank() }?.take(300) ?: text.take(300)
+    }
+
+    // --- download ---------------------------------------------------------
+
+    /**
+     * Downloads the audio through yt-dlp itself.
+     *
+     * A plain HttpURLConnection gets throttled by googlevideo to a few KB/s on
+     * these URLs; yt-dlp requests the ranges in chunks and is ~50x faster here.
+     */
+    private fun downloadWithYtDlp(
+        context: Context,
+        id: String,
+        extracted: Extracted,
+        onPercent: (Int) -> Unit,
+    ): File {
+        val dir = audioDir(context)
+        dir.listFiles { f -> f.name.startsWith("$id.src.") }?.forEach { it.delete() }
+        val template = File(dir, "$id.src.%(ext)s").absolutePath
+
+        val python = Python.getInstance()
+        val options = python.getModule("builtins").callAttr("dict")
+        options.callAttr("__setitem__", "quiet", true)
+        options.callAttr("__setitem__", "no_warnings", true)
+        options.callAttr("__setitem__", "noplaylist", true)
+        options.callAttr("__setitem__", "format", "bestaudio/best")
+        options.callAttr("__setitem__", "outtmpl", template)
+        options.callAttr("__setitem__", "retries", 3)
+        options.callAttr("__setitem__", "fragment_retries", 3)
+        options.callAttr("__setitem__", "socket_timeout", 20)
+        options.callAttr("__setitem__", "concurrent_fragment_downloads", 4)
+
+        // Percent comes from the growing .part file (yt-dlp callbacks cannot be
+        // handed to Kotlin cleanly through Chaquopy).
+        val expected = extracted.sizeEstimate
+        val watcher = Thread {
+            try {
+                while (!Thread.currentThread().isInterrupted) {
+                    val part = dir.listFiles { f -> f.name.startsWith("$id.src.") }
+                        ?.maxByOrNull { it.length() }
+                    if (expected > 0 && part != null) {
+                        onPercent(((part.length() * 100) / expected).toInt().coerceIn(0, 99))
+                    }
+                    Thread.sleep(600)
+                }
+            } catch (_: InterruptedException) {
+                // Download finished.
+            }
+        }
+        watcher.isDaemon = true
+        watcher.start()
+
+        try {
+            val ydl = python.getModule("yt_dlp").callAttr("YoutubeDL", options)
+            ydl.callAttr("download", arrayOf("https://www.youtube.com/watch?v=$id"))
+        } catch (e: Throwable) {
+            throw IllegalStateException("Téléchargement audio échoué : ${messageOf(e)}")
+        } finally {
+            watcher.interrupt()
+        }
+
+        val produced = dir.listFiles { f -> f.name.startsWith("$id.src.") && !f.name.endsWith(".part") }
+            ?.filter { it.length() > MIN_VALID_BYTES }
+            ?.maxByOrNull { it.length() }
+            ?: throw IllegalStateException("Téléchargement audio incomplet.")
+        onPercent(100)
+        return produced
+    }
+
+    // --- ffmpeg -----------------------------------------------------------
+
+    private fun transcode(source: File, target: File) {
+        val command = buildString {
+            append("-hide_banner -nostdin -y -i ")
+            append(quoteArg(source.absolutePath))
+            append(" -vn -acodec libmp3lame -b:a ")
+            append(MP3_BITRATE)
+            append(" -id3v2_version 3 ")
+            append(quoteArg(target.absolutePath))
+        }
+        val session = FFmpegKit.execute(command)
+        if (!ReturnCode.isSuccess(session.returnCode)) {
+            val detail = (session.failStackTrace ?: session.output ?: "").takeLast(400)
+            throw IllegalStateException("Conversion MP3 échouée : $detail")
+        }
+    }
+
+    private fun quoteArg(value: String): String = "\"" + value.replace("\"", "\\\"") + "\""
+}
