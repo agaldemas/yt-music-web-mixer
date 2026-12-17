@@ -1474,10 +1474,11 @@ body.mode-piped .dt-seek::-moz-range-thumb { background: #6ee7b7; }
 }
 @keyframes dt-spin { to { transform: rotate(360deg); } }
 
-/* ===== Barre de mixage fixe en bas ===== */
+/* ===== Barre de mixage collée en bas (tous les modes) ===== */
 .mixer-bar {
   position: sticky;
   bottom: 0;
+  z-index: 20;              /* au-dessus des lecteurs, qui portent un z-index */
   display: flex;
   align-items: center;
   gap: 18px;
@@ -1605,33 +1606,35 @@ body.mode-iframe .mixer-voiceover { display: none; }
 @media (max-width: 980px) and (orientation: portrait) {
   .decks { grid-template-columns: minmax(0, 1fr); }
 }
+/* Fenêtre étroite (téléphone, portrait comme paysage) : la barre reste collée
+   en bas et tient sur une seule ligne défilante. Le crossfader puis le master
+   sont en tête, pour rester atteignables sans défiler dans la barre. */
 @media (max-width: 980px) {
-  .mixer-bar { position: static; gap: 10px; }
-  .mixer-group { flex-wrap: wrap; max-width: 100%; }
-  .mixer-crossfade { flex-basis: 100%; min-width: 0; flex-wrap: nowrap; padding-block: 12px; }
-  .mixer-crossfade input, .mixer-master input { min-width: 0; }
+  .mixer-bar {
+    flex-wrap: nowrap;
+    gap: 14px;
+    padding: 6px 10px;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .mixer-group { flex-wrap: nowrap; flex: 0 0 auto; }
+  .mixer-crossfade { order: 1; flex: 1 1 160px; min-width: 140px; padding-block: 0; }
+  .mixer-master { order: 2; padding-left: 10px; border-left: 1px solid #2e3444; }
+  .mixer-transport { order: 3; }
+  .mixer-voiceover { order: 4; }
+  .mixer-sync { order: 5; }
+  .mixer-visualizer { order: 6; }
+  .mixer-crossfade input, .mixer-master input { min-width: 90px; }
 }
 
-/* Paysage sur téléphone (hauteur faible) : en-tête compact et barre de mixage
-   sur une seule ligne, pour laisser la hauteur aux deux decks alignés. */
+/* Paysage sur téléphone (hauteur faible) : en-tête compact et decks resserrés,
+   pour laisser un maximum de hauteur aux deux voies alignées. */
 @media (orientation: landscape) and (max-height: 620px) {
   .app-header { padding: 6px 12px; }
   .app-header h1 { font-size: 0.95rem; }
   .header-btn { padding: 4px 9px; font-size: 0.8rem; }
   .player-mode-btn { padding: 4px 10px; }
   .decks { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 8px; }
-  .mixer-bar {
-    position: sticky;
-    z-index: 20;              /* au-dessus des lecteurs, qui portent un z-index */
-    flex-wrap: nowrap;
-    gap: 10px;
-    padding: 6px 10px;
-    overflow-x: auto;
-    overflow-y: hidden;
-  }
-  .mixer-group { flex-wrap: nowrap; flex: 0 0 auto; }
-  .mixer-crossfade { flex: 1 1 180px; min-width: 150px; padding-block: 0; }
-  .mixer-crossfade input, .mixer-master input { min-width: 90px; }
   .deck-search { gap: 4px; padding-inline: 8px; }
   .deck-transport { margin-block: 6px; }
 }

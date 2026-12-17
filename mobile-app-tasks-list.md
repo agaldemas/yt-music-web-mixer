@@ -174,7 +174,7 @@ Socle de départ : projet React Native Android déjà fonctionnel sur cette mach
 
 - [x] `android:screenOrientation="fullSensor"` dans `AndroidManifest.xml` : l'app suit la rotation, plus aucun verrou d'orientation.
 - [x] Layout adaptatif plutôt qu'un verrou (l'API 37 ignore le lock au-delà de sw 600 dp) : `.decks` passe à deux colonnes dès qu'il y a de la largeur, une seule en portrait étroit.
-- [x] Paysage sur téléphone : en-tête compact, barre de mixage collante sur une ligne (crossfader + master visibles, groupe de synchronisation en fin de barre), decks A et B côte à côte. Vérifié en Chromium à 915×412, 844×390 et 667×375 : 2 colonnes, aucun débordement horizontal.
+- [x] Paysage sur téléphone : en-tête compact, decks A et B côte à côte. Vérifié en Chromium à 915×412, 844×390 et 667×375 : 2 colonnes, aucun débordement horizontal.
 - [ ] Vérifier la rotation sur appareil : elle ne doit pas interrompre la lecture (`configChanges` couvre déjà `orientation|screenSize`, donc pas de recréation d'activité).
 - [x] **Lecture en arrière-plan** (API 37) : `PlaybackService` (foreground service `mediaPlayback`) + wake lock + notification, démarré/arrêté par `PlaybackModule.kt` sur signal du hook JS (`{type:'playback'}`). `MainActivity.onStop()` ne coupe plus le serveur tant que le service tourne.
 - [x] **Mode DJ en arrière-plan** : fonctionne (le son sort d'un `<audio>` same-origin servi par le serveur embarqué).
@@ -257,9 +257,10 @@ Socle de départ : projet React Native Android déjà fonctionnel sur cette mach
 
 ## 9. Adaptations Android du CSS existant [ ]
 
-Le CSS existant empile les decks sous 980 px **en portrait** (`@media (max-width: 980px) and (orientation: portrait)`). En portrait mobile (~390-414px), l'app passe donc en layout 1 colonne (deck A empilé au-dessus du deck B), et un téléphone en **paysage** (667-915 px de large) garde les deux decks côte à côte. Le bloc `@media (orientation: landscape) and (max-height: 620px)` rend la vue utilisable sur 375-412 px de haut : en-tête compact, `.decks` forcé à 2 colonnes, barre de mixage collante sur une ligne avec défilement horizontal (crossfader et master visibles en premier, groupe de synchronisation à droite).
+Le CSS empile les decks sous 980 px **en portrait** (`@media (max-width: 980px) and (orientation: portrait)`). En portrait mobile (~390-414px), l'app passe donc en layout 1 colonne (deck A empilé au-dessus du deck B), et un téléphone en **paysage** (667-915 px de large) garde les deux decks côte à côte. La barre de mixage est `sticky`, au bas du viewport, avec un `z-index` supérieur aux lecteurs, dans tous les modes (YouTube, DJ, SoundCloud) et à toutes les tailles. Sous 980 px, elle reste une ligne horizontalement défilante, avec crossfader et master en premier ; le bloc paysage compacte seulement l'en-tête et les decks.
 
-- [x] Rendu 1 colonne en portrait : deck A → deck B → barre de mixage (`flex-wrap`)
+- [x] Barre de mixage visible et calée en bas en desktop, portrait et paysage, dans les trois modes : vérifié en Chromium par géométrie et hit-test de la barre
+- [x] Rendu 1 colonne en portrait : deck A → deck B, barre de mixage collante
 - [x] Rendu 2 colonnes en paysage, barre de mixage sur une seule ligne : vérifié à 915×412, 844×390 et 667×375
 - [ ] Forcer **2 colonnes côte à côte aussi en portrait** (comme sur l'image de référence) : écarté pour l'instant, les lecteurs tomberaient à ~180px chacun → peu lisible.
 - [ ] **Viewport meta** : `index.html` a déjà `<meta name="viewport" content="width=device-width, initial-scale=1.0">` → correct pour mobile
