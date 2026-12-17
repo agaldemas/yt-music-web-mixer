@@ -7,9 +7,11 @@
  * FLAC) et présence d'une pochette.
  *
  * Les tags et la pochette passent par `ID3` (`js/id3.js`) : aucune seconde
- * implémentation du parseur ID3. La lecture du fichier suit les deux sources du
- * deck local : dossier associé dans le navigateur (`FolderLibrary.resolve`),
- * sinon dossier servi par le backend (`/api/library/file`, HTTP Range).
+ * implémentation du parseur ID3. La lecture du fichier suit trois sources :
+ * dossier associé dans le navigateur (`FolderLibrary.resolve`), fichier servi
+ * par le backend (`/api/library/file`, HTTP Range), et `{ kind: 'url', url }`
+ * pour un MP3 déjà en cache (`/api/audio/:id`) — le serveur embarqué de
+ * l'application Android n'a pas de route de fiche technique.
  *
  * Aucune dépendance, aucun appel réseau obligatoire : un fichier dont le
  * conteneur n'est pas reconnu reste décrit par sa taille et son extension.
@@ -353,24 +355,38 @@
     });
   }
 
+  // Lecture d'un en-tête par HTTP Range. Deux sources l'utilisent : le fichier
+  // de la bibliothèque du backend (`/api/library/file`) et le MP3 déjà en cache
+  // servi par `/api/audio/:id` — le parseur reste le même.
+  function readUrl(url, end) {
+    var api = host() || {};
+    var doFetch = api.LocalAPI && typeof api.LocalAPI.fetch === 'function'
+      ? function (target, options) { return api.LocalAPI.fetch(target, options); }
+      : (typeof fetch === 'function' ? fetch : null);
+    if (!doFetch) return Promise.resolve(null);
+    return Promise.resolve(doFetch(url, { cache: 'no-store', headers: { Range: 'bytes=0-' + end } }))
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        var range = res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-range') : '';
+        var total = Number(String(range || '').split('/').pop());
+        return res.arrayBuffer().then(function (buffer) {
+          return { bytes: new Uint8Array(buffer), size: Number.isFinite(total) && total > 0 ? total : null };
+        });
+      });
+  }
+
   function readServer(path, end) {
     var api = host() || {};
     if (!api.LocalAPI || !api.MusicLibrary) return Promise.resolve(null);
     return api.LocalAPI.getToken().then(function (token) {
-      var url = api.MusicLibrary.url(path, token);
-      return api.LocalAPI.fetch(url, { cache: 'no-store', headers: { Range: 'bytes=0-' + end } })
-        .then(function (res) {
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-          var range = res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-range') : '';
-          var total = Number(String(range || '').split('/').pop());
-          return res.arrayBuffer().then(function (buffer) {
-            return { bytes: new Uint8Array(buffer), size: Number.isFinite(total) && total > 0 ? total : null };
-          });
-        });
+      return readUrl(api.MusicLibrary.url(path, token), end);
     });
   }
 
   function readChannel(source, end) {
+    if (source.kind === 'url' && source.url) {
+      return readUrl(source.url, end).catch(function () { return null; });
+    }
     if (source.kind === 'file' && source.file) {
       return readSlice(source.file, end).catch(function () { return null; });
     }
@@ -518,12 +534,33 @@
     return { brief: brief, rows: rows };
   }
 
+  // Remplit une liste de définition avec les lignes de `format()` : le popup
+  // d'identification, la fiche du bandeau now-playing et la fiche d'une entrée
+  // de playlist partagent ce rendu.
+  function renderRows(list, rows) {
+    // Le document vient de la liste elle-même : ce rendu sert aussi côté
+    // serveur de test, où `window` n'existe pas.
+    var doc = (list && list.ownerDocument) || (host() && host().document);
+    if (!list || !doc) return 0;
+    list.textContent = '';
+    (rows || []).forEach(function (row) {
+      var label = doc.createElement('dt');
+      label.textContent = row[0];
+      var value = doc.createElement('dd');
+      value.textContent = row[1];
+      list.appendChild(label);
+      list.appendChild(value);
+    });
+    return (rows || []).length;
+  }
+
   var api = {
     parse: parse,
     inspect: inspect,
     containerOf: containerOf,
     isAudioFile: isAudioFile,
     format: format,
+    renderRows: renderRows,
   };
   // Même parseur côté navigateur et côté serveur (fiche du MP3 en cache).
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

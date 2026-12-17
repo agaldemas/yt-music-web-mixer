@@ -2365,6 +2365,24 @@ body.mode-iframe .deck-scratch { display: none; }
   gap: 6px;
   padding: 8px 14px 0;
 }
+.queue-include-visible {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  color: #cbd5e1;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.queue-include-visible input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: #3b82f6;
+  cursor: pointer;
+}
+.queue-include-visible input:disabled { cursor: default; opacity: 0.45; }
 .queue-search-input {
   flex: 0 1 320px;
   max-width: 100%;
@@ -2483,6 +2501,22 @@ body.mode-iframe .deck-scratch { display: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Vignette et titre : la fiche du fichier s'ouvre au clic. */
+.queue-thumb-wrap,
+.queue-title { cursor: pointer; }
+.queue-thumb-wrap:hover .queue-thumb,
+.queue-title:hover { outline: 1px solid #3b82f6; outline-offset: 1px; }
+/* Fiche d'une entrée (popup `#queue-info-modal`) : même corps que la playlist,
+   une seule règle de largeur en plus. */
+.queue-info-modal .modal-content { max-width: 560px; }
+.queue-info-subtitle {
+  margin: 0;
+  padding: 12px 18px 0;
+  color: #9aa0ac;
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+.queue-info-modal .identify-audio-info-list { padding: 0 18px 16px; }
 .queue-artist {
   color: #9ca3af;
   font-size: 0.76rem;

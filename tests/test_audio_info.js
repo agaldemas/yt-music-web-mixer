@@ -365,6 +365,33 @@ function mp4Buffer(timescale, duration, sampleRate, channels) {
     ok(nodeInfo.parse(asBytes(bytes), 1000000, 'piste.mp3').bitrate === 128, 'le serveur parse un MP3 avec le même code');
   }
 
+  // --- 15. Source HTTP `url` (MP3 en cache du serveur embarqué) ----------
+  {
+    const bytes = mpegFrames(HEADER_CBR, FRAME_CBR, 3);
+    const asked = [];
+    const win = makeWindow({
+      LocalAPI: {
+        fetch: (url, options) => {
+          asked.push({ url: String(url), range: options && options.headers && options.headers.Range });
+          return Promise.resolve({
+            ok: true,
+            status: 206,
+            headers: { get: (name) => (String(name).toLowerCase() === 'content-range' ? 'bytes 0-417/41700' : null) },
+            arrayBuffer: () => Promise.resolve(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length)),
+          });
+        },
+      },
+    });
+    const info = await win.AudioInfo.inspect({ kind: 'url', url: '/api/audio/abc?src=yt', name: 'abc.mp3' });
+    ok(asked.length === 1 && asked[0].url === '/api/audio/abc?src=yt', 'source url : une requête sur l’URL donnée');
+    ok(asked[0].range === 'bytes=0-262143', 'source url : lecture bornée par Range');
+    ok(info && info.codec === 'MPEG-1 Layer III', 'source url : en-tête parsé par le même parseur');
+    ok(info && info.size === 41700, 'source url : taille totale lue dans Content-Range');
+    const missing = makeWindow({});
+    ok(await missing.AudioInfo.inspect({ kind: 'url', url: '/api/audio/x' }) === null,
+      'source url sans fetch → null');
+  }
+
   console.log('\nAudio info : ' + pass + ' vérifications passées, ' + fail + ' échec(s).');
   if (fail) process.exit(1);
 })();

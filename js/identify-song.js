@@ -74,14 +74,7 @@
       return;
     }
     var rendered = window.AudioInfo.format(info, t);
-    rendered.rows.forEach(function (row) {
-      var label = document.createElement('dt');
-      label.textContent = row[0];
-      var value = document.createElement('dd');
-      value.textContent = row[1];
-      infoListNode.appendChild(label);
-      infoListNode.appendChild(value);
-    });
+    window.AudioInfo.renderRows(infoListNode, rendered.rows);
     infoBriefNode.textContent = rendered.brief;
     infoNode.hidden = false;
   }

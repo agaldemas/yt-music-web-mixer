@@ -414,14 +414,7 @@
         }
         var list = document.createElement('dl');
         list.className = 'np-desc-tech-list';
-        rows.forEach(function (row) {
-          var label = document.createElement('dt');
-          label.textContent = row[0];
-          var value = document.createElement('dd');
-          value.textContent = row[1];
-          list.appendChild(label);
-          list.appendChild(value);
-        });
+        if (typeof window.AudioInfo.renderRows === 'function') window.AudioInfo.renderRows(list, rows);
         box.appendChild(list);
       })
       .catch(function () { finish(tr('deck.streamInfoUnavailable')); });
