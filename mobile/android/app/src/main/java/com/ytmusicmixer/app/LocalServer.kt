@@ -78,7 +78,11 @@ class LocalServer(
                 rawPath == "/api/session" -> json(Response.Status.OK, """{"token":"$token"}""")
                 rawPath == "/api/health" || rawPath == "/api/ready" -> json(
                     Response.Status.OK,
-                    """{"ok":true,"ready":true,"port":$port,"host":"$HOST","capabilities":{"metadata":true,"audio":true,"scPreviewBatch":0}}""",
+                    // `dependencies.ytDlp` is what makes the web client offer the
+                    // SoundCloud mode: search and resolution go through yt-dlp.
+                    """{"ok":true,"ready":true,"port":$port,"host":"$HOST",""" +
+                        """"capabilities":{"metadata":true,"audio":true,"soundcloud":true,"scPreviewBatch":0},""" +
+                        """"dependencies":{"ytDlp":true,"ffmpeg":true}}""",
                 )
                 rawPath == "/api/config" -> json(Response.Status.OK, """{"maxTrackDurationSec":1800,"scratchMaxDurationSec":600}""")
                 rawPath == "/api/queue" -> json(
@@ -88,15 +92,23 @@ class LocalServer(
                 rawPath == "/api/msg/list" -> json(Response.Status.OK, """{"ok":true,"head":null,"pending":0}""")
                 rawPath == "/api/library" -> json(Response.Status.OK, """{"configured":false,"name":"","audio":true}""")
                 rawPath == "/api/msg/events" -> newFixedLengthResponse(Response.Status.NO_CONTENT, "text/plain", "")
+                rawPath == "/api/sc/prefetch-flags" -> json(Response.Status.OK, """{"previewOnly":[]}""")
+                rawPath == "/api/sc/search" -> scSearch(session)
+                rawPath == "/api/sc/resolve" -> scResolve(session)
+                rawPath.startsWith("/api/sc/streams/") -> scStreams(rawPath.removePrefix("/api/sc/streams/"))
                 rawPath.startsWith("/api/streams/") -> streams(rawPath.removePrefix("/api/streams/"))
                 rawPath.startsWith("/api/meta/") -> meta(rawPath.removePrefix("/api/meta/"))
                 rawPath.startsWith("/api/video-info/") -> videoInfo(rawPath.removePrefix("/api/video-info/"))
-                rawPath.startsWith("/api/progress/") -> progress(rawPath.removePrefix("/api/progress/"))
+                rawPath.startsWith("/api/progress/") ->
+                    progress(rawPath.removePrefix("/api/progress/"), sourceOf(session))
                 rawPath.startsWith("/api/download-ready/") ->
-                    downloadReady(rawPath.removePrefix("/api/download-ready/"))
-                rawPath.startsWith("/api/prepare/") -> prepare(rawPath.removePrefix("/api/prepare/"))
-                rawPath.startsWith("/api/audio/") -> serveAudio(session, rawPath.removePrefix("/api/audio/"))
-                rawPath.startsWith("/api/download/") -> downloadMp3(session, rawPath.removePrefix("/api/download/"))
+                    downloadReady(rawPath.removePrefix("/api/download-ready/"), sourceOf(session))
+                rawPath.startsWith("/api/prepare/") ->
+                    prepare(rawPath.removePrefix("/api/prepare/"), sourceOf(session))
+                rawPath.startsWith("/api/audio/") ->
+                    serveAudio(session, rawPath.removePrefix("/api/audio/"), sourceOf(session))
+                rawPath.startsWith("/api/download/") ->
+                    downloadMp3(session, rawPath.removePrefix("/api/download/"), sourceOf(session))
                 rawPath.startsWith("/api/") -> json(
                     Response.Status.NOT_IMPLEMENTED,
                     """{"error":"not_implemented","route":"$rawPath"}""",
@@ -173,6 +185,13 @@ class LocalServer(
             addHeader("Cache-Control", "no-store")
         }
 
+    /** `?src=sc` selects SoundCloud, everything else stays YouTube. */
+    private fun sourceOf(session: IHTTPSession): String =
+        if (session.parms["src"] == Soundcloud.SOURCE) Soundcloud.SOURCE else "yt"
+
+    private fun validId(id: String, source: String): Boolean =
+        if (source == Soundcloud.SOURCE) Soundcloud.ID.matches(id) else VIDEO_ID.matches(id)
+
     private fun streams(id: String): Response {
         if (!VIDEO_ID.matches(id)) return invalidId()
         return try {
@@ -231,12 +250,12 @@ class LocalServer(
         }
     }
 
-    private fun progress(id: String): Response {
-        if (!VIDEO_ID.matches(id)) return invalidId()
-        val stage = AudioCache.stageOf(id)
+    private fun progress(id: String, source: String): Response {
+        if (!validId(id, source)) return invalidId()
+        val stage = AudioCache.stageOf(id, source)
         val body = buildString {
             append("{\"videoId\":").append(quote(id))
-            append(",\"ready\":").append(AudioCache.isReady(context, id))
+            append(",\"ready\":").append(AudioCache.isReady(context, id, source))
             append(",\"progress\":")
             if (stage == null) {
                 append("null")
@@ -249,9 +268,9 @@ class LocalServer(
         return json(Response.Status.OK, body)
     }
 
-    private fun downloadReady(id: String): Response {
-        if (!VIDEO_ID.matches(id)) return json(Response.Status.BAD_REQUEST, """{"error":"videoId invalide."}""")
-        return if (AudioCache.isReady(context, id)) {
+    private fun downloadReady(id: String, source: String): Response {
+        if (!validId(id, source)) return invalidId()
+        return if (AudioCache.isReady(context, id, source)) {
             newFixedLengthResponse(Response.Status.OK, "text/plain", "")
         } else {
             newFixedLengthResponse(Response.Status.NO_CONTENT, "text/plain", "")
@@ -259,12 +278,12 @@ class LocalServer(
     }
 
     /** Warm the cache without streaming (the client preloads the next track). */
-    private fun prepare(id: String): Response {
-        if (!VIDEO_ID.matches(id)) return invalidId()
-        if (!AudioCache.isReady(context, id) && AudioCache.stageOf(id) == null) {
+    private fun prepare(id: String, source: String): Response {
+        if (!validId(id, source)) return invalidId()
+        if (!AudioCache.isReady(context, id, source) && AudioCache.stageOf(id, source) == null) {
             Thread {
                 try {
-                    AudioCache.ensure(context, id)
+                    AudioCache.ensure(context, id, source)
                     AudioCache.prune(context)
                 } catch (_: Throwable) {
                     // Failures surface through /api/progress; nothing to report here.
@@ -274,30 +293,81 @@ class LocalServer(
         return json(Response.Status.ACCEPTED, """{"queued":true}""")
     }
 
-    private fun serveAudio(session: IHTTPSession, id: String): Response {
-        if (!VIDEO_ID.matches(id)) return invalidId()
+    private fun serveAudio(session: IHTTPSession, id: String, source: String): Response {
+        if (!validId(id, source)) return invalidId()
         val file = try {
-            AudioCache.ensure(context, id)
+            AudioCache.ensure(context, id, source)
         } catch (e: Throwable) {
             return gatewayError("""{"error":${quote(messageOf(e))},"code":"extract"}""")
         }
         return serveFile(session, file, "audio/mpeg", null)
     }
 
-    private fun downloadMp3(session: IHTTPSession, id: String): Response {
-        if (!VIDEO_ID.matches(id)) return invalidId()
+    private fun downloadMp3(session: IHTTPSession, id: String, source: String): Response {
+        if (!validId(id, source)) return invalidId()
         val file = try {
-            AudioCache.ensure(context, id)
+            AudioCache.ensure(context, id, source)
         } catch (e: Throwable) {
             return gatewayError("""{"error":${quote(messageOf(e))},"code":"extract"}""")
         }
-        val name = AudioCache.metaOf(id)?.title?.replace(Regex("[^A-Za-z0-9 _-]"), "").orEmpty()
+        val name = AudioCache.metaOf(id, source)?.title?.replace(Regex("[^A-Za-z0-9 _-]"), "").orEmpty()
         val safe = if (name.isBlank()) id else name
         return serveFile(session, file, "audio/mpeg", "$safe.mp3")
     }
 
     private fun invalidId(): Response =
         json(Response.Status.BAD_REQUEST, """{"error":"videoId invalide."}""")
+
+    // --- SoundCloud routes ------------------------------------------------
+
+    private fun scSearch(session: IHTTPSession): Response {
+        val query = session.parms["q"]
+        val page = session.parms["page"]
+        return try {
+            val result = Soundcloud.search(context, query, page)
+            val body = buildString {
+                append("{\"results\":[")
+                result.results.forEachIndexed { index, track ->
+                    if (index > 0) append(',')
+                    append(Soundcloud.trackJson(track))
+                }
+                append("],\"nextCursor\":")
+                append(result.nextCursor?.let { quote(it) } ?: "null")
+                append("}")
+            }
+            json(Response.Status.OK, body)
+        } catch (e: IllegalArgumentException) {
+            json(Response.Status.BAD_REQUEST, """{"error":${quote(messageOf(e))},"code":"invalid-query"}""")
+        } catch (e: Throwable) {
+            gatewayError("""{"error":${quote(messageOf(e))},"code":"extract"}""")
+        }
+    }
+
+    private fun scResolve(session: IHTTPSession): Response = try {
+        val track = Soundcloud.resolve(context, session.parms["url"])
+        json(Response.Status.OK, """{"track":${Soundcloud.trackJson(track)}}""")
+    } catch (e: IllegalArgumentException) {
+        json(Response.Status.BAD_REQUEST, """{"error":${quote(messageOf(e))},"code":"invalid-track"}""")
+    } catch (e: Throwable) {
+        gatewayError("""{"error":${quote(messageOf(e))},"code":"notfound"}""")
+    }
+
+    private fun scStreams(id: String): Response {
+        if (!Soundcloud.ID.matches(id)) {
+            return json(Response.Status.BAD_REQUEST, """{"error":"Identifiant SoundCloud invalide."}""")
+        }
+        return try {
+            val track = Soundcloud.resolve(context, id)
+            val body = buildString {
+                append(Soundcloud.trackJson(track).removeSuffix("}"))
+                append(",\"audioStreams\":[{\"url\":\"/api/audio/").append(id)
+                append("?src=sc\",\"format\":\"MP3\",\"mimeType\":\"audio/mpeg\",\"videoOnly\":false}]}")
+            }
+            json(Response.Status.OK, body)
+        } catch (e: Throwable) {
+            gatewayError("""{"error":${quote(messageOf(e))},"code":"notfound"}""")
+        }
+    }
 
     private fun messageOf(e: Throwable): String {
         val text = (e as? com.chaquo.python.PyException)?.message ?: e.message ?: e.toString()

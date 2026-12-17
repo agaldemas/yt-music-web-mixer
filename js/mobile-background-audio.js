@@ -26,7 +26,7 @@
   var DECKS = ['A', 'B'];
   var PREPARE_INTERVAL_MS = 4000; // keep a companion ready while playing
   var HANDOFF_LEAD_S = 0.2;       // start the companion slightly before the embed position
-  var HANDOFF_WAIT_MS = 8000;     // stop waiting for a companion that never becomes playable
+  var HANDOFF_WAIT_MS = 45000;    // give up on a companion that never becomes playable
 
   var companions = { A: null, B: null }; // { el, videoId, prepared, relaying }
   var handedOff = false;
@@ -49,11 +49,12 @@
     }
   }
 
-  // Only IFrame decks need a companion: DJ decks already stream locally.
+  // IFrame and SoundCloud-widget decks need a companion: DJ decks already
+  // stream locally, and any deck playing a local file has nothing to relay.
   function needsCompanion(deck) {
     var s = getState();
     if (!s) return false;
-    if (s.resolvedMode !== 'iframe') return false;
+    if (s.resolvedMode !== 'iframe' && s.resolvedMode !== 'soundcloud') return false;
     if (s.muted && s.muted[deck]) return false;      // deck muted: nothing to relay
     if (s.sourceKind && s.sourceKind[deck] === 'local') return false;
     return !!(s.videoIds && s.videoIds[deck]);
@@ -74,6 +75,19 @@
     return s && s.videoIds ? s.videoIds[deck] : '';
   }
 
+  /** SoundCloud ids are numeric and must be fetched with `?src=sc`. */
+  function isSoundcloudDeck(deck) {
+    var s = getState();
+    if (!s) return false;
+    if (s.resolvedMode === 'soundcloud') return true;
+    return !!(s.sourceKind && s.sourceKind[deck] === 'soundcloud');
+  }
+
+  function audioUrl(deck) {
+    var url = '/api/audio/' + encodeURIComponent(videoIdOf(deck));
+    return isSoundcloudDeck(deck) ? url + '?src=sc' : url;
+  }
+
   /** Creates (or reuses) the hidden <audio> element relaying the deck's video. */
   function ensureCompanion(deck) {
     var videoId = videoIdOf(deck);
@@ -88,7 +102,7 @@
 
     var el = new Audio();
     el.preload = 'auto';
-    el.src = '/api/audio/' + encodeURIComponent(videoId);
+    el.src = audioUrl(deck);
     companions[deck] = { el: el, videoId: videoId, prepared: false, relaying: false };
     return companions[deck];
   }
@@ -103,7 +117,8 @@
     if (!companion.prepared) {
       companion.prepared = true;
       try {
-        fetch('/api/prepare/' + encodeURIComponent(companion.videoId), { method: 'POST' })
+        fetch('/api/prepare/' + encodeURIComponent(companion.videoId) + (isSoundcloudDeck(deck) ? '?src=sc' : ''),
+          { method: 'POST' })
           .catch(function () { /* best effort */ });
       } catch (e) { /* ignore */ }
       try { companion.el.load(); } catch (e) { /* ignore */ }
@@ -123,7 +138,11 @@
     var capturedPosition = 0;
     try { capturedPosition = player.getCurrentTime() || 0; } catch (e) { /* ignore */ }
 
+    var started = false;
+
     function startRelay() {
+      if (started) return;
+      started = true;
       var position = capturedPosition;
       try {
         var now = player.getCurrentTime();
@@ -147,27 +166,21 @@
       return;
     }
 
-    var done = false;
+    // Une conversion à froid peut durer une dizaine de secondes : on garde le
+    // relais armé, même après le délai, pour qu'il prenne la main dès que le
+    // MP3 est prêt (l'embed reste audible entre-temps).
     var timer = null;
-    function cleanup() {
+    function onReady() {
       if (timer) clearTimeout(timer);
       el.removeEventListener('canplay', onReady);
       el.removeEventListener('loadeddata', onReady);
-    }
-    function onReady() {
-      if (done) return;
-      done = true;
-      cleanup();
       startRelay();
     }
     el.addEventListener('canplay', onReady);
     el.addEventListener('loadeddata', onReady);
     timer = setTimeout(function () {
-      if (done) return;
-      done = true;
-      cleanup();
-      console.warn('[background-audio:' + deck + '] relais pas prêt après '
-        + HANDOFF_WAIT_MS + 'ms — embed laissé tel quel');
+      console.warn('[background-audio:' + deck + '] relais toujours pas prêt après '
+        + HANDOFF_WAIT_MS + 'ms — on garde l\'écoute pour la suite');
     }, HANDOFF_WAIT_MS);
   }
 

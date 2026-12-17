@@ -43,6 +43,7 @@ object AudioCache {
     /** Pinned yt-dlp wheel shipped in `assets/python`; refresh when YouTube breaks it. */
     private const val YT_DLP_WHEEL = "yt_dlp-2026.12.12-py3-none-any.whl"
 
+    /** One lock per (source, id): two decks asking for a track share one run. */
     private val locks = ConcurrentHashMap<String, ReentrantLock>()
     private val stages = ConcurrentHashMap<String, Stage>()
     private val metas = ConcurrentHashMap<String, TrackMeta>()
@@ -52,23 +53,36 @@ object AudioCache {
 
     fun audioDir(context: Context): File = File(context.cacheDir, "audio").apply { mkdirs() }
 
+    /** Cache key: the same numeric id can exist on both providers. */
+    private fun key(source: String, id: String): String =
+        if (source == Soundcloud.SOURCE) "sc:$id" else id
+
+    /**
+     * YouTube keeps its historical `<id>.mp3` name (existing caches stay valid);
+     * SoundCloud is prefixed so a numeric id can never shadow a video id.
+     */
+    private fun fileName(source: String, id: String): String =
+        if (source == Soundcloud.SOURCE) "sc-$id.mp3" else "$id.mp3"
+
     /** Starts Python and installs the pinned yt-dlp wheel (safe to call often). */
     fun warmUp(context: Context) = ensurePython(context)
 
-    fun mp3File(context: Context, id: String): File = File(audioDir(context), "$id.mp3")
+    fun mp3File(context: Context, id: String, source: String = "yt"): File =
+        File(audioDir(context), fileName(source, id))
 
-    fun isReady(context: Context, id: String): Boolean =
-        mp3File(context, id).let { it.exists() && it.length() > MIN_VALID_BYTES }
+    fun isReady(context: Context, id: String, source: String = "yt"): Boolean =
+        mp3File(context, id, source).let { it.exists() && it.length() > MIN_VALID_BYTES }
 
-    fun stageOf(id: String): Stage? = stages[id]
+    fun stageOf(id: String, source: String = "yt"): Stage? = stages[key(source, id)]
 
-    fun metaOf(id: String): TrackMeta? = metas[id]
+    fun metaOf(id: String, source: String = "yt"): TrackMeta? = metas[key(source, id)]
 
     /** Extracts metadata only (no media download) and caches it. */
-    fun describe(context: Context, id: String): TrackMeta {
-        metas[id]?.let { return it }
-        val extracted = extract(context, id)
-        metas[id] = extracted.meta
+    fun describe(context: Context, id: String, source: String = "yt"): TrackMeta {
+        val cacheKey = key(source, id)
+        metas[cacheKey]?.let { return it }
+        val extracted = extract(context, id, source)
+        metas[cacheKey] = extracted.meta
         return extracted.meta
     }
 
@@ -76,31 +90,32 @@ object AudioCache {
      * Blocking: returns the cached MP3, extracting it first when needed.
      * Throws [IllegalStateException] with a user-readable message on failure.
      */
-    fun ensure(context: Context, id: String): File {
-        val file = mp3File(context, id)
-        if (isReady(context, id)) return file
+    fun ensure(context: Context, id: String, source: String = "yt"): File {
+        val file = mp3File(context, id, source)
+        if (isReady(context, id, source)) return file
 
-        val lock = locks.getOrPut(id) { ReentrantLock() }
+        val cacheKey = key(source, id)
+        val lock = locks.getOrPut(cacheKey) { ReentrantLock() }
         lock.lock()
         try {
-            if (isReady(context, id)) return file
+            if (isReady(context, id, source)) return file
 
-            stages[id] = Stage("extract", 2)
-            val extracted = extract(context, id)
-            metas[id] = extracted.meta
+            stages[cacheKey] = Stage("extract", 2)
+            val extracted = extract(context, id, source)
+            metas[cacheKey] = extracted.meta
 
             // yt-dlp downloads far faster than a plain HttpURLConnection (which
             // googlevideo throttles to a crawl): it chunks the ranges itself.
-            stages[id] = Stage("download", 8)
-            val source = downloadWithYtDlp(context, id, extracted) { percent ->
-                stages[id] = Stage("download", 8 + percent * 62 / 100)
+            stages[cacheKey] = Stage("download", 8)
+            val downloaded = downloadWithYtDlp(context, id, source, extracted) { percent ->
+                stages[cacheKey] = Stage("download", 8 + percent * 62 / 100)
             }
 
-            stages[id] = Stage("convert", 72)
-            val target = File(audioDir(context), "$id.tmp.mp3")
+            stages[cacheKey] = Stage("convert", 72)
+            val target = File(audioDir(context), fileName(source, id).removeSuffix(".mp3") + ".tmp.mp3")
             if (target.exists()) target.delete()
-            transcode(source, target)
-            source.delete()
+            transcode(downloaded, target)
+            downloaded.delete()
 
             if (!target.exists() || target.length() <= MIN_VALID_BYTES) {
                 target.delete()
@@ -113,7 +128,7 @@ object AudioCache {
             }
             return file
         } finally {
-            stages.remove(id)
+            stages.remove(cacheKey)
             lock.unlock()
         }
     }
@@ -131,6 +146,10 @@ object AudioCache {
         val meta: TrackMeta,
         val sizeEstimate: Long,
     )
+
+    /** The URL yt-dlp must resolve for a given provider. */
+    private fun mediaUrl(source: String, id: String): String =
+        if (source == Soundcloud.SOURCE) Soundcloud.mediaUrl(id) else "https://www.youtube.com/watch?v=$id"
 
     private fun ensurePython(context: Context) {
         if (pythonReady) return
@@ -176,7 +195,7 @@ object AudioCache {
         sys.get("path")!!.callAttr("insert", 0, target.absolutePath)
     }
 
-    private fun extract(context: Context, id: String): Extracted {
+    private fun extract(context: Context, id: String, source: String = "yt"): Extracted {
         ensurePython(context)
         val python = Python.getInstance()
         val module = python.getModule("yt_dlp")
@@ -190,7 +209,7 @@ object AudioCache {
 
         val json = try {
             val ydl = module.callAttr("YoutubeDL", options)
-            val info = ydl.callAttr("extract_info", "https://www.youtube.com/watch?v=$id", false)
+            val info = ydl.callAttr("extract_info", mediaUrl(source, id), false)
             val sanitized = ydl.callAttr("sanitize_info", info)
             python.getModule("json").callAttr("dumps", sanitized).toString()
         } catch (e: Throwable) {
@@ -202,6 +221,9 @@ object AudioCache {
         if (url.isEmpty()) {
             throw IllegalStateException("Aucun flux audio direct renvoyé par yt-dlp.")
         }
+        // SoundCloud may only serve a 30 s extract for a track: reject it before
+        // downloading, like the desktop server does.
+        if (source == Soundcloud.SOURCE) Soundcloud.checkPlayable(root, root.optDouble("duration", 0.0).toInt())
 
         val meta = TrackMeta(
             id = id,
@@ -231,19 +253,29 @@ object AudioCache {
     private fun downloadWithYtDlp(
         context: Context,
         id: String,
+        source: String,
         extracted: Extracted,
         onPercent: (Int) -> Unit,
     ): File {
         val dir = audioDir(context)
-        dir.listFiles { f -> f.name.startsWith("$id.src.") }?.forEach { it.delete() }
-        val template = File(dir, "$id.src.%(ext)s").absolutePath
+        val prefix = fileName(source, id).removeSuffix(".mp3") + ".src."
+        dir.listFiles { f -> f.name.startsWith(prefix) }?.forEach { it.delete() }
+        val template = File(dir, "${prefix}%(ext)s").absolutePath
 
         val python = Python.getInstance()
         val options = python.getModule("builtins").callAttr("dict")
         options.callAttr("__setitem__", "quiet", true)
         options.callAttr("__setitem__", "no_warnings", true)
         options.callAttr("__setitem__", "noplaylist", true)
-        options.callAttr("__setitem__", "format", "bestaudio/best")
+        options.callAttr(
+            "__setitem__",
+            "format",
+            if (source == Soundcloud.SOURCE) {
+                "bestaudio[format_id!*=preview][format_note!*=preview]/bestaudio/best"
+            } else {
+                "bestaudio/best"
+            },
+        )
         options.callAttr("__setitem__", "outtmpl", template)
         options.callAttr("__setitem__", "retries", 3)
         options.callAttr("__setitem__", "fragment_retries", 3)
@@ -256,7 +288,7 @@ object AudioCache {
         val watcher = Thread {
             try {
                 while (!Thread.currentThread().isInterrupted) {
-                    val part = dir.listFiles { f -> f.name.startsWith("$id.src.") }
+                    val part = dir.listFiles { f -> f.name.startsWith(prefix) }
                         ?.maxByOrNull { it.length() }
                     if (expected > 0 && part != null) {
                         onPercent(((part.length() * 100) / expected).toInt().coerceIn(0, 99))
@@ -272,14 +304,14 @@ object AudioCache {
 
         try {
             val ydl = python.getModule("yt_dlp").callAttr("YoutubeDL", options)
-            ydl.callAttr("download", arrayOf("https://www.youtube.com/watch?v=$id"))
+            ydl.callAttr("download", arrayOf(mediaUrl(source, id)))
         } catch (e: Throwable) {
             throw IllegalStateException("Téléchargement audio échoué : ${messageOf(e)}")
         } finally {
             watcher.interrupt()
         }
 
-        val produced = dir.listFiles { f -> f.name.startsWith("$id.src.") && !f.name.endsWith(".part") }
+        val produced = dir.listFiles { f -> f.name.startsWith(prefix) && !f.name.endsWith(".part") }
             ?.filter { it.length() > MIN_VALID_BYTES }
             ?.maxByOrNull { it.length() }
             ?: throw IllegalStateException("Téléchargement audio incomplet.")

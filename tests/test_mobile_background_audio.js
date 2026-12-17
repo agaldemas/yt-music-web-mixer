@@ -89,7 +89,7 @@ function makeEnv(options) {
     state: {
       resolvedMode: opts.mode,
       muted: { A: opts.mutedA, B: false },
-      sourceKind: { A: 'youtube', B: 'youtube' },
+      sourceKind: { A: opts.sourceKind || 'youtube', B: 'youtube' },
       videoIds: { A: opts.videoA, B: '' },
       players: { A: player, B: null },
     },
@@ -202,6 +202,20 @@ function main() {
     env.setPlaying(false);
     assert('tout arrêté : plus de lecture signalée',
       global.window.MobileBackgroundAudio.isPlaying() === false);
+  }
+
+  console.log('\n=== Test 9 : mode SoundCloud (widget) relayé aussi ===');
+  {
+    const env = makeEnv({ mode: 'soundcloud', playing: true, videoA: '88335161', sourceKind: 'soundcloud' });
+    env.setHidden(true);
+    assert('un relais est créé en mode SoundCloud', env.created.length === 1, env.created.length);
+    const el = env.created[0];
+    assert('source = /api/audio/:id?src=sc', /\/api\/audio\/88335161\?src=sc$/.test(el.src), el.src);
+    assert('conversion demandée avec src=sc',
+      env.fetches.some(f => f.method === 'POST' && /\/api\/prepare\/88335161\?src=sc$/.test(f.url)),
+      JSON.stringify(env.fetches));
+    assert('relais en lecture', el.paused === false && el.plays === 1);
+    assert('lecture signalée au natif', global.window.MobileBackgroundAudio.isPlaying() === true);
   }
 
   console.log(`\nBackground audio (Android) : ${pass} vérifications passées, ${fail} échec(s).`);

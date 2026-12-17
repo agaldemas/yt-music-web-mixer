@@ -25,9 +25,20 @@ Vérifié : build debug et release OK, l'app charge la page et exécute tout le 
 - yt-dlp est épinglé en wheel dans `assets/python/` (`yt_dlp-2026.12.12-py3-none-any.whl`, importé par zipimport et placé avant la version de l'AAR). Raison : l'AAR `yt-dlp-android:2.0.2` embarque yt-dlp 2026.6.9, qui renvoie `HTTP 403` sur toutes les URL média, et refuse la mise à jour in-app. Mettre à jour = remplacer le wheel dans `assets/python` + la constante `YT_DLP_WHEEL`.
 - `dev.ffmpegkit-maintained:ffmpeg-kit-audio:8.1.9` fournit l'API Java `com.arthenica.ffmpegkit.*` et le binaire ffmpeg (arm64-v8a, x86_64) ; le bundle `bundle-audio-shared-lgpl` seul ne contient que `libffmpegkit.so`, sans classes Java.
 - Mesures sur l'émulateur API 37 : extraction à froid 7,5 s (3,2 Mo), piste en cache 80 ms, `Range` → 206.
-- Reste : `/api/scratch/:id` (tranche pour le scratch vinyle), `/api/audio-info/:id` (ffprobe), SoundCloud, bibliothèque/queue persistées, `/api/msg/*` réels.
+- Reste : `/api/scratch/:id` (tranche pour le scratch vinyle), `/api/audio-info/:id` (ffprobe), bibliothèque/queue persistées, `/api/msg/*` réels.
 
-Reste à faire pour la v1 : `/api/scratch/:id`, `/api/audio-info/:id`, SoundCloud, la persistance playlist/queue et les routes `/api/msg/*` réelles.
+### Mode SoundCloud embarqué (17/12/2026)
+
+- `Soundcloud.kt` : même extracteur que le mode DJ (wheel yt-dlp épinglé, `scsearch` pour la recherche, `api.soundcloud.com/tracks/<id>` pour la résolution), avec la même validation qu'en desktop — identifiant numérique ou permalien `soundcloud.com/<auteur>/<piste>`, profils/playlists/recherches refusés, pagination 10 par page sur 10 pages, cache de recherche 10 min, ordre stable entre deux lots.
+- Routes servies : `GET /api/sc/search?q=&page=`, `GET /api/sc/resolve?url=`, `GET /api/sc/streams/:id`, `POST /api/sc/prefetch-flags` (aucun aperçu connu → `{"previewOnly":[]}`), plus `?src=sc` sur `/api/audio/:id`, `/api/download/:id`, `/api/download-ready/:id`, `/api/progress/:id`, `/api/prepare/:id`.
+- `AudioCache` gère maintenant deux sources : clé de cache `sc:<id>`, fichier `sc-<id>.mp3` (les MP3 YouTube gardent leur nom historique `<id>.mp3`, le cache existant reste valide), verrou et progression par (source, identifiant), format `bestaudio` sans les variantes *preview*.
+- Pistes en aperçu : SoundCloud ne sert qu'un extrait de 30 s pour beaucoup de titres officiels. `Soundcloud.checkPlayable` refuse l'extraction avec un message explicite (« SoundCloud ne fournit qu'un extrait pour cette piste ») au lieu de cacher un MP3 tronqué, et applique la limite de 30 min du mode DJ.
+- `/api/health` annonce `capabilities.soundcloud` et `dependencies.ytDlp` : c'est ce drapeau qui fait apparaître le mode SoundCloud dans le menu du header (`state.soundCloudAvailable`).
+- Relais d'arrière-plan étendu : en mode SoundCloud le widget est dans une iframe cross-origin comme YouTube, donc `js/mobile-background-audio.js` relaie la voie via `/api/audio/:id?src=sc` (préparation `POST /api/prepare/:id?src=sc`).
+- Vérifié sur l'émulateur API 37 : recherche « daft punk » → 10 résultats (le premier, *Get Lucky*, 246 s) en 20 s à froid puis 2 s ; `resolve` 1,9 s ; extraction audio 8,7 s pour 246 s → MP3 256 kbps de 7,9 Mo (durée 246,39 s) ; `Range` → 206 ; lecture du widget SoundCloud (`w.soundcloud.com/player`, état `PLAYING`, 246 s) ; bascule en DJ sur la même piste (audio 21,4 s après 10 s, état `PLAYING`).
+- Tests : `SoundcloudTest` (instrumenté, 8 tests sur les helpers purs) + `tests/test_mobile_background_audio.js` étendu au mode SoundCloud (31 vérifs).
+
+Reste à faire pour la v1 : `/api/scratch/:id`, `/api/audio-info/:id`, la persistance playlist/queue et les routes `/api/msg/*` réelles.
 
 ## Tests
 
@@ -145,7 +156,7 @@ Socle de départ : projet React Native Android déjà fonctionnel sur cette mach
 - [~] Périmètre v1 des routes à porter, avec `server/` comme spec : `system` (session/health/config), `youtube` (streams/meta), `audio` (audio/scratch/progress/prepare), `queue`, `library`, `messages`. `soundcloud.js`, `music-recognition.js`/`identify.js` (`fpcalc`) et `media.js` restent hors v1 sauf décision contraire. Porté à ce jour : `system`, `youtube`, `audio` (dont `progress`/`prepare`/`download`) ; `queue`, `library` et `msg` sont des stubs.
 - [ ] Si une route indispensable n'est pas portable, arrêter avant le portage UI et réviser l'architecture.
 
-## 1. Socle projet (studease, mis à niveau) [ ]
+## 1. Socle projet (studease, mis à niveau) [x]
 
 - [x] Socle Gradle créé directement dans `mobile/` (RN 0.89.1, CLI) et réaligné : `buildToolsVersion 37.0.0`, `minSdk 26`, `compileSdk/targetSdk 37`, `ndkVersion 27.1.12297006`, `kotlinVersion` récent, `newArchEnabled=true`, `hermesEnabled=true`.
 - [x] Dépendance ffmpeg : `dev.ffmpegkit-maintained:ffmpeg-kit-audio:8.1.9` (aucun AAR local, aucune exclusion à maintenir).

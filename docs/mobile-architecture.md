@@ -44,7 +44,8 @@ L'application est un empilement de trois couches dans un seul processus Android 
 | **YouTube (iframe)** | `WebView` → `youtube.com/embed/<id>` directement | lecture, volume par deck, crossfade par `setVolume()`. Aucun DSP (CORS). |
 | **DJ / DSP** | `WebView` → `/api/streams/:id` → `/api/audio/:id` → `AudioCache` (yt-dlp + ffmpeg) → MP3 → `MediaElementAudioSourceNode` | EQ 3 bandes, filtre DJ, pitch/tempo, BPM, cue/loop, visualiseur, scratch. |
 
-| **Arrière-plan (les deux modes)** | `PlaybackService` garde le processus vivant ; en mode YouTube, `js/mobile-background-audio.js` bascule la voie sur un `<audio>` `/api/audio/:id` | le son continue app quittée, écran éteint ; le relais YouTube est resynchronisé au retour. |
+| **SoundCloud** | `WebView` → `w.soundcloud.com/player` (widget) pour l'écoute, et `js/search.js` → `/api/sc/search` → `Soundcloud.kt` (yt-dlp `scsearch`) pour la recherche | recherche, résolution, volume par deck. Aucun DSP via le widget ; en mode DJ la piste passe par le même cache MP3 (`?src=sc`). |
+| **Arrière-plan (tous les modes)** | `PlaybackService` garde le processus vivant ; en mode YouTube, `js/mobile-background-audio.js` bascule la voie sur un `<audio>` `/api/audio/:id` | le son continue app quittée, écran éteint ; le relais YouTube est resynchronisé au retour. |
 
 Le mode DJ s'active quand `GET /api/health` renvoie `capabilities.audio = true` ; sans cela le client affiche « Mode DJ indisponible » et garde le mode courant.
 
@@ -54,7 +55,7 @@ Le son doit continuer quand l'utilisateur change d'app ou éteint l'écran. Troi
 
 1. **Service de premier plan.** `PlaybackService` (type `mediaPlayback`, wake lock partiel, notification) est démarré par `PlaybackModule.start()` dès qu'une voie produit du son, et arrêté au silence. Sans lui, Android gèle le processus : c'est ce qui coupait le son au bout de quelques secondes.
 2. **Media Session.** Le hook JS injecté maintient `navigator.mediaSession` (`metadata` + `playbackState`) : sans session active, Chromium abandonne l'audio focus d'une page `hidden`.
-3. **Relais YouTube.** Un embed cross-origin ne peut pas être forcé à continuer : `js/mobile-background-audio.js` prépare un `<audio src="/api/audio/:id">` pendant la lecture au premier plan (`POST /api/prepare/:id` pour que la conversion soit déjà faite), puis au passage en `hidden` démarre le relais à la position de l'embed et mute celui-ci — mais uniquement quand le relais est réellement jouable (`readyState >= 3`), sinon l'embed garde le son. Au retour, l'embed est seeké sur la position du relais, réactivé et relancé.
+3. **Relais des lecteurs distants.** Un embed cross-origin (YouTube, et le widget SoundCloud) ne peut pas être forcé à continuer : `js/mobile-background-audio.js` prépare un `<audio src="/api/audio/:id">` (avec `?src=sc` pour une voie SoundCloud) pendant la lecture au premier plan (`POST /api/prepare/:id` pour que la conversion soit déjà faite), puis au passage en `hidden` démarre le relais à la position de l'embed et mute celui-ci — mais uniquement quand le relais est réellement jouable (`readyState >= 3`), sinon l'embed garde le son. Au retour, l'embed est seeké sur la position du relais, réactivé et relancé.
 
 Le hook natif demande l'état au module (`MobileBackgroundAudio.isPlaying()`) parce qu'en mode YouTube aucun `<audio>` de la page ne joue : sans cela le service ne démarrait jamais.
 
@@ -91,6 +92,7 @@ Mesures sur l'émulateur API 37 : extraction à froid **7,5 s** (3,2 Mo), piste 
 | `mobile/android/.../PlaybackService.kt` | service de premier plan `mediaPlayback` + wake lock + notification : maintient le processus vivant pendant la lecture |
 | `mobile/android/.../PlaybackModule.kt`, `PlaybackPackage.kt` | pont `start(title)` / `stop()` vers le service (enregistré à la main dans `MainApplication`) |
 | `mobile/android/.../LocalServer.kt` | routes `/api/*`, service statique de `assets/web` (allowlist), `Range` audio, 502 custom |
+| `mobile/android/.../Soundcloud.kt` | recherche `scsearch` et résolution de pistes SoundCloud via yt-dlp, validation id/URL, détection des pistes en aperçu |
 | `mobile/android/.../AudioCache.kt` | extraction yt-dlp, téléchargement, transcode ffmpeg, cache disque, étapes de progression |
 | `js/mobile-background-audio.js` | relais des voies YouTube (iframe) vers un `<audio>` same-origin quand la page passe en `hidden` ; expose `isPlaying()` au hook natif |
 | `mobile/scripts/sync-web-assets.sh` | copie `index.html`, `sequencer.html`, `js/`, `css/`, `locales/` vers `assets/web` (tâche `preBuild`) |
@@ -106,7 +108,11 @@ Mesures sur l'émulateur API 37 : extraction à froid **7,5 s** (3,2 Mo), piste 
 | `GET /api/health` | `{ok, ready, port, host, capabilities:{metadata, audio, scPreviewBatch}}` |
 | `GET /api/streams/:id` | JSON compatible Piped : titre, durée, vignette, `audioStreams[].url = /api/audio/:id` |
 | `GET /api/meta/:id`, `/api/video-info/:id` | métadonnées yt-dlp |
-| `GET /api/audio/:id` | MP3 256 k, `Range` → `206`, `502` si l'extraction échoue |
+| `GET /api/audio/:id`, `?src=sc` | MP3 256 k (cache `sc-<id>.mp3` pour SoundCloud), `Range` → `206`, `502` si l'extraction échoue ou si la piste n'existe qu'en aperçu |
+| `GET /api/sc/search?q=&page=` | résultats SoundCloud (10 par page, 10 pages), ordre stable entre deux lots |
+| `GET /api/sc/resolve?url=` | `{track}` pour un identifiant numérique ou un permalien |
+| `GET /api/sc/streams/:id` | piste + `audioStreams[].url = /api/audio/:id?src=sc` |
+| `POST /api/sc/prefetch-flags` | `{previewOnly:[]}` (l'app n'annonce aucun aperçu connu) |
 | `GET /api/progress/:id` | `{videoId, ready, progress:{stage,percent}}` |
 | `POST /api/prepare/:id` | `202`, lance l'extraction en tâche de fond |
 | `HEAD /api/download-ready/:id`, `GET /api/download/:id` | disponibilité / export du MP3 |
@@ -119,7 +125,7 @@ Deux suites, l'une côté JS, l'autre contre le serveur réel :
 |---|---|---|
 | Unitaire (Jest, 14 tests) | `cd mobile && npm test` | `App.tsx` : origine `localhost:18734`, verrouillage de la WebView, hook de navigation, retour matériel (mixer → `exitApp`, autre écran → `history.back()`), messages malformés ignorés, démarrage/arrêt de `PlaybackService` (sans redémarrage à état égal), splash, écrans d'erreur `onError`/`onHttpError` |
 | Relais d'arrière-plan (26 vérifs) | `node tests/test_mobile_background_audio.js` | `js/mobile-background-audio.js` : aucun relais en mode DJ, bascule à position/volume égaux, embed non muté tant que le relais n'est pas jouable, resynchronisation au retour, `isPlaying()` exposé au natif |
-| Instrumentée (Android, 13 tests) | `cd mobile && npm run test:android` | `LocalServer` en HTTP loopback réel : `health` (`audio:true`), token de session, 501 sur route absente, ids vidéo invalides, `/` → `index.html`, 404 asset, HEAD sans corps, `Range` → 206 borné sur l'audio en cache, path traversal refusé, asset hors allowlist refusé |
+| Instrumentée (Android, 21 tests) | `cd mobile && npm run test:android` | `LocalServer` en HTTP loopback réel : `health` (`audio:true`), token de session, 501 sur route absente, ids vidéo invalides, `/` → `index.html`, 404 asset, HEAD sans corps, `Range` → 206 borné sur l'audio en cache, path traversal refusé, asset hors allowlist refusé ; `SoundcloudTest` : validation id/URL, normalisation des lignes `scsearch`, détection des aperçus, pagination |
 
 La suite instrumentée démarre le serveur sur le **port 0**, donc elle tourne même quand l'app écoute déjà sur 18734. Elle a mis au jour trois défauts du serveur, corrigés depuis :
 
@@ -132,6 +138,7 @@ Non couvert : `AudioCache` (yt-dlp + ffmpeg, dépend de YouTube et du réseau) e
 ## 10. Points d'attention
 
 - **Ne jamais couper `LocalServer` en `onStop()`** : la page devient `hidden` au même instant et le relais démarre son flux à ce moment ; le serveur perdait sa source au bout du tampon (« le son continue quelques secondes puis s'arrête »). Il ne s'arrête qu'en `onDestroy()`.
+- **SoundCloud n'expose pas tout son catalogue en entier** : beaucoup de titres officiels ne sortent qu'en aperçu de 30 s. L'extraction est refusée avec un message explicite plutôt que de cacher un MP3 tronqué ; le mode widget reste utilisable pour ces titres.
 - **Origine `localhost`, jamais `127.0.0.1`** : YouTube refuse une origine loopback numérique (erreur 150 « embedding disabled »).
 - **Retour matériel** : `injectJavaScript('history.back(); true;')`, car `Commands.goBack` est un no-op sous la New Architecture avec react-native-webview 14.
 - **Téléchargement par yt-dlp, pas par `HttpURLConnection`** : googlevideo bride une requête unique à quelques Ko/s ; yt-dlp découpe les ranges (4,5 Mo en 1,3 s).
