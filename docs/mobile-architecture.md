@@ -6,7 +6,7 @@ Application **Android uniquement** : React Native 0.89.1 (Hermes, New Architectu
 
 L'application est un empilement de trois couches dans un seul processus Android (`com.ytmusicmixer.app`) : une couche **React Native** qui sert de coquille, une couche **native Kotlin** qui fait tourner le serveur et la chaîne audio, et une couche **web** (le mixer historique) qui n'est pas réécrite mais embarquée telle quelle et servie par le serveur local.
 
-**Le conteneur.** `MainActivity` hérite de `ReactActivity`. Son cycle de vie pilote le serveur : `onStart()` démarre `LocalServer`, `onStop()` l'arrête. L'activité est verrouillée en portrait, le retour matériel est intercepté (`enableOnBackInvokedCallback="false"`) pour être traité par la couche web.
+**Le conteneur.** `MainActivity` hérite de `ReactActivity`. Son cycle de vie pilote le serveur : `onStart()` démarre `LocalServer`, `onDestroy()` l'arrête. `onStop()` ne le coupe pas volontairement : la page passe en `hidden` au même instant, et le relais audio d'arrière-plan démarre son flux `/api/audio/:id` précisément à ce moment-là (voir §4). L'activité accepte les deux orientations (`android:screenOrientation="fullSensor"`) : en paysage les decks A et B s'affichent côte à côte (`.decks` repasse à deux colonnes, barre de mixage compacte sur une ligne), en portrait ils restent empilés. `configChanges` déclare `orientation|screenSize`, donc la rotation ne recrée pas l'activité et n'interrompt pas la lecture. Le retour matériel est intercepté (`enableOnBackInvokedCallback="false"`) pour être traité par la couche web.
 
 **La coquille React Native.** `App.tsx` monte un `SafeAreaProvider` puis un unique `WebView` (react-native-webview 14) pointé sur `http://localhost:18734/index.html`. À chaque page chargée, un `NAVIGATION_HOOK` injecté en JS transforme les liens `target="_blank"` en navigation dans la même WebView et renvoie l'URL courante au natif par `postMessage({type:'page', path})`. Un `BackHandler` consulte ce chemin : sur `/index.html` il quitte l'app, ailleurs il injecte `history.back()`. La coquille ne contient aucune logique métier : tout le mixer est côté web.
 
@@ -14,7 +14,7 @@ L'application est un empilement de trois couches dans un seul processus Android 
 
 **Le serveur embarqué.** `LocalServer` est un `NanoHTTPD` écoutant sur `127.0.0.1:18734`. Il porte deux responsabilités : servir le bundle web, et exposer le contrat `/api/*` que le client appelle déjà (`/api/health`, `/api/session`, `/api/streams/:id`, `/api/audio/:id`, `/api/progress/:id`, `/api/prepare/:id`, `/api/download-ready/:id`, `/api/download/:id`, `/api/meta/:id`, `/api/video-info/:id`, plus les stubs `queue`, `library`, `msg/*`). `GET /api/health` annonce `capabilities.audio = true` : c'est ce drapeau qui autorise le client web à activer le mode DJ. Une route qui échoue renvoie `502` avec un corps JSON explicite (NanoHTTPD n'a pas de statut 502 dans son enum, d'où un `IStatus` maison).
 
-**La chaîne audio.** `AudioCache` matérialise une piste YouTube en MP3 local, en trois étapes exposées à l'UI par `/api/progress/:id` : `extract` (yt-dlp résout la vidéo et renvoie l'URL googlevideo), `download` (yt-dlp télécharge le flux audio en ranges chunkés), `convert` (`FFmpegKit` transcode en MP3 96 kbps et renomme atomiquement le fichier). Un verrou par identifiant empêche deux extractions concurrentes de la même piste ; `prune(keep = 12)` borne le cache disque.
+**La chaîne audio.** `AudioCache` matérialise une piste YouTube en MP3 local, en trois étapes exposées à l'UI par `/api/progress/:id` : `extract` (yt-dlp résout la vidéo et renvoie l'URL googlevideo), `download` (yt-dlp télécharge le flux audio en ranges chunkés), `convert` (`FFmpegKit` transcode en MP3 256 kbps et renomme atomiquement le fichier). Un verrou par identifiant empêche deux extractions concurrentes de la même piste ; `prune(keep = 12)` borne le cache disque.
 
 **Python et yt-dlp.** Le Python 3.13 est fourni par Chaquopy via l'AAR `yt-dlp-android:2.0.2`, qui embarque aussi une version ancienne de yt-dlp (2026.6.9). Cette version renvoie `403 Forbidden` sur toutes les URL média depuis que YouTube a changé ses clients, et son mécanisme de mise à jour in-app est refusé. L'app embarque donc son propre wheel **yt_dlp-2026.12.12** dans `assets/python` : au premier usage, le wheel est copié dans `filesDir/python`, inséré en tête de `sys.path` (import direct depuis le zip, sans extraction) et les modules `yt_dlp*` déjà importés par l'AAR sont purgés. Mettre à jour l'extracteur = remplacer le wheel et la constante `YT_DLP_WHEEL`.
 
@@ -27,6 +27,8 @@ L'application est un empilement de trois couches dans un seul processus Android 
 3. Mode **DJ** : le client appelle `/api/streams/:id`, reçoit `audioStreams[].url = /api/audio/:id`, déclenche `/api/prepare/:id` et suit `/api/progress/:id` ; `AudioCache` interroge yt-dlp (Chaquopy) qui parle à googlevideo, télécharge, fait transcoder par FFmpegKit, puis sert le MP3 avec `Range`.
 4. Lecture DJ : le MP3 est injecté dans un `<audio>` (`crossOrigin="anonymous"`), routé une seule fois dans `MediaElementAudioSourceNode` du graphe Web Audio partagé (EQ 3 bandes → filtre DJ → gains de deck et master → analyseur), d'où crossfade égalisé, pitch/tempo, BPM, cue/loop et visualiseur.
 5. Mise à jour ou retour : le wheel est remplaçable sans toucher au code ; le bundle web se resynchronise au build suivant via `syncWebAssets`.
+
+**Lecture en arrière-plan.** Android gèle un processus mis en arrière-plan : sans service de premier plan, le son s'arrête, et un embed YouTube lâche même l'audio focus dès que la page devient `hidden`. L'app combine donc trois mécanismes : un `PlaybackService` (`foregroundServiceType="mediaPlayback"`, wake lock partiel, notification permanente) démarré par un hook JS injecté qui signale l'état de lecture ; un `navigator.mediaSession` tenu à jour pour que Chromium ne coupe pas le média d'une page cachée ; et, pour le mode YouTube, un `<audio>` relais same-origin qui prend le relais de l'embed à position et volume égaux (voir §4).
 
 ## 2. Schéma — vue d'ensemble (couches, dépendances, flux)
 
@@ -42,9 +44,23 @@ L'application est un empilement de trois couches dans un seul processus Android 
 | **YouTube (iframe)** | `WebView` → `youtube.com/embed/<id>` directement | lecture, volume par deck, crossfade par `setVolume()`. Aucun DSP (CORS). |
 | **DJ / DSP** | `WebView` → `/api/streams/:id` → `/api/audio/:id` → `AudioCache` (yt-dlp + ffmpeg) → MP3 → `MediaElementAudioSourceNode` | EQ 3 bandes, filtre DJ, pitch/tempo, BPM, cue/loop, visualiseur, scratch. |
 
+| **Arrière-plan (les deux modes)** | `PlaybackService` garde le processus vivant ; en mode YouTube, `js/mobile-background-audio.js` bascule la voie sur un `<audio>` `/api/audio/:id` | le son continue app quittée, écran éteint ; le relais YouTube est resynchronisé au retour. |
+
 Le mode DJ s'active quand `GET /api/health` renvoie `capabilities.audio = true` ; sans cela le client affiche « Mode DJ indisponible » et garde le mode courant.
 
-## 4. Schéma — pipeline DJ (lecture d'une piste)
+## 4. Lecture en arrière-plan (Android)
+
+Le son doit continuer quand l'utilisateur change d'app ou éteint l'écran. Trois pièces doivent être en place, sinon le son meurt en quelques secondes :
+
+1. **Service de premier plan.** `PlaybackService` (type `mediaPlayback`, wake lock partiel, notification) est démarré par `PlaybackModule.start()` dès qu'une voie produit du son, et arrêté au silence. Sans lui, Android gèle le processus : c'est ce qui coupait le son au bout de quelques secondes.
+2. **Media Session.** Le hook JS injecté maintient `navigator.mediaSession` (`metadata` + `playbackState`) : sans session active, Chromium abandonne l'audio focus d'une page `hidden`.
+3. **Relais YouTube.** Un embed cross-origin ne peut pas être forcé à continuer : `js/mobile-background-audio.js` prépare un `<audio src="/api/audio/:id">` pendant la lecture au premier plan (`POST /api/prepare/:id` pour que la conversion soit déjà faite), puis au passage en `hidden` démarre le relais à la position de l'embed et mute celui-ci — mais uniquement quand le relais est réellement jouable (`readyState >= 3`), sinon l'embed garde le son. Au retour, l'embed est seeké sur la position du relais, réactivé et relancé.
+
+Le hook natif demande l'état au module (`MobileBackgroundAudio.isPlaying()`) parce qu'en mode YouTube aucun `<audio>` de la page ne joue : sans cela le service ne démarrait jamais.
+
+Mesures sur l'émulateur API 37, bascule automatique par `KEYCODE_HOME` : relais en lecture 8 s puis 33 s après le passage en arrière-plan (36,8 → 69,3 s de piste), service au premier plan, `/api/health` 200, mémoire stable (383 Mo app / 298 Mo renderer). Validé sur téléphone.
+
+## 5. Schéma — pipeline DJ (lecture d'une piste)
 
 ![Pipeline DJ : préparation d'une piste](mobile-architecture-dj-pipeline.png)
 
@@ -53,7 +69,7 @@ Le mode DJ s'active quand `GET /api/health` renvoie `capabilities.audio = true` 
 
 Mesures sur l'émulateur API 37 : extraction à froid **7,5 s** (3,2 Mo), piste en cache **80 ms**, `Range` → `206`.
 
-## 5. Dépendances
+## 6. Dépendances
 
 | Couche | Dépendance | Rôle |
 |---|---|---|
@@ -66,20 +82,23 @@ Mesures sur l'émulateur API 37 : extraction à froid **7,5 s** (3,2 Mo), piste 
 | Android | `dev.ffmpegkit-maintained:ffmpeg-kit-audio:8.1.9` | binaire ffmpeg + API Java `FFmpegKit` |
 | Build | `compileSdk`/`targetSdk` 37, `minSdk` 26, NDK 28.2, Gradle 9.4.1 | cible Android 17 |
 
-## 6. Inventaire des fichiers
+## 7. Inventaire des fichiers
 
 | Fichier | Rôle |
 |---|---|
 | `mobile/App.tsx` | écran unique : `SafeAreaProvider` + `WebView` sur `http://localhost:18734/index.html`, injection du hook de navigation, `BackHandler` |
-| `mobile/android/.../MainActivity.kt` | démarre/arrête `LocalServer` avec le cycle de vie de l'activité |
+| `mobile/android/.../MainActivity.kt` | démarre `LocalServer` (`onStart`) et ne l'arrête qu'en `onDestroy` — le couper en `onStop` tuait le relais audio d'arrière-plan |
+| `mobile/android/.../PlaybackService.kt` | service de premier plan `mediaPlayback` + wake lock + notification : maintient le processus vivant pendant la lecture |
+| `mobile/android/.../PlaybackModule.kt`, `PlaybackPackage.kt` | pont `start(title)` / `stop()` vers le service (enregistré à la main dans `MainApplication`) |
 | `mobile/android/.../LocalServer.kt` | routes `/api/*`, service statique de `assets/web` (allowlist), `Range` audio, 502 custom |
 | `mobile/android/.../AudioCache.kt` | extraction yt-dlp, téléchargement, transcode ffmpeg, cache disque, étapes de progression |
+| `js/mobile-background-audio.js` | relais des voies YouTube (iframe) vers un `<audio>` same-origin quand la page passe en `hidden` ; expose `isPlaying()` au hook natif |
 | `mobile/scripts/sync-web-assets.sh` | copie `index.html`, `sequencer.html`, `js/`, `css/`, `locales/` vers `assets/web` (tâche `preBuild`) |
 | `mobile/android/app/src/main/assets/python/` | wheel yt-dlp épinglé |
 | `mobile/android/app/src/main/res/xml/network_security_config.xml` | cleartext autorisé pour `localhost` uniquement |
-| `mobile/android/app/src/main/AndroidManifest.xml` | portrait, `enableOnBackInvokedCallback="false"`, pas de `ACCESS_LOCAL_NETWORK` |
+| `mobile/android/app/src/main/AndroidManifest.xml` | portrait **et** paysage (`fullSensor`), `enableOnBackInvokedCallback="false"`, pas de `ACCESS_LOCAL_NETWORK` |
 
-## 7. Contrat HTTP du serveur embarqué
+## 8. Contrat HTTP du serveur embarqué
 
 | Route | Réponse |
 |---|---|
@@ -87,18 +106,19 @@ Mesures sur l'émulateur API 37 : extraction à froid **7,5 s** (3,2 Mo), piste 
 | `GET /api/health` | `{ok, ready, port, host, capabilities:{metadata, audio, scPreviewBatch}}` |
 | `GET /api/streams/:id` | JSON compatible Piped : titre, durée, vignette, `audioStreams[].url = /api/audio/:id` |
 | `GET /api/meta/:id`, `/api/video-info/:id` | métadonnées yt-dlp |
-| `GET /api/audio/:id` | MP3 96 k, `Range` → `206`, `502` si l'extraction échoue |
+| `GET /api/audio/:id` | MP3 256 k, `Range` → `206`, `502` si l'extraction échoue |
 | `GET /api/progress/:id` | `{videoId, ready, progress:{stage,percent}}` |
 | `POST /api/prepare/:id` | `202`, lance l'extraction en tâche de fond |
 | `HEAD /api/download-ready/:id`, `GET /api/download/:id` | disponibilité / export du MP3 |
 
-## 8. Tests
+## 9. Tests
 
 Deux suites, l'une côté JS, l'autre contre le serveur réel :
 
 | Suite | Commande | Ce qu'elle prouve |
 |---|---|---|
-| Unitaire (Jest, 10 tests) | `cd mobile && npm test` | `App.tsx` : origine `localhost:18734`, verrouillage de la WebView, hook de navigation, retour matériel (mixer → `exitApp`, autre écran → `history.back()`), messages malformés ignorés, splash, écrans d'erreur `onError`/`onHttpError` |
+| Unitaire (Jest, 14 tests) | `cd mobile && npm test` | `App.tsx` : origine `localhost:18734`, verrouillage de la WebView, hook de navigation, retour matériel (mixer → `exitApp`, autre écran → `history.back()`), messages malformés ignorés, démarrage/arrêt de `PlaybackService` (sans redémarrage à état égal), splash, écrans d'erreur `onError`/`onHttpError` |
+| Relais d'arrière-plan (26 vérifs) | `node tests/test_mobile_background_audio.js` | `js/mobile-background-audio.js` : aucun relais en mode DJ, bascule à position/volume égaux, embed non muté tant que le relais n'est pas jouable, resynchronisation au retour, `isPlaying()` exposé au natif |
 | Instrumentée (Android, 13 tests) | `cd mobile && npm run test:android` | `LocalServer` en HTTP loopback réel : `health` (`audio:true`), token de session, 501 sur route absente, ids vidéo invalides, `/` → `index.html`, 404 asset, HEAD sans corps, `Range` → 206 borné sur l'audio en cache, path traversal refusé, asset hors allowlist refusé |
 
 La suite instrumentée démarre le serveur sur le **port 0**, donc elle tourne même quand l'app écoute déjà sur 18734. Elle a mis au jour trois défauts du serveur, corrigés depuis :
@@ -109,8 +129,9 @@ La suite instrumentée démarre le serveur sur le **port 0**, donc elle tourne m
 
 Non couvert : `AudioCache` (yt-dlp + ffmpeg, dépend de YouTube et du réseau) et les vues du mixer web, déjà testées côté dépôt desktop.
 
-## 9. Points d'attention
+## 10. Points d'attention
 
+- **Ne jamais couper `LocalServer` en `onStop()`** : la page devient `hidden` au même instant et le relais démarre son flux à ce moment ; le serveur perdait sa source au bout du tampon (« le son continue quelques secondes puis s'arrête »). Il ne s'arrête qu'en `onDestroy()`.
 - **Origine `localhost`, jamais `127.0.0.1`** : YouTube refuse une origine loopback numérique (erreur 150 « embedding disabled »).
 - **Retour matériel** : `injectJavaScript('history.back(); true;')`, car `Commands.goBack` est un no-op sous la New Architecture avec react-native-webview 14.
 - **Téléchargement par yt-dlp, pas par `HttpURLConnection`** : googlevideo bride une requête unique à quelques Ko/s ; yt-dlp découpe les ranges (4,5 Mo en 1,3 s).
