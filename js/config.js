@@ -61,6 +61,29 @@ window.YT_CONFIG = {
   PLAYLIST_MIX_FADE_SEC_DEFAULT: 4,
   PLAYLIST_MIX_FADE_SEC_MIN: 1,
   PLAYLIST_MIX_FADE_SEC_MAX: 15,
+  // ===== Enchaînement sans blanc (mix de playlist, §28.12) =====
+  // On supprime les blancs, pas l'imprécision d'horloge : perdre jusqu'à ~1 s de
+  // musique par transition est acceptable. Voir js/track-silence.js.
+  // Seuil et fenêtres de mesure du signal.
+  MIX_SILENCE_DB: -45,          // RMS par trame sous lequel on ne considère plus de son
+  MIX_SILENCE_MIN_SEC: 0.25,    // en dessous : creux musical, pas un trou
+  MIX_SILENCE_MEASURE_SEC: 12,  // fenêtre analysée autour du cue de départ
+  MIX_SILENCE_HEAD_MAX_SEC: 30, // jamais plus de 30 s de tête sautées
+  MIX_SILENCE_TAIL_MAX_SEC: 30, // jamais plus de 30 s de fin retirées
+  MIX_TAIL_WINDOW_SEC: 45,      // fenêtre analysée avant la fin programmée
+  MIX_TAIL_GUARD_SEC: 0.3,      // marge rendue pour ne pas couper un son perceptible
+  // Analyse spectrale de la fin (FFT radix-2 maison, 8 kHz).
+  MIX_SPECTRUM_FFT: 1024,
+  MIX_SPECTRUM_HOP: 512,
+  MIX_END_MEDIAN_DROP_DB: 25,   // sous la médiane du morceau : plus de la musique
+  MIX_END_HIGH_RATIO_MIN: 0.05, // part minimale de 2–8 kHz pour rester « musical »
+  MIX_END_CENTROID_MIN_HZ: 300, // ou centroïde au-dessus de 300 Hz
+  // Buffer complet gardé pour la mesure : au-delà, on ne mesure plus que sur
+  // les pics du tracé d'onde (2,4 Ko, indépendant de la durée).
+  MIX_MEASURE_BUFFER_MAX_BYTES: 64 * 1024 * 1024,
+  // Rendez-vous de bascule (s) et seuil d'écriture des bornes mesurées.
+  MIX_LOOKAHEAD_SEC: 1.5,
+  MIX_CUE_WRITE_MIN_DELTA_SEC: 1,
   // Timeout de chargement de l'API IFrame (ms)
   API_LOAD_TIMEOUT_MS: 10000,
   // Pitch / tempo (phase 7) : plage du slider en % autour de 0.
@@ -72,8 +95,10 @@ window.YT_CONFIG = {
   // Le gain sert à compenser le volume entre les 2 voies AVANT le crossfader.
   GAIN_RANGE_DB: 10,
   GAIN_DEFAULT_DB: 0,
-  // Scratch PCM complet uniquement pour les pistes de 10 minutes maximum.`r`n  SCRATCH_MAX_DURATION_SEC: 10 * 60,
-  // Limite produit du mode DJ local.`r`n  MAX_TRACK_DURATION_SEC: 30 * 60,
+  // Scratch PCM complet uniquement pour les pistes de 10 minutes maximum.
+  SCRATCH_MAX_DURATION_SEC: 10 * 60,
+  // Limite produit du mode DJ local.
+  MAX_TRACK_DURATION_SEC: 30 * 60,
   // playerVars minimum vital. `origin` est ajouté au runtime par youtube.js
   // uniquement quand on est en http(s) ; en file:// il déclenche l'erreur 153.
   PLAYER_VARS: {

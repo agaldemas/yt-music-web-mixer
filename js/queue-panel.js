@@ -34,7 +34,8 @@
     listeners: [],
   };
   var els = { root: null, body: null, totals: null, openBtn: null, openCount: null,
-    search: null, searchClear: null, searchCount: null };
+    search: null, searchClear: null, searchCount: null, includeVisible: null,
+    infoModal: null, infoList: null, infoSubtitle: null };
 
   // Vignettes des MP3 locaux : un seul observateur pour le défilement.
   var coverObserver = null;
@@ -97,6 +98,24 @@
     return true;
   }
 
+  function visiblePositions() {
+    if (!els.body) return [];
+    return Array.prototype.slice.call(els.body.querySelectorAll('.queue-row:not([hidden])'))
+      .map(function (row) { return Number(row.dataset.position); })
+      .filter(function (position) { return Number.isInteger(position) && position >= 0; });
+  }
+
+  function syncIncludeVisible() {
+    if (!els.includeVisible) return;
+    var positions = visiblePositions();
+    var included = positions.filter(function (position) {
+      return state.items[position] && state.items[position].included !== false;
+    }).length;
+    els.includeVisible.disabled = !positions.length;
+    els.includeVisible.indeterminate = included > 0 && included < positions.length;
+    els.includeVisible.checked = positions.length > 0 && included === positions.length;
+  }
+
   // Parcourt les lignes déjà rendues : pas de reconstruction, le focus du champ
   // et l'état des boutons restent intacts pendant le rafraîchissement 3 s.
   function applyFilter() {
@@ -119,6 +138,7 @@
         : (terms.length ? shown + ' / ' + total : String(total));
     }
     if (els.totals) els.totals.textContent = state.items.length ? state.totalsBase : '';
+    syncIncludeVisible();
     return shown;
   }
 
@@ -152,7 +172,7 @@
       parts.push(item.index + ':' + item.id + ':' + item.src + ':' + item.status + ':'
         + (item.progress && item.progress.percent) + ':' + item.ready + ':'
         + item.cueAt + ':' + item.cueEndAt + ':' + item.title + ':'
-        + (item.included === false ? 0 : 1));
+        + (item.included === false ? 0 : 1) + ':' + (item.cueFit === true ? 1 : 0));
     }
     return parts.join('|');
   }
@@ -177,7 +197,7 @@
       return Object.assign({
         addedAt: Date.now(), src: 'yt', path: '', url: '', size: 0,
         title: '', uploader: '', duration: 0, thumbnailUrl: '', cueAt: 0,
-        cueEndAt: 0, included: true, cached: false, status: 'queued', ready: false,
+        cueEndAt: 0, cueFit: false, included: true, cached: false, status: 'queued', ready: false,
         resolved: true, progress: null, file: '',
       }, item, { index: index });
     });
@@ -347,6 +367,155 @@
     if (position < COVER_FALLBACK_ROWS) loadCover(wrap);
   }
 
+  // Extrait programmé d'une entrée : « début → fin », ou début seul. Une entrée
+  // dont les bornes viennent de la mesure du mix (`cueFit`) le dit dans son
+  // infobulle : aucune colonne, aucun badge supplémentaire.
+  function cueText(item) {
+    var cueStart = Number(item.cueAt) || 0;
+    var cueEnd = Number(item.cueEndAt) || 0;
+    return fmtTime(cueStart) + (cueEnd > cueStart ? ' → ' + fmtTime(cueEnd) : '');
+  }
+
+  function bindCueTitle(node, item) {
+    if (!window.I18n || !node) return;
+    var cueStart = Number(item.cueAt) || 0;
+    var cueEnd = Number(item.cueEndAt) || 0;
+    if (item.cueFit === true) {
+      window.I18n.bindAttribute(node, 'title', 'tooltips.playlist.cueFit');
+    } else if (cueEnd > cueStart) {
+      window.I18n.bindAttribute(node, 'title', 'tooltips.playlist.cueRange',
+        { start: fmtTime(cueStart), end: fmtTime(cueEnd) });
+    } else {
+      window.I18n.bindAttribute(node, 'title', 'tooltips.playlist.cueStart');
+    }
+  }
+
+  // ===== Fiche d'un élément (clic sur la vignette ou le titre) =====
+  // Les métadonnées de l'entrée (titre, artiste, extrait, source) sont toujours
+  // affichées ; la fiche technique vient de l'en-tête du fichier lu par
+  // `js/audio-info.js` — MP3 local, ou MP3 en cache d'un flux distant.
+  // Aucune donnée n'est injectée en HTML : textContent uniquement.
+  var infoState = { token: 0 };
+
+  function tr(key, params) {
+    return window.I18n && typeof window.I18n.t === 'function' ? window.I18n.t(key, params) : key;
+  }
+
+  function infoOpen() {
+    return !!(els.infoModal && !els.infoModal.hidden);
+  }
+
+  function closeInfo() {
+    infoState.token += 1;
+    if (els.infoModal) els.infoModal.hidden = true;
+  }
+
+  // Identité de l'entrée : chemin relatif d'un MP3 local, source + id d'un flux.
+  function infoIdentity(item) {
+    if (item.src === 'local') return tr('playlist.infoSourceLocal') + (item.path ? ' · ' + item.path : '');
+    return (item.src === 'sc' ? 'SoundCloud' : 'YouTube') + (item.id ? ' · ' + item.id : '');
+  }
+
+  // Ce que la playlist sait déjà de l'entrée, sans lire aucun fichier. La durée
+  // du fichier remplace celle annoncée dès que l'en-tête est lisible : deux
+  // lignes « Durée » (annoncée / réelle) se liraient comme un doublon.
+  function infoEntryRows(item) {
+    var rows = [[tr('identify.fieldTitle'), item.title || '—']];
+    if (item.uploader) rows.push([tr('identify.fieldArtist'), item.uploader]);
+    if ((Number(item.cueAt) || 0) || (Number(item.cueEndAt) || 0)) {
+      rows.push([tr('playlist.infoCue'), cueText(item)]);
+    }
+    return rows;
+  }
+
+  function localAudioInfo(item) {
+    if (!window.AudioInfo || typeof window.AudioInfo.inspect !== 'function' || !item.path) {
+      return Promise.resolve(null);
+    }
+    return window.AudioInfo.inspect({ kind: 'path', path: item.path, name: item.path })
+      .then(function (info) {
+        return info ? { info: info, fileName: String(item.path).split('/').pop() } : null;
+      })
+      .catch(function () { return null; });
+  }
+
+  function remoteAudioInfo(item) {
+    if (!available() || !item.id) return Promise.resolve(null);
+    var src = item.src === 'sc' ? 'sc' : 'yt';
+    return api().fetch('/api/audio-info/' + encodeURIComponent(item.id) + '?src=' + src, { cache: 'no-store' })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (data) {
+        if (data && data.cached && data.info) return { info: data.info, fileName: data.fileName || '' };
+        // Le serveur répond : le MP3 n'est pas encore extrait, rien à lire.
+        if (data) return null;
+        // Route absente (serveur embarqué de l'application Android) : l'en-tête
+        // du MP3 déjà en cache est lu par plage, avec le même parseur.
+        return cachedMp3Info(item, src);
+      })
+      .catch(function () { return cachedMp3Info(item, src); });
+  }
+
+  function cachedMp3Info(item, src) {
+    if (!window.AudioInfo || typeof window.AudioInfo.inspect !== 'function' || !item.id) {
+      return Promise.resolve(null);
+    }
+    var name = String(item.id) + '.mp3';
+    return api().fetch('/api/download-ready/' + encodeURIComponent(item.id) + '?src=' + src,
+      { method: 'HEAD', cache: 'no-store' })
+      .then(function (res) {
+        if (!res.ok) return null;
+        return window.AudioInfo.inspect({
+          kind: 'url',
+          url: '/api/audio/' + encodeURIComponent(item.id) + '?src=' + src,
+          name: name,
+        });
+      })
+      .then(function (info) { return info ? { info: info, fileName: name } : null; })
+      .catch(function () { return null; });
+  }
+
+  function paintInfoRows(rows) {
+    if (!window.AudioInfo || typeof window.AudioInfo.renderRows !== 'function') return;
+    window.AudioInfo.renderRows(els.infoList, rows);
+  }
+
+  function renderInfo(item, data) {
+    var rows = infoEntryRows(item);
+    var formatted = null;
+    if (data && data.info && window.AudioInfo && typeof window.AudioInfo.format === 'function') {
+      formatted = window.AudioInfo.format(data.info, function (key) { return tr('identify.' + key); });
+    }
+    if (data && data.fileName) rows.push([tr('playlist.infoFile'), data.fileName]);
+    if (formatted && formatted.rows.length) {
+      rows = rows.concat(formatted.rows);
+    } else {
+      // Aucune fiche technique : la durée annoncée par l'entrée est la seule
+      // information connue, et la raison de l'absence est affichée.
+      if (Number(item.duration) > 0) rows.push([tr('identify.infoDuration'), fmtTime(item.duration)]);
+      rows.push([tr('identify.audioInfo'),
+        tr(item.src === 'local' ? 'deck.streamInfoUnavailable' : 'deck.streamInfoNotCached')]);
+    }
+    paintInfoRows(rows);
+  }
+
+  // Ouvre la fiche de l'entrée à cette position. Une réponse tardive ne peint
+  // plus si la fiche a été refermée ou remplacée entre-temps (jeton).
+  function openInfo(position) {
+    var item = state.items[Number(position)];
+    if (!item || !els.infoModal) return Promise.resolve(null);
+    infoState.token += 1;
+    var token = infoState.token;
+    if (els.infoSubtitle) els.infoSubtitle.textContent = infoIdentity(item);
+    paintInfoRows([[tr('identify.audioInfo'), tr('deck.streamInfoLoading')]]);
+    els.infoModal.hidden = false;
+    var source = item.src === 'local' ? localAudioInfo(item) : remoteAudioInfo(item);
+    return source.then(function (data) {
+      if (token !== infoState.token || !infoOpen()) return null;
+      renderInfo(item, data);
+      return data;
+    });
+  }
+
   function buildRow(item, position) {
     var row = el('div', 'queue-row');
     row.dataset.index = String(item.index);
@@ -371,6 +540,11 @@
     row.appendChild(el('span', 'queue-index', String(position + 1)));
 
     var thumbWrap = el('span', 'queue-thumb-wrap');
+    // Vignette et titre ouvrent la fiche du fichier (voir onBodyClick).
+    if (window.I18n) {
+      window.I18n.bindAttribute(thumbWrap, 'title', 'tooltips.playlist.showInfo',
+        item.title ? { track: item.title } : undefined);
+    }
     if (item.thumbnailUrl) {
       var img = document.createElement('img');
       img.className = 'queue-thumb';
@@ -390,20 +564,20 @@
     row.appendChild(thumbWrap);
 
     var main = el('span', 'queue-main');
-    main.appendChild(el('span', 'queue-title', item.title || 'Titre indisponible'));
+    var title = el('span', 'queue-title', item.title || 'Titre indisponible');
+    if (window.I18n) {
+      window.I18n.bindAttribute(title, 'title', 'tooltips.playlist.showInfo',
+        item.title ? { track: item.title } : undefined);
+    }
+    main.appendChild(title);
     main.appendChild(el('span', 'queue-artist', item.uploader || (item.src === 'local' ? (item.path || '') : '—')));
     row.appendChild(main);
 
     row.appendChild(el('span', 'queue-duration', item.duration > 0 ? fmtTime(item.duration) : '—'));
 
     // Extrait programmé : début → fin. Sans fin, un seul cue de départ.
-    var cueStart = Number(item.cueAt) || 0;
-    var cueEnd = Number(item.cueEndAt) || 0;
-    var cue = el('span', 'queue-cue', fmtTime(cueStart) + (cueEnd > cueStart ? ' → ' + fmtTime(cueEnd) : ''));
-    if (window.I18n) {
-      window.I18n.bindAttribute(cue, 'title', cueEnd > cueStart ? 'tooltips.playlist.cueRange' : 'tooltips.playlist.cueStart',
-        cueEnd > cueStart ? { start: fmtTime(cueStart), end: fmtTime(cueEnd) } : undefined);
-    }
+    var cue = el('span', 'queue-cue', cueText(item));
+    bindCueTitle(cue, item);
     row.appendChild(cue);
 
     var status = statusLabel(item);
@@ -610,6 +784,7 @@
     item.included = next;
     paintIncluded(position, next);
     renderMixUi();
+    syncIncludeVisible();
     if (state.ephemeral || !available()) return Promise.resolve(true);
     return api().fetch('/api/queue/' + encodeURIComponent(Number(item.index)), {
       method: 'PATCH',
@@ -624,8 +799,105 @@
         item.included = previous;
         paintIncluded(position, previous);
         renderMixUi();
+        syncIncludeVisible();
         if (window.console) console.warn('queue-panel: inclusion non enregistrée — ' + (err && err.message ? err.message : err));
         return false;
+      });
+  }
+
+  // Bornes réécrites par le mix automatique (silence de tête sauté, fin réelle
+  // détectée). Même logique que l'inclusion : état local immédiat, écriture
+  // ciblée de la ligne, retour arrière si le serveur refuse.
+  function paintCue(position) {
+    if (!els.body) return;
+    var row = els.body.querySelector('.queue-row[data-position="' + position + '"]');
+    var item = state.items[position];
+    if (!row || !item) return;
+    var cue = row.querySelector('.queue-cue');
+    if (!cue) return;
+    cue.textContent = cueText(item);
+    bindCueTitle(cue, item);
+  }
+
+  function setCues(position, cues) {
+    var item = state.items[position];
+    if (!item || !cues) return Promise.resolve(false);
+    var previous = {
+      cueAt: Number(item.cueAt) || 0,
+      cueEndAt: Number(item.cueEndAt) || 0,
+      cueFit: item.cueFit === true,
+    };
+    var next = {
+      cueAt: cues.cueAt === undefined ? previous.cueAt : Math.max(0, Number(cues.cueAt) || 0),
+      cueEndAt: cues.cueEndAt === undefined ? previous.cueEndAt : Math.max(0, Number(cues.cueEndAt) || 0),
+      cueFit: cues.cueFit === undefined ? previous.cueFit : cues.cueFit === true,
+    };
+    item.cueAt = next.cueAt;
+    item.cueEndAt = next.cueEndAt;
+    item.cueFit = next.cueFit;
+    paintCue(position);
+    if (state.ephemeral || !available()) return Promise.resolve(true);
+    return api().fetch('/api/queue/' + encodeURIComponent(Number(item.index)), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(next),
+    })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return true;
+      })
+      .catch(function (err) {
+        item.cueAt = previous.cueAt;
+        item.cueEndAt = previous.cueEndAt;
+        item.cueFit = previous.cueFit;
+        paintCue(position);
+        if (window.console) console.warn('queue-panel: bornes non enregistrées — ' + (err && err.message ? err.message : err));
+        return false;
+      });
+  }
+
+  function setIncludedVisible() {
+    var positions = visiblePositions();
+    if (!positions.length) return Promise.resolve(false);
+    var allIncluded = positions.every(function (position) {
+      return state.items[position] && state.items[position].included !== false;
+    });
+    var next = !allIncluded;
+    var changes = positions.map(function (position) {
+      return { position: position, included: state.items[position].included !== false };
+    });
+    var indices = positions.map(function (position) { return Number(state.items[position].index); });
+    if (els.includeVisible) els.includeVisible.disabled = true;
+    changes.forEach(function (change) {
+      state.items[change.position].included = next;
+      paintIncluded(change.position, next);
+    });
+    renderMixUi();
+    if (state.ephemeral || !available()) {
+      syncIncludeVisible();
+      return Promise.resolve(true);
+    }
+    return api().fetch('/api/queue/included', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ indices: indices, included: next }),
+    })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return refresh().then(function () { return true; });
+      })
+      .catch(function (err) {
+        changes.forEach(function (change) {
+          state.items[change.position].included = change.included;
+          paintIncluded(change.position, change.included);
+        });
+        renderMixUi();
+        if (window.console) console.warn('queue-panel: inclusion groupée non enregistrée — ' + (err && err.message ? err.message : err));
+        return false;
+      })
+      .then(function (result) {
+        syncIncludeVisible();
+        return result;
       });
   }
 
@@ -659,6 +931,9 @@
       thumbnailUrl: item.thumbnailUrl || '',
       cueAt: Number(item.cueAt) || 0,
       cueEndAt: Number(item.cueEndAt) || 0,
+      // Bornes calculées par la mesure du mix : l'information voyage avec la
+      // setlist, sinon une autre machine les prendrait pour des bornes saisies.
+      cueFit: item.cueFit === true,
       included: item.included !== false,
     };
   }
@@ -761,6 +1036,8 @@
       thumbnailUrl: typeof row.thumbnailUrl === 'string' ? row.thumbnailUrl : '',
       cueAt: Number(row.cueAt) || 0,
       cueEndAt: Number(row.cueEndAt) || 0,
+      // Absent d'une playlist v1/v2 antérieure : bornes saisies.
+      cueFit: row.cueFit === true,
       // Une playlist v1/v2 sans ce champ reste entièrement incluse.
       included: row.included !== false,
     };
@@ -976,6 +1253,14 @@
   function onBodyClick(event) {
     var target = event.target;
     if (!target || !target.closest) return;
+    // Vignette ou titre : fiche du fichier de l'entrée.
+    var infoTarget = target.closest('.queue-thumb-wrap, .queue-title');
+    if (infoTarget && els.body.contains(infoTarget)) {
+      var infoRow = infoTarget.closest('.queue-row');
+      var infoPosition = infoRow ? Number(infoRow.dataset.position) : NaN;
+      if (Number.isInteger(infoPosition) && infoPosition >= 0) openInfo(infoPosition);
+      return;
+    }
     var identify = target.closest('.queue-identify');
     if (identify && els.body.contains(identify)) {
       var identifyPosition = Number(identify.dataset.position);
@@ -1033,6 +1318,8 @@
     if (!els.root) return;
     state.open = false;
     els.root.hidden = true;
+    // La fiche du fichier ne survit pas à la popup qui l'a ouverte.
+    closeInfo();
     stopTimer();
   }
 
@@ -1054,6 +1341,10 @@
     els.search = document.getElementById('queue-search-input');
     els.searchClear = document.getElementById('queue-search-clear');
     els.searchCount = document.getElementById('queue-search-count');
+    els.includeVisible = document.getElementById('queue-include-visible');
+    els.infoModal = document.getElementById('queue-info-modal');
+    els.infoList = document.getElementById('queue-info-list');
+    els.infoSubtitle = document.getElementById('queue-info-subtitle');
     state.listeners = [].concat((options && options.onCountChange) || []);
     state.onPlayItem = options && typeof options.onPlayItem === 'function' ? options.onPlayItem : null;
 
@@ -1092,6 +1383,16 @@
         els.searchClear.addEventListener('click', function () {
           setQuery('');
           if (els.search) els.search.focus();
+        });
+      }
+      if (els.includeVisible) {
+        els.includeVisible.addEventListener('change', function () { setIncludedVisible(); });
+      }
+      // Fiche du fichier : croix et fond, comme les autres popups de l'app
+      // (`data-close-modal`). Une réponse en vol est invalidée par closeInfo.
+      if (els.infoModal) {
+        els.infoModal.querySelectorAll('[data-close-modal="queue-info"]').forEach(function (node) {
+          node.addEventListener('click', closeInfo);
         });
       }
 
@@ -1141,7 +1442,10 @@
         });
       }
       document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape' && state.open) close();
+        if (event.key !== 'Escape') return;
+        // La fiche du fichier se ferme d'abord : la popup playlist reste ouverte.
+        if (infoOpen()) { closeInfo(); return; }
+        if (state.open) close();
       });
     }
 
@@ -1173,6 +1477,7 @@
     isOpen: isOpen,
     showFolderAssociation: showFolderAssociation,
     setNowPlaying: setNowPlaying,
+    setCues: setCues,
     setQuery: setQuery,
     normalizeSearch: normalizeSearch,
     filteredCount: filteredCount,

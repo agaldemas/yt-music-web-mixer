@@ -68,6 +68,9 @@ function pickFields(row) {
     // Absente des anciens fichiers : 0:00, jamais une ligne cassée.
     cueAt: Number.isFinite(Number(row.cueAt)) && Number(row.cueAt) >= 0 ? Number(row.cueAt) : 0,
     cueEndAt: Number.isFinite(Number(row.cueEndAt)) && Number(row.cueEndAt) > 0 ? Number(row.cueEndAt) : 0,
+    // Bornes calculées par la mesure du mix (silence de tête, fin réelle) :
+    // une entrée ajustée se rejoue telle quelle, sans être re-mesurée.
+    cueFit: row.cueFit === true,
     // Inclusion dans la lecture de la playlist : cochée par défaut, y compris
     // pour les fichiers écrits avant ce champ.
     included: row.included !== false,
@@ -163,6 +166,63 @@ function createQueueStore(options) {
     return { index, included: entries[index].included, count: entries.length };
   }
 
+  // Même opération pour les lignes visibles d'un filtre. Valider tout avant de
+  // muter : un indice périmé ne laisse jamais une sélection à moitié modifiée.
+  function setIncludedMany(indices, included) {
+    load();
+    if (!Array.isArray(indices)) {
+      const err = new Error('Indices de playlist attendus.');
+      err.status = 400;
+      err.code = 'invalid-indices';
+      throw err;
+    }
+    const unique = [...new Set(indices)];
+    for (const index of unique) {
+      if (!Number.isInteger(index) || index < 0 || index >= entries.length) {
+        const err = new Error('Index hors de la file.');
+        err.status = 404;
+        err.code = 'no-such-index';
+        throw err;
+      }
+    }
+    const value = included !== false;
+    for (const index of unique) entries[index].included = value;
+    if (unique.length) void persist();
+    return { indices: unique, included: value, count: entries.length };
+  }
+
+  // Réécrit les bornes d'une entrée (mesure du mix automatique : silence de
+  // tête sauté, fin réelle détectée). L'index est la position affichée ; la
+  // ligne ne bouge pas. `cueFit` dit si les bornes ont été calculées.
+  function setCues(index, cues) {
+    load();
+    if (!Number.isInteger(index) || index < 0 || index >= entries.length) {
+      const err = new Error('Index hors de la file.');
+      err.status = 404;
+      err.code = 'no-such-index';
+      throw err;
+    }
+    const details = cues && typeof cues === 'object' ? cues : {};
+    const entry = entries[index];
+    const cueAt = details.cueAt === undefined ? entry.cueAt : Number(details.cueAt);
+    const cueEndAt = details.cueEndAt === undefined ? entry.cueEndAt : Number(details.cueEndAt);
+    const cueFit = details.cueFit === undefined ? entry.cueFit === true : details.cueFit === true;
+    // Valider avant de muter : une borne incohérente ne laisse jamais la ligne
+    // à moitié réécrite.
+    if (!Number.isFinite(cueAt) || cueAt < 0 || !Number.isFinite(cueEndAt) || cueEndAt < 0
+      || (cueEndAt > 0 && cueEndAt <= cueAt)) {
+      const err = new Error('Bornes invalides : 0 <= cueAt < cueEndAt (0 = fin du morceau).');
+      err.status = 400;
+      err.code = 'invalid-cue';
+      throw err;
+    }
+    entry.cueAt = cueAt;
+    entry.cueEndAt = cueEndAt;
+    entry.cueFit = cueFit;
+    void persist();
+    return { index, cueAt, cueEndAt, cueFit, count: entries.length };
+  }
+
   function removeAt(index) {
     load();
     if (!Number.isInteger(index) || index < 0 || index >= entries.length) {
@@ -204,7 +264,7 @@ function createQueueStore(options) {
     return { removed: count, count: 0 };
   }
 
-  return { list, add, removeAt, setIncluded, renameLocalPath, clear, find, path: file };
+  return { list, add, removeAt, setIncluded, setIncludedMany, setCues, renameLocalPath, clear, find, path: file };
 }
 
 module.exports = { createQueueStore, MAX_ENTRIES };

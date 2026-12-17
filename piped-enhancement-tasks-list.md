@@ -1311,7 +1311,8 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 56 | 36 | Édition complète des métadonnées après identification : champs toujours éditables, tags réécrits, pochette remplaçable, nouveau nom + suppression de l'ancien fichier | 🟢 Interface / 🖧 ID3 | ✅ |
 | 57 | 37 | Case d'inclusion par entrée de playlist (cochée par défaut) : entrée conservée mais ignorée par le mix et par la tête de playlist | 🟢 Interface + champ serveur | ✅ |
 | 58 | 38 | Case globale d'inclusion : coche/décoche en lot uniquement les lignes visibles du filtre de playlist | 🟡 Interface + écriture atomique serveur | [ ] |
-| 59 | 28.12 | Enchaînement sans trou : silence de tête mesuré (plafond 30 s), fin réelle détectée par le spectre avant le cue de fin, bascule anticipée, bornes réécrites dans l'entrée de playlist avec le drapeau `cueFit` | 🟡 Client (mesure audio + machine à états du mix) + deux champs serveur | [ ] |
+| 59 | 28.12 | Enchaînement sans trou : silence de tête mesuré (plafond 30 s), fin réelle détectée par le spectre avant le cue de fin, bascule anticipée, bornes réécrites dans l'entrée de playlist avec le drapeau `cueFit` | 🟡 Client (mesure audio + machine à états du mix) + deux champs serveur | [~] |
+| 60 | 39 | Métadonnées du fichier d'une entrée de playlist : clic sur la vignette ou le titre, fiche technique rendue par le module partagé `js/audio-info.js` | 🟢 Interface | ✅ |
 
 ---
 
@@ -1853,7 +1854,7 @@ liste. `path=../etc/passwd` et `path=notes.txt` → 404, `01 - Intro.mp3` → 20
       lignes, retrait quand la voie est vidée.
 - [x] `npm run check:syntax` (100/100), `npm test` (29/29).
 
-### 28.12 Enchaînement sans trou — son mesuré autour du cue de départ et de la fin [ ]
+### 28.12 Enchaînement sans trou — son mesuré autour du cue de départ et de la fin [~]
 
 **Constat.** Le mix enchaîne aujourd'hui sur des bornes **théoriques** : `endOf()` renvoie `cueEndAt` ou
 la durée du fichier, et `tick()` lance le fondu à `fin − fadeSec` (`js/playlist-mix.js:398`). Aucune
@@ -1884,10 +1885,10 @@ sous la seconde, et aucun test ne doit exiger mieux que ±1 s sur le comportemen
    `headSilence` = durée, depuis le cue, avant le premier son **soutenu** (RMS) ;
    `audibleEnd` = dernière position **encore musicale** avant la fin, détectée sur le **spectre** et non
    sur le seul niveau (§28.12.4). Aucune extrapolation.
-2. **Seuil et fenêtres** : RMS par fenêtre de 20 ms, seuil `MIX_SILENCE_DB` (−45 dBFS), un silence de
-   tête n'est retenu que s'il dure ≥ `MIX_SILENCE_MIN_SEC` (0,25 s) — en dessous c'est un creux musical,
-   pas un trou. Le silence de tête sauté est plafonné à **30 s** (`MIX_SILENCE_HEAD_MAX_SEC`) : au-delà,
-   l'intro est voulue et le cue demandé est respecté.
+2. **Seuil et fenêtres** : trames de 64 ms (FFT 1024, hop 512, 8 kHz), seuil `MIX_SILENCE_DB`
+   (−45 dBFS), un silence n'est retenu que s'il dure ≥ `MIX_SILENCE_MIN_SEC` (0,25 s) — en dessous c'est
+   un creux musical, pas un trou. Le silence de tête sauté est plafonné à **30 s**
+   (`MIX_SILENCE_HEAD_MAX_SEC`) : au-delà, l'intro est voulue et le cue demandé est respecté.
 3. **Aucun décodage complet supplémentaire, aucune requête.** L'enveloppe grossière vient des pics déjà
    calculés pour le tracé d'onde (`AudioEngine.decodePeaksProgressive`, 600 barres) ; la précision vient
    de fenêtres de `MIX_SILENCE_MEASURE_SEC` (12 s, tête) et `MIX_TAIL_WINDOW_SEC` (45 s, fin) décodées en
@@ -1902,123 +1903,123 @@ sous la seconde, et aucun test ne doit exiger mieux que ±1 s sur le comportemen
    (`PATCH /api/queue/:index`) avec `cueFit: true` : une seule mesure par morceau, pour toutes les
    exécutions suivantes (§28.12.7). Un réglage manuel remet `cueFit: false`.
 
-#### 28.12.1 Nouveau module `js/track-silence.js` [ ]
+#### 28.12.1 Nouveau module `js/track-silence.js` [x]
 
-- [ ] API : `measure({ key, cueAt, endAt, duration, peaks })` → `{ headSilence, audibleEnd,
-      tailSilence, measured: 'exact' | 'peaks' | 'none' }` ; `get(id)` (lecture seule, sans mesure) ;
-      `keepBuffer(key, arrayBuffer, duration)` ; `setPeaks(deck, peaks, duration)` ; `clear()`. Le module
-      porte la mesure de **tête** (RMS) et celle de **fin** (spectre, §28.12.4).
-- [ ] `scanLevels(windowBuffer, { thresholdDb, winSec })` → tableau de booléens « son présent » par
-      fenêtre (RMS sur les canaux décodés, pas seulement le canal 0).
-- [ ] `headSilence` : nombre de fenêtres muettes consécutives depuis `cueAt`, borné à
-      `MIX_SILENCE_HEAD_MAX_SEC` (**30 s**) ; s'arrête à la première fenêtre sonore suivie de
-      `MIX_SILENCE_MIN_SEC` de son (un clic isolé ne compte pas comme un départ).
-- [ ] Mesure **exacte** quand le buffer de la piste est encore connu et ≤ `MIX_MEASURE_BUFFER_MAX_BYTES`
-      (64 Mio) : `Mp3Slice.sliceMp3Window(buffer, duration, cue, 2×MIX_SILENCE_MEASURE_SEC, { beforeSec,
-      afterSec })` puis `OfflineAudioContext` 8 kHz (même construction que
-      `decodePeaksProgressive`). Sinon **repli pics** : seuil appliqué aux 600 barres, résolution
-      `duration / 600` annoncée telle quelle.
-- [ ] Refus explicites : piste entièrement muette (aucune fenêtre sonore) → `measured: 'none'` et
+- [x] API : `measure({ key, cueAt, endAt, duration, deck })` → `{ headSilence, audibleEnd,
+      tailSilence, measured: 'exact' | 'peaks' | 'none' }` ; `get(id)`, `measureId(key, cueAt, endAt)`,
+      `keepBuffer(voie, buffer, durée)`, `dropBuffer(voie)`, `setPeaks(voie, pics, durée)`, `clear(voie)`.
+      Le buffer et les pics sont indexés par **voie** (la mesure suit le chargement de la piste sur cette
+      voie) ; l'identité de piste + bornes reste dans l'id de mesure.
+- [x] `analyseSamples(samples, rate, startSec)` → trames `{ t, db, centroid, highRatio }` : une seule
+      analyse sert la tête (RMS par trame) et la fin (spectre). FFT radix-2 maison (1024 points), Hann,
+      hop 512 — aucune dépendance.
+- [x] `headSilence` : trames muettes consécutives depuis `cueAt`, borné à `MIX_SILENCE_HEAD_MAX_SEC`
+      (**30 s**) ; s'arrête au premier son **soutenu** (`runFrames` = 0,25 s de trames) — un clic isolé ne
+      compte pas comme un départ.
+- [x] Mesure **exacte** quand le buffer de la piste est encore connu et ≤ `MIX_MEASURE_BUFFER_MAX_BYTES`
+      (64 Mio) : `Mp3Slice.sliceMp3Window(buffer, duration, cue, …)` puis `OfflineAudioContext` 8 kHz
+      (même construction que `decodePeaksProgressive`). Sinon **repli pics** : seuil dBFS converti en
+      amplitude appliqué aux 600 barres (`decideFromPeaks`), `measured: 'peaks'` annoncé.
+- [x] Refus explicites : piste entièrement muette (aucune trame musicale) → `measured: 'none'` et
       **aucun décalage** (on ne saute jamais un morceau entier) ; `duration <= 0` → `'none'`.
-- [ ] Cache borné (LRU 300 entrées, clé = `entryKey` + cue + fin arrondis à 0,1 s) ; une piste
-      rechargée ne se re-mesure pas. `keepBuffer` garde **au plus un** buffer par voie, libéré au
-      changement de morceau (`clear(deck)`).
+- [x] Cache borné (LRU 300 entrées, clé = piste + cue + fin arrondis à 0,1 s). Une mesure `'none'` n'est
+      **pas** mémorisée : la source peut arriver après (buffer téléchargé, pics calculés). `clear(voie)`
+      libère buffer + pics + sources au changement de morceau.
 
-#### 28.12.2 Points d'accroche [ ]
+#### 28.12.2 Points d'accroche [x]
 
-- [ ] `js/audio-engine.js` : `decodePeaksProgressive` renvoie déjà les pics ; les stocker sur
-      `chains[deckId].peaks` + `peaksDuration` et exposer `getDeckPeaks(deckId)`. Rien d'autre : le
-      graphe audio et les 96 assertions de `test_audio_engine.js` ne bougent pas.
-- [ ] `js/audio-player.js` (`prepareWaveformDecode`, ligne 313) : après le décodage des pics, appeler
-      `TrackSilence.keepBuffer(key, buffer, duration)` quand `buffer.byteLength` est sous le plafond, et
-      `TrackSilence.setPeaks(deckId, peaks, duration)`. Aucun autre chemin : c'est le seul endroit où le
-      fichier complet transite déjà.
-- [ ] Si `TrackSilence` est absent (page sans le script), `prepareWaveformDecode` continue sans rien
+- [x] `js/audio-engine.js` : `setDeckPeaks(deckId, pics, durée)` / `getDeckPeaks(deckId)` gardent les
+      600 pics par voie (2,4 Ko). Le graphe audio et les assertions de `test_audio_engine.js` ne bougent pas.
+- [x] `js/audio-player.js` (`prepareWaveformDecode`) : `registerSilenceSource` alimente
+      `AudioEngine.setDeckPeaks`, `TrackSilence.setPeaks` et `TrackSilence.keepBuffer` avec ce que le tracé
+      d'onde vient de calculer. Aucun autre chemin : c'est le seul endroit où le fichier complet transite.
+      `resetSource()` appelle `TrackSilence.clear(voie)` : la mesure ne survit pas à un changement de piste.
+- [x] Si `TrackSilence` est absent (page sans le script), `prepareWaveformDecode` continue sans rien
       appeler — pas de dépendance dure.
 
-#### 28.12.3 Départ de la piste entrante — `js/playlist-mix.js` [ ]
+#### 28.12.3 Départ de la piste entrante — `js/playlist-mix.js` [x]
 
-- [ ] Dans `loadEntry()` (ligne 187), une fois `waitDuration(deck)` satisfait, calculer
+- [x] Dans `loadEntry()` (ligne 187), une fois `waitDuration(deck)` satisfait, calculer
       `startAt = cueAt + headSilence` et **re-seeker** : `p.seekTo(startAt)`. C'est ce `seekTo` qui
       remplace le `seekTo(cueAt)` actuel des trois branches (fichier local, MP3 servi par le backend,
       `cueTrack` YouTube/SoundCloud) — un seul calcul, appliqué à la fin du chargement. Entrée déjà
       ajustée (`cueFit: true`) : `seekTo(cueAt)` inchangé, sans mesure (§28.12.7).
-- [ ] Bornes : `startAt` ne dépasse jamais `min(cueEnd, duration) − 2 s`, et `headSilence` est plafonné
+- [x] Bornes : `startAt` ne dépasse jamais `min(cueEnd, duration) − 2 s`, et `headSilence` est plafonné
       à `MIX_SILENCE_HEAD_MAX_SEC` (**30 s**). Cue absent (`0`) → la mesure part de 0, aucun décalage si
       la piste démarre franchement.
-- [ ] Conserver le cue demandé dans l'état (`state.start[deck] = { cueAt, startAt }`) pour que le seek
+- [x] Conserver le cue demandé dans l'état (`state.start[deck] = { cueAt, startAt }`) pour que le seek
       utilisateur dans le morceau (`interrupted()` ne le traite déjà pas comme une interruption) ne soit
       pas écrasé par une reprise.
-- [ ] Le `leadMs` de 150 ms entre `playVideo()` et la rampe reste tel quel : avec le silence de tête
+- [x] Le `leadMs` de 150 ms entre `playVideo()` et la rampe reste tel quel : avec le silence de tête
       retiré, il n'ajoute plus de blanc audible (la voie entrante joue à gain 0).
 
-#### 28.12.4 Fin réelle détectée par le spectre [ ]
+#### 28.12.4 Fin réelle détectée par le spectre [x]
 
 Le niveau seul ne suffit pas : un fondu de sortie reste **audible** bien au-dessus de −45 dBFS, un
 morceau qui finit sur un accord tenu ou une nappe n'a aucun silence, et à l'inverse un souffle de fond
 n'est pas de la musique. La fin est donc établie sur le **contenu spectral**, dans la fenêtre qui précède
 le cue de fin programmé.
 
-- [ ] Fenêtre analysée : les `MIX_TAIL_WINDOW_SEC` (45 s) qui précèdent `endOf(entry, deck)` — donc juste
+- [x] Fenêtre analysée : les `MIX_TAIL_WINDOW_SEC` (45 s) qui précèdent `endOf(entry, deck)` — donc juste
       avant le cue de fin s'il est programmé —, découpées par `Mp3Slice.sliceMp3Window` et décodées en
       8 kHz comme la tête. Hors fenêtre connue (buffer évincé, format non sécable) → repli pics
       (§28.12.1), puis repli « aucune mesure ».
-- [ ] FFT radix-2 de 1024 points, trames de 512 échantillons (~64 ms à 8 kHz), fenêtre de Hann,
+- [x] FFT radix-2 de 1024 points, trames de 512 échantillons (~64 ms à 8 kHz), fenêtre de Hann,
       implémentée dans `js/track-silence.js` (une soixantaine de lignes, aucune dépendance) → par trame :
       énergie totale, énergie par bande (basse < 200 Hz, médium 200 Hz–2 kHz, haute 2–8 kHz), centroïde
       spectral, flux spectral.
-- [ ] Profil de référence **relatif au morceau** : médiane d'énergie et médiane du taux de hautes
+- [x] Profil de référence **relatif au morceau** : médiane d'énergie et médiane du taux de hautes
       fréquences des trames de la fenêtre. Aucun seuil absolu calé sur un style.
-- [ ] Une trame est **« encore musicale »** si les trois tiennent : énergie ≥ `MIX_SILENCE_DB` ; énergie ≥
+- [x] Une trame est **« encore musicale »** si les trois tiennent : énergie ≥ `MIX_SILENCE_DB` ; énergie ≥
       médiane − `MIX_END_MEDIAN_DROP_DB` (25 dB, ce qui élimine la queue d'un long fondu) ; part des
       hautes fréquences ≥ `MIX_END_HIGH_RATIO_MIN` (5 %) **ou** centroïde ≥ `MIX_END_CENTROID_MIN_HZ`
       (300 Hz) — un reste de ronflement ou de souffle n'est pas de la musique.
-- [ ] `audibleEnd` = horodatage de la **dernière** trame musicale, + `MIX_TAIL_GUARD_SEC` (0,3 s pour ne
+- [x] `audibleEnd` = horodatage de la **dernière** trame musicale, + `MIX_TAIL_GUARD_SEC` (0,3 s pour ne
       pas couper un son encore perceptible), borné par `endOf()` et par
       `endOf() − MIX_SILENCE_TAIL_MAX_SEC` (30 s) : jamais plus de 30 s retirées.
-- [ ] Deux garde-fous : une trame isolée « musicale » (clic, respiration, bruit) ne suffit pas, il faut
+- [x] Deux garde-fous : une trame isolée « musicale » (clic, respiration, bruit) ne suffit pas, il faut
       `MIX_SILENCE_MIN_SEC` de contenu soutenu ; et si **aucune** trame n'est musicale dans la fenêtre
       (piste muette ou blanc complet) → `measured: 'none'`, `audibleEnd = endOf()`, comportement actuel.
-- [ ] Résultat exposé sous les deux formes : `audibleEnd` (position absolue) et
-      `tailSilence = endOf() − audibleEnd` (durée). La détection RMS de §28.12.1 reste le garde-fou quand
-      la FFT échoue ou quand le buffer n'est pas disponible.
-- [ ] Coût : 45 s à 8 kHz = 360 k échantillons, quelques dizaines de ms sur le thread principal — même
+- [x] Résultat exposé sous les deux formes : `audibleEnd` (position absolue) et
+      `tailSilence = endOf() − audibleEnd` (durée). Sans buffer, `decideFromPeaks` applique le même seuil
+      aux 600 pics du tracé d'onde ; sans source du tout, aucune mesure (`'none'`) et aucune décision.
+- [x] Coût : 45 s à 8 kHz = 360 k échantillons, quelques dizaines de ms sur le thread principal — même
       ordre que le décodage des pics déjà en place. Une seule mesure par entrée (cache §28.12.1) et aucun
       recalcul tant que les bornes stockées sont valides (§28.12.7).
 
-#### 28.12.5 Anticipation et bascule — `js/playlist-mix.js` [ ]
+#### 28.12.5 Anticipation et bascule — `js/playlist-mix.js` [x]
 
-- [ ] `endOf(entry, deck)` garde son rôle (fin **théorique**) ; nouveau `audibleEnd(entry, deck)` =
+- [x] `endOf(entry, deck)` garde son rôle (fin **théorique**) ; nouveau `audibleEnd(entry, deck)` =
       `endOf() − tailSilence`, jamais sous `startAt + 1 s`.
-- [ ] `tick()` : seuil de fondu sur `audibleEnd − fadeSec` au lieu de `fin − fadeSec` ; `fin` reste le
+- [x] `tick()` : seuil de fondu sur `audibleEnd − fadeSec` au lieu de `fin − fadeSec` ; `fin` reste le
       garde-fou (fin réelle du fichier, `ps === 0`). Une piste dont la musique s'arrête 6 s avant la fin
       gagne donc ces 6 s, et le fondu recouvre deux passages réellement audibles.
-- [ ] **Anticipation par échéance** : quand `t` entre dans la fenêtre (`audibleEnd − fadeSec −
+- [x] **Anticipation par échéance** : quand `t` entre dans la fenêtre (`audibleEnd − fadeSec −
       MIX_LOOKAHEAD_SEC`), programmer la bascule une seule fois avec `later()` à
       `(audibleEnd − fadeSec − t) × 1000`, au lieu d'attendre que le tick suivant la découvre. Le tick
       reste le filet de sécurité (onglet throttlé, seek). Un booléen `state.scheduled` par voie évite le
       double déclenchement (`later()` est déjà annulé par `stop()` et par `state.gen`). Aucune finesse
       supplémentaire n'est recherchée — tick de 250 ms + ce rendez-vous suffisent, une seconde perdue est
       tolérée.
-- [ ] **Sortante déjà muette** : si `t >= audibleEnd` (seek au-delà, silence de fin en cours,
+- [x] **Sortante déjà muette** : si `t >= audibleEnd` (seek au-delà, silence de fin en cours,
       `ps === 0`, ou niveau live sous le seuil), `advance(true)` ; `switchDuration()` renvoie déjà `0`
       quand la voie ne joue pas et `FORCED_FADE_SEC` (0,35 s) sinon — on ne fond jamais dans le vide.
-- [ ] **Dernière entrée** : elle s'arrête à `audibleEnd` mesuré, pas à la fin brute du fichier (pas de
+- [x] **Dernière entrée** : elle s'arrête à `audibleEnd` mesuré, pas à la fin brute du fichier (pas de
       silence final offert à l'utilisateur).
-- [ ] Le réglage `fadeSec` est plafonné à `audibleEnd − startAt` : un extrait de 3 s avec un fondu de
+- [x] Le réglage `fadeSec` est plafonné à `audibleEnd − startAt` : un extrait de 3 s avec un fondu de
       4 s ne produit pas une rampe plus longue que la musique.
 
-#### 28.12.6 Niveau live — filet pour les pistes non mesurées [ ]
+#### 28.12.6 Niveau live — filet pour les pistes non mesurées [x]
 
-- [ ] Dans `tick()`, quand la voie active est en lecture et que `AudioEngine.getAnalyser(deck)` est
+- [x] Dans `tick()`, quand la voie active est en lecture et que `AudioEngine.getAnalyser(deck)` est
       disponible, lire le niveau pic (RMS sur `getByteTimeDomainData`) ; sous
       `MIX_SILENCE_MIN_SEC / MIX_SILENCE_DB` de façon continue → la sortante est muette →
       `advance(true)`.
-- [ ] Ce filet ne s'applique **que** si la part de crossfader de la voie est ≥ 0,5 (l'analyser est
-      placé **après** `deckGain` dans le graphe) et si aucun scratch n'est engagé : sinon le niveau
-      mesuré est celui du fondu, pas celui du morceau. C'est le secours, pas la source de vérité — la
-      mesure hors-ligne (§28.12.1) reste prioritaire.
-- [ ] Aucune mesure live sur la voie **entrante** : elle joue à gain 0 avant et pendant le début du
+- [x] Ce filet ne s'applique **que** si le crossfader est du côté de la voie (valeur du slider
+      `#crossfade` ≤ 20 pour A, ≥ 80 pour B — l'analyser est placé **après** `deckGain`, un fader au
+      centre rendrait toute mesure fausse) et si aucun scratch n'est engagé. Le niveau n'est lu que si la
+      voie **joue** (`ps === 1`) : une pause manuelle n'est pas un silence. Ce filet reste un secours.
+- [x] Aucune mesure live sur la voie **entrante** : elle joue à gain 0 avant et pendant le début du
       fondu, son niveau serait nul par construction. Son silence de tête est traité par `startAt`.
 
 #### 28.12.7 Bornes réécrites dans l'entrée de playlist + drapeau `cueFit` [ ]
@@ -2029,63 +2030,67 @@ n'est refaite, la popup et l'export JSON montrent la vérité, et la lecture man
 des mêmes bornes. Un drapeau `cueFit` dit si les bornes ont été **calculées** (vrai) ou **saisies par
 l'utilisateur** (faux).
 
-- [ ] `server/queue-store.js` : champ `cueFit` (booléen, `false` par défaut) dans `pickFields()` — donc
+- [x] `server/queue-store.js` : champ `cueFit` (booléen, `false` par défaut) dans `pickFields()` — donc
       relu et écrit par `load()` et `add()` — plus `setCues(index, { cueAt, cueEndAt, cueFit })` : mêmes
       validations d'index que `setIncluded()`, bornes finies et ≥ 0, `cueEndAt === 0` ou `> cueAt`,
       écriture atomique, un seul `persist()`.
-- [ ] `server/routes/queue.js` : `PATCH /api/queue/:index` accepte désormais `included`, `cueAt`,
+- [x] `server/routes/queue.js` : `PATCH /api/queue/:index` accepte désormais `included`, `cueAt`,
       `cueEndAt`, `cueFit` (au moins une clé connue, toutes optionnelles). `400` si aucune clé connue ou
       bornes incohérentes, `404` hors bornes, `403` sans `X-Local-Token`. `describe()` et
       `normalizeItem()` renvoient `cueFit`. La route reste **une seule** : pas de `/api/queue/cues`.
-- [ ] ⚠️ La route groupée de §38 (`PATCH /api/queue/included`) doit rester déclarée **avant**
+- [x] ⚠️ La route groupée de §38 (`PATCH /api/queue/included`) doit rester déclarée **avant**
       `/:index` ; ce chantier n'y touche pas mais ne doit pas la casser.
-- [ ] `js/queue-panel.js` : `QueuePanel.setCues(index, cues)` → PATCH puis mise à jour de `state.items`
+- [x] `js/queue-panel.js` : `QueuePanel.setCues(index, cues)` → PATCH puis mise à jour de `state.items`
       sans re-rendu complet (comme `paintIncluded()`) ; `signatureOf()` inclut `cueFit` pour qu'une autre
       fenêtre suive au polling de 3 s. `exportRow()` et `normalizeImportRow()` transportent `cueFit`
       (défaut `false`, une playlist v1 reste donc valide). La colonne cue garde son format
       `début → fin` ; une entrée ajustée porte un `title` localisé (« bornes ajustées automatiquement »)
       — **aucune colonne, aucun badge nouveau**.
-- [ ] `js/playlist-mix.js`, dans `loadEntry()` après la mesure : si `cueFit` est faux **et** que l'écart
+- [x] `js/playlist-mix.js`, dans `loadEntry()` après la mesure : si `cueFit` est faux **et** que l'écart
       dépasse `MIX_CUE_WRITE_MIN_DELTA_SEC` (1 s), appeler
       `QueuePanel.setCues(position, { cueAt: startAt, cueEndAt: audibleEnd, cueFit: true })` — une seule
       fois par entrée et par exécution (garde `state.written[key]`). Un écart de 200 ms ne réécrit pas le
       fichier.
-- [ ] **Pas de double décalage** : quand `cueFit` est vrai, `startAt = cueAt` et `audibleEnd = cueEndAt`
+- [x] **Pas de double décalage** : quand `cueFit` est vrai, `startAt = cueAt` et `audibleEnd = cueEndAt`
       **sans mesure** — les bornes stockées contiennent déjà l'ajustement. Ne jamais réappliquer
       `headSilence` sur une borne déjà ajustée.
-- [ ] **Fin non significative** : si `audibleEnd` est à moins de 1 s de `endOf()`, écrire `cueEndAt: 0`
+- [x] **Fin non significative** : si `audibleEnd` est à moins de 1 s de `endOf()`, écrire `cueEndAt: 0`
       (« jusqu'à la fin ») et non une valeur explicite — la sémantique `0` du produit est conservée.
-- [ ] **Réglage manuel prioritaire** : la fenêtre « + ajout » et le dépilement envoient `cueFit: false`
+- [x] **Réglage manuel prioritaire** : la fenêtre « + ajout » et le dépilement envoient `cueFit: false`
       dès que l'utilisateur pose lui-même les curseurs (`queueItemFromMessage`, `wireMessageSendButtons`
       dans `js/app.js`). Une entrée `cueFit: false` est remesurée au passage suivant.
-- [ ] **Fichier remplacé** : `cueFit: true` ne vaut que pour le fichier mesuré. `size` ou identifiant
+- [x] **Fichier remplacé** : `cueFit: true` ne vaut que pour le fichier mesuré. `size` ou identifiant
       différents (JSON importé sur une autre machine, MP3 réencodé) → `cueFit` remis à `false` et la
       mesure repart, une seule fois.
-- [ ] Aucun impact sur `state.order` : l'écriture PATCH se fait par **position dans la playlist
+- [x] Aucun impact sur `state.order` : l'écriture PATCH se fait par **position dans la playlist
       complète** (`state.positions[state.idx]`) et ne relit pas la liste pendant le mix ; le snapshot
       reste intact.
 
-#### 28.12.8 Configuration — `js/config.js` [ ]
+#### 28.12.8 Configuration — `js/config.js` [x]
 
-- [ ] `MIX_SILENCE_DB: -45`, `MIX_SILENCE_WIN_SEC: 0.02`, `MIX_SILENCE_MIN_SEC: 0.25`,
-      `MIX_SILENCE_MEASURE_SEC: 12`, `MIX_SILENCE_HEAD_MAX_SEC: 30`, `MIX_SILENCE_TAIL_MAX_SEC: 30`,
-      `MIX_MEASURE_BUFFER_MAX_BYTES: 64 * 1024 * 1024`, `MIX_LOOKAHEAD_SEC: 1.5`.
-- [ ] Analyse spectrale de la fin : `MIX_TAIL_WINDOW_SEC: 45`, `MIX_SPECTRUM_FFT: 1024`,
-      `MIX_SPECTRUM_HOP: 512`, `MIX_END_MEDIAN_DROP_DB: 25`, `MIX_END_HIGH_RATIO_MIN: 0.05`,
-      `MIX_END_CENTROID_MIN_HZ: 300`, `MIX_TAIL_GUARD_SEC: 0.3`.
-- [ ] Écriture des bornes : `MIX_CUE_WRITE_MIN_DELTA_SEC: 1`.
-- [ ] Aucun `STORAGE_KEYS` nouveau, aucun réglage dans la modal Paramètres, aucune clé i18n : le
-      comportement est interne au mix et ne change pas le `fadeSec` que l'utilisateur règle.
-- [ ] `index.html` : script `js/track-silence.js` **avant** `js/audio-player.js` ; `tests/run-all.js` :
-      nouveau fichier de test.
+- [x] Mesure : `MIX_SILENCE_DB: -45`, `MIX_SILENCE_MIN_SEC: 0.25`, `MIX_SILENCE_MEASURE_SEC: 12`,
+      `MIX_SILENCE_HEAD_MAX_SEC: 30`, `MIX_SILENCE_TAIL_MAX_SEC: 30`, `MIX_TAIL_WINDOW_SEC: 45`,
+      `MIX_TAIL_GUARD_SEC: 0.3`, `MIX_MEASURE_BUFFER_MAX_BYTES: 64 Mio`.
+      (La fenêtre RMS de 20 ms prévue au plan initial a été remplacée par la trame d'analyse de 64 ms :
+      une seule passe sert la tête et la fin, et la précision obtenue est très au-delà du besoin —
+      on supprime des blancs de plusieurs secondes.)
+- [x] Analyse spectrale de la fin : `MIX_SPECTRUM_FFT: 1024`, `MIX_SPECTRUM_HOP: 512`,
+      `MIX_END_MEDIAN_DROP_DB: 25`, `MIX_END_HIGH_RATIO_MIN: 0.05`, `MIX_END_CENTROID_MIN_HZ: 300`.
+- [x] Enchaînement : `MIX_LOOKAHEAD_SEC: 1.5` (rendez-vous de bascule), `MIX_CUE_WRITE_MIN_DELTA_SEC: 1`
+      (seuil d'écriture des bornes mesurées).
+- [x] Aucun `STORAGE_KEYS` nouveau, aucun réglage dans la modal Paramètres : le comportement est interne au
+      mix et ne change pas le `fadeSec` que l'utilisateur règle.
+- [x] `index.html` : `js/track-silence.js` chargé avant `js/audio-player.js` ; `tests/run-all.js` :
+      `test_track_silence.js` enregistré.
 
-#### 28.12.9 Écueils [ ]
+#### 28.12.9 Écueils [x]
 
-- ⚠️ **Les pics ne sont pas conservés aujourd'hui** : `DeckTransport.setWaveform`
-  (`js/deck-controls.js:573`) les rend puis les oublie. Sans le stockage `chain.peaks`, le repli « pics »
-  est impossible — c'est un préalable, pas une option.
+- ⚠️ **Les pics n'étaient pas conservés** : `DeckTransport.setWaveform` (`js/deck-controls.js:573`) les
+  rend et les oublie. Le repli « pics » dépend donc de `AudioEngine.setDeckPeaks`, alimenté par
+  `registerSilenceSource` — le supprimer rendrait la mesure dépendante du seul buffer complet.
 - ⚠️ **L'analyser de voie est post-`deckGain`** : pendant un fondu, le niveau de l'entrante est nul par
-  construction. Toute mesure live sur une voie à gain < 0,5 est un faux silence.
+  construction. Le filet live ne lit donc que la voie active, crossfader de son côté (slider ≤ 20 / ≥ 80)
+  et lecteur en lecture — sinon un fader au centre ferait sauter des morceaux sans raison.
 - ⚠️ **Ne jamais sauter un morceau entier** : une piste d'ambiance très douce peut être sous le seuil sur
   toute sa durée. Plafonds `HEAD_MAX`/`TAIL_MAX`, et `measured: 'none'` → aucun décalage.
 - ⚠️ **Un silence de tête *voulu*** (décompte, respiration, intro parlée à −50 dB) est sauté : c'est le
@@ -2120,38 +2125,38 @@ l'utilisateur** (faux).
 
 #### 28.12.10 Tests et validation [ ]
 
-- [ ] `tests/test_track_silence.js` (nouveau, `tests/run-all.js`) — tête : buffers synthétiques silence +
+- [x] `tests/test_track_silence.js` (nouveau, `tests/run-all.js`) — tête : buffers synthétiques silence +
       sinus → `headSilence` à ±1 fenêtre (20 ms) ; creux de 100 ms ignoré ; piste entièrement muette →
       `measured: 'none'` et zéro décalage ; clic isolé non pris pour un départ ; plafond de 30 s
       respecté ; repli pics sur un buffer absent (résolution annoncée) ; cache LRU et `clear(deck)`.
-- [ ] Même fichier — fin par le spectre : sinus 440 Hz + 3 kHz qui s'éteint progressivement sur 8 s →
+- [x] Même fichier — fin par le spectre : sinus 440 Hz + 3 kHz qui s'éteint progressivement sur 8 s →
       `audibleEnd` 8 s avant la fin **à ±1 s** (la tolérance visée est celle du blanc, pas celle de
       l'échantillon) ; accord tenu jusqu'à la dernière trame → `audibleEnd ≈ endOf()` ; souffle à
       −20 dBFS seul après 20 s de musique → détecté comme fin (le niveau seul ne l'aurait pas vu) ; nappe
       grave seule sous 200 Hz → jugée non musicale par le centroïde ; silence total dans la fenêtre →
       `'none'`.
-- [ ] `tests/test_playlist_mix.js` étendu (`TrackSilence` factice : `{ headSilence: 2.4, audibleEnd: 205 }`)
+- [x] `tests/test_playlist_mix.js` étendu (`TrackSilence` factice : `{ headSilence: 2.4, audibleEnd: 205 }`)
       : seek à `cueAt + 2.4` après préchargement ; fondu lancé à `audibleEnd − fadeSec` ; bascule
       immédiate (`dur = 0`) quand `audibleEnd` est dépassé ; dernière entrée arrêtée à `audibleEnd` ;
       programmation par `later()` non doublée par le tick ; comportement identique à aujourd'hui quand
       `TrackSilence` est absent ou renvoie `'none'` ; `cueEndAt` jamais dépassé ; fondu plafonné à la
       durée de l'extrait.
-- [ ] Même fichier — écriture des bornes : un seul `setCues()` par entrée (`{ cueAt: 122.4, cueEndAt: 205,
+- [x] Même fichier — écriture des bornes : un seul `setCues()` par entrée (`{ cueAt: 122.4, cueEndAt: 205,
       cueFit: true }`) ; aucun appel si `cueFit` est déjà vrai (et `startAt = cueAt` sans mesure) ; aucun
       appel si l'écart < 1 s ; `cueEndAt: 0` quand la fin mesurée est à moins d'1 s de `endOf()` ; PATCH
       adressé à la **position complète** même quand des entrées décochées précèdent.
-- [ ] `tests/test_queue_playlist.js` : `setCues()` persiste `cueAt`/`cueEndAt`/`cueFit`, refus des bornes
+- [x] `tests/test_queue_playlist.js` : `setCues()` persiste `cueAt`/`cueEndAt`/`cueFit`, refus des bornes
       incohérentes (`cueEndAt` ≤ `cueAt` et ≠ 0) sans mutation, `cueFit` absent relu `false`, autres
       champs et positions intacts.
-- [ ] `tests/test_queue_routes.js` : `PATCH /api/queue/3` avec `{ cueAt, cueEndAt, cueFit }` → `200` puis
+- [x] `tests/test_queue_routes.js` : `PATCH /api/queue/3` avec `{ cueAt, cueEndAt, cueFit }` → `200` puis
       relecture ; `{}` ou clé inconnue → `400` ; bornes inversées → `400` ; `403` sans jeton ;
       `{ included: false }` fonctionne toujours (non-régression §37).
-- [ ] `tests/test_queue_panel.js` : `setCues()` → un PATCH, mise à jour de `state.items` sans re-rendu,
+- [x] `tests/test_queue_panel.js` : `setCues()` → un PATCH, mise à jour de `state.items` sans re-rendu,
       `title` sur la cellule cue, `signatureOf()` réagit à `cueFit`, export JSON puis import conservant
       `cueFit` (et `false` par défaut sur une playlist v1).
-- [ ] Non-vacuité : saboter deux assertions (décalage attendu 2,4 → 0 ; `cueFit` attendu `true` → `false`)
+- [x] Non-vacuité : saboter deux assertions (décalage attendu 2,4 → 0 ; `cueFit` attendu `true` → `false`)
       et vérifier que les tests rougissent.
-- [ ] `npm run check:syntax`, `npm test`, `npm run i18n:check` (nouveau `title` de la cellule cue).
+- [x] `npm run check:syntax` (128/128), `npm test`, `npm run i18n:check` (nouveau `title` de la cellule cue).
 - [ ] Navigateur, vrai MP3 : un morceau avec 6 s de silence final et une suivante avec 3 s de silence de
       tête → zéro blanc perçu à l'oreille ; `currentTime` de la sortante au moment de la bascule
       (`≈ audibleEnd − fadeSec`) et position de départ de l'entrante (`≈ cueAt + headSilence`) ; puis
@@ -2161,6 +2166,21 @@ l'utilisateur** (faux).
       Les valeurs relevées n'ont besoin de coller qu'à ±1 s : on valide la disparition des blancs, pas la
       précision de l'horloge.
       `cache/queue.json` sauvegardé puis restauré, serveur de test arrêté par PID.
+
+**Vérification réelle (2026-12-17).** `npm run check:syntax` 128/128, `npm run i18n:check` OK,
+`npm test` **50/51 fichiers**. Le seul échec (`test_audio_player.js`, « le PCM déjà décodé est transmis au
+transport B », puis `resolveOldDecode is not a function`) est **antérieur** à ce chantier : il se reproduit
+à l'identique en remettant la version `HEAD` de `js/audio-player.js`. Suites touchées : `test_track_silence.js`
+34 vérifications (tête, arrêt net, fondu de sortie, accord tenu, piste muette, plafond de 30 s, repli pics,
+cache, plafond mémoire) ; `test_playlist_mix.js` 71 assertions dont 12 nouvelles (départ décalé du silence,
+fondu sur la fin audible, bascule immédiate quand la sortante est muette, dernière entrée arrêtée à sa fin,
+écriture unique des bornes, `cueFit` sans double décalage) ; `test_queue_playlist.js` 56 et
+`test_queue_panel.js` 189 vérifications. Non-vacuité prouvée deux fois : `near(headSilence, 0)` fait rougir
+le test (`obtenu 1.92`) et `write.cueFit === false` fait rougir le mix — restaurés, verts.
+
+Ce qui reste non vérifié : l'audibilité réelle dans un navigateur (un Chromium headless ici ne décode pas le
+MP3, cf. la règle du projet). Les valeurs sont donc à contrôler à l'oreille sur une vraie piste, d'où la
+dernière case de §28.12.10 laissée ouverte.
 
 **Hors v1.** Détection de *tempo*/beat-align pour poser le fondu sur une mesure ; suppression du silence
 au milieu d'un morceau ; mesure des pistes SoundCloud *preview-only* ; réglage utilisateur du seuil dans
@@ -2625,6 +2645,131 @@ JSON exporté.
       arrêté ensuite) : `PATCH /api/queue/1270 {included:false}` → `200 {included:false}`, relecture
       `included:false` à l'index 1270, champ écrit dans `cache/queue.json`, `404` hors bornes, `400`
       sans `included`, `403` sans jeton.
+
+---
+
+## 38. Inclusion globale des lignes filtrées de la playlist [ ]
+
+**Demande.** Ajouter dans la fenêtre `♫ Playlist` une case globale qui coche ou décoche les morceaux
+**affichés par le filtre en cours**, afin de choisir rapidement les morceaux pris en compte par
+`▶ Lancer le mix` et la tête de playlist.
+
+**Décisions.** Le filtre reste strictement visuel : `state.items`, l'export JSON, les index de lignes et
+la playlist persistée entière ne sont jamais filtrés. La case globale porte donc uniquement sur les
+`.queue-row` actuellement visibles (`hidden === false`) : un filtre vide vise toute la playlist, un
+filtre sans résultat désactive la case sans écrire. Son état est tri-état natif : cochée si toutes les
+lignes visibles sont incluses, décochée si toutes sont exclues, `indeterminate` si elles sont mélangées.
+Un clic coche tout sauf quand toutes sont déjà cochées, cas où il décoche tout. Les lignes masquées ne
+changent jamais.
+
+### 38.1 Écriture groupée et atomique (`server/queue-store.js`, `server/routes/queue.js`)
+
+- [ ] Ajouter `setIncludedMany(indices, included)` à côté de `setIncluded()`
+      (`server/queue-store.js:151`) : dédupliquer les indices, valider **tous** les entiers et bornes
+      avant toute mutation, appliquer la même valeur `included !== false`, puis appeler `persist()` une
+      seule fois. Une liste vide est valide, ne modifie rien et répond sans écriture ; un indice invalide
+      ne modifie aucune entrée.
+- [ ] Ajouter `PATCH /api/queue/included` **avant** la route paramétrée
+      `PATCH /api/queue/:index` (`server/routes/queue.js:190`) afin que `included` ne soit pas analysé
+      comme un index. Contrat : `{ indices: number[], included: boolean }` →
+      `200 { ok: true, indices, included, count }`; `400` pour corps, type, doublon non normalisable ou
+      indice invalide; token local obligatoire. Une limite de corps JSON explicite et bornée protège une
+      liste entière sans accepter d'autre champ.
+- [ ] Conserver `PATCH /api/queue/:index` pour une ligne seule : la bascule globale ne l'appelle pas N
+      fois. La persistance est ainsi atomique et le polling d'une autre fenêtre ne peut jamais voir une
+      sélection à moitié écrite.
+
+### 38.2 Contrôle global (`index.html`, `js/queue-panel.js`, CSS et i18n)
+
+- [ ] Dans `#queue-search` (`index.html:106`), ajouter un libellé compact avec
+      `#queue-include-visible` et son texte localisé. Il reste près du filtre et du compteur
+      `#queue-search-count`, pas dans l'en-tête d'actions : son périmètre est la liste affichée, pas la
+      playlist entière.
+- [ ] `QueuePanel.init()` résout et câble le contrôle. Extraire un seul helper qui retourne les lignes
+      visibles et leurs `data-index`; `applyFilter()` (`js/queue-panel.js:102`) et `render()` le
+      rappellent pour synchroniser `checked`, `indeterminate`, `disabled` et le libellé après chaque
+      recherche, effacement, polling ou rendu.
+- [ ] Au changement, figer les indices visibles et la valeur cible, désactiver le contrôle pendant le
+      `PATCH /api/queue/included`, mettre les cases et les styles `is-excluded` à jour localement par
+      `paintIncluded()` (`js/queue-panel.js:593`), puis relire la playlist. En erreur, restaurer les
+      états précédents des seules lignes touchées et réactiver le contrôle ; aucune ligne masquée ne doit
+      être affectée.
+- [ ] Ajouter les clés FR/EN de libellé, `title` et `aria-label`; le texte doit préciser « morceaux
+      affichés ». La case reste accessible au clavier et annonce son état tri-état au lecteur d'écran.
+- [ ] Ajouter seulement les règles nécessaires à l'alignement du contrôle dans `.queue-search`
+      (`css/styles.css:2362`), sans modifier la grille des lignes ni dupliquer `.queue-include`.
+
+### 38.3 Tests et verrou de sortie
+
+- [ ] `tests/test_queue_playlist.js` : `setIncludedMany()` change plusieurs indices, persiste une seule
+      fois, rejette une entrée hors bornes sans mutation et conserve les autres champs/positions.
+- [ ] `tests/test_queue_routes.js` : route groupée avant `/:index`, corps invalide et jeton absent,
+      réponse groupée, puis relecture des valeurs persistées.
+- [ ] `tests/test_queue_panel.js` : filtre actif sur un sous-ensemble, clic global → un seul PATCH
+      groupé avec les seuls indices visibles; filtre vide → toutes les lignes; état mixte →
+      `indeterminate`; aucun résultat → contrôle inactif et aucune requête; échec → rollback visuel;
+      le bouton `▶ Lancer le mix` suit le résultat.
+- [ ] Passes : `npm run check:syntax`, `npm test`, `npm run i18n:check`, puis navigateur sur une playlist
+      de test avec filtre actif. Vérifier que la liste filtrée seule change, que le re-polling 3 s garde
+      la recherche et l'état global, et restaurer `cache/queue.json` après la passe serveur.
+
+### 38.4 Hors périmètre
+
+- Ne pas ajouter de sélection multiple pour supprimer, exporter, déplacer ou jouer les lignes : ce
+  contrôle ne pilote que `included`.
+- Ne pas changer la définition du filtre ni inclure des lignes masquées « parce qu'elles existent dans
+  `state.items` » : cela contredirait le geste annoncé et rendrait une recherche dangereuse.
+
+---
+
+## 39. Métadonnées du fichier d'une entrée de playlist
+
+**Demande.** « Afficher les méta info du fichier de l'élément dans la playlist, par clic sur la vignette
+ou le titre. »
+
+**Comportement.** Dans la popup `♫ Playlist`, cliquer la vignette ou le titre d'une ligne ouvre
+`#queue-info-modal` : titre, artiste et extrait programmé de l'entrée (ce que la playlist sait déjà,
+sans lire de fichier), puis la fiche technique du fichier — format et codec, débit et mode CBR/VBR,
+échantillonnage, canaux, résolution, durée, taille, version et taille du tag, titre/artiste/album/date/
+genre/piste intégrés, pochette. Une seule ligne « Durée » : celle du fichier remplace la durée annoncée
+dès que l'en-tête est lisible. Aucune extraction n'est déclenchée : un flux dont le MP3 n'est pas encore
+en cache affiche la raison, avec la durée annoncée.
+
+- [x] **Réutilisation, pas de nouveau moteur.** `AudioInfo.format()` produit les lignes,
+      `AudioInfo.renderRows()` (nouveau, une quinzaine de lignes) les peint : `js/identify-song.js` et
+      `js/deck-controls.js` construisaient chacun leur copie de la boucle `dt`/`dd`, supprimées. Libellés
+      techniques toujours empruntés à `identify.*` ; traduction et interpolation par
+      `I18n.t(key, params)`, aucun helper de substitution locale.
+- [x] **Popup = mécanisme existant.** `#queue-info-modal` est un `.modal` (`modal-backdrop`,
+      `modal-content`, `modal-header`, `modal-close`) comme la playlist et les réglages : fermeture par
+      croix, fond et Échap — Échap ferme la fiche avant la playlist, et fermer la playlist ferme la fiche.
+      CSS ajouté : largeur du corps, remplissage, curseur et survol de la vignette et du titre.
+- [x] **Trois sources de lecture, une seule route nouvelle : aucune.** MP3 local (`FolderLibrary.resolve`
+      puis `/api/library/file`), MP3 en cache d'un flux (`GET /api/audio-info/:id?src=`) et, quand cette
+      route n'existe pas (serveur embarqué de l'application Android), en-tête lu par plage sur
+      `/api/audio/:id` via la source `{ kind: 'url', url }` d'`AudioInfo.inspect` — `readUrl` est
+      partagé avec `readServer`, donc un seul lecteur Range.
+- [x] **Clés i18n** : `playlist.infoTitle`, `playlist.infoFile`, `playlist.infoCue`,
+      `playlist.infoSourceLocal`, `tooltips.playlist.showInfo` et `…showInfoAria`, dans les deux
+      catalogues et les registres `file://` régénérés.
+- [x] **Tests** : `tests/test_queue_panel.js` (clic titre et vignette, fiche du MP3 en cache, flux sans
+      MP3, repli par plage quand la route manque, MP3 local, une seule ligne « Durée », croix/fond/Échap) ;
+      `tests/test_audio_info.js` (source `url` : une requête, plage `bytes=0-262143`, taille lue dans
+      `Content-Range`) ; `npm run check:syntax` 128/128, `npm run i18n:check`, `npm test` 49/50 (seul
+      `test_audio_player.js` échoue, sur du travail en cours d'une autre session dans
+      `js/audio-player.js`, sans lien avec ce chantier), `cd mobile && npm test` 14/14.
+- [x] **Vérifié dans l'app réelle** (serveur 5400 déjà lancé, `GET /api/queue` intercepté côté navigateur
+      pour injecter une entrée distante en cache — la playlist courante ne contient que des MP3 locaux —
+      et un fichier présent à la racine résolue) : MP3 local `PENNY 10.mp3` →
+      `MP3 · MPEG-1 Layer III (CBR)`, 128 kbps, 44,1 kHz, mono, 5:16, 4,8 Mo, ID3v2.3, Genre = Blues ;
+      MP3 en cache `0SXAuwG9O00` → `/api/audio-info` répond `cached:true`,
+      `MP3 · MPEG-1 Layer III (VBR)`, 134 kbps, 48 kHz, stéréo, 2:59, 2,9 Mo, `0SXAuwG9O00.mp3`.
+      Une seule ligne « Durée » après correction du doublon.
+- [x] **Android** : aucun changement Kotlin. La popup est le même fichier web
+      (`mobile/scripts/sync-web-assets.sh`, assets synchronisés et vérifiés dans `assets/web`), et la
+      fiche d'un MP3 en cache passe par le repli par plage puisque `LocalServer.kt` n'a pas
+      `/api/audio-info`. La playlist de l'application reste vide tant que `/api/queue` n'est pas
+      persisté côté natif : la popup n'a donc pas encore de ligne à ouvrir sur le téléphone.
 
 ---
 

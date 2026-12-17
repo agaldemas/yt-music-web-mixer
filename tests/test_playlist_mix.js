@@ -53,7 +53,7 @@ function setup(order) {
   };
   const players = { A: makePlayer(), B: makePlayer() };
   const durations = {};
-  const calls = { ramp: [], crossfade: [], applied: 0, cue: [], local: [], paused: [] };
+  const calls = { ramp: [], crossfade: [], applied: 0, cue: [], local: [], paused: [], setCues: [], measure: [] };
 
   win.state = {
     players: players,
@@ -64,7 +64,27 @@ function setup(order) {
     stopAt: { A: null, B: null },
   };
 
-  win.QueuePanel = { items: () => order.map((e) => Object.assign({}, e)) };
+  win.QueuePanel = {
+    items: () => order.map((e) => Object.assign({}, e)),
+    setCues(position, cues) {
+      calls.setCues.push(Object.assign({ position }, cues));
+      return Promise.resolve(true);
+    },
+  };
+
+  // Mesure du silence (§28.12) : seulement quand le scénario la demande.
+  if (setup.silence) {
+    win.TrackSilence = {
+      clear() {},
+      setPeaks() {},
+      keepBuffer() { return true; },
+      measure(opts) {
+        calls.measure.push(opts);
+        const result = typeof setup.silence === 'function' ? setup.silence(opts) : setup.silence;
+        return Promise.resolve(result ? Object.assign({}, result) : null);
+      },
+    };
+  }
 
   win.YTMixerApp = {
     switchResolvedMode() { return Promise.resolve(true); },
@@ -416,6 +436,91 @@ function ytEntry(id, extra) {
     const st = await t.Mix.start();
     ok(st === null && t.Mix.isRunning() === false, 'aucun démarrage quand tout est décoché');
     ok(/décoch/i.test(t.Mix.status().hint || ''), 'message d’aide quand tous les morceaux sont décochés');
+  }
+
+  // --- Silence de tête sauté et bornes réécrites (§28.12) ----------------
+  {
+    setup.silence = (opts) => ({
+      headSilence: 2.4,
+      audibleEnd: (Number(opts.endAt) || 0) - 5,
+      tailSilence: 5,
+      measured: 'exact',
+    });
+    const order = [ytEntry('SSSSSSSSSSA'), ytEntry('SSSSSSSSSSB')];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t.Mix.setFadeSec(4);
+    await t.Mix.start();
+
+    ok(t.players.A.cur === 2.4, 'départ de la 1re piste au cue + silence de tête');
+    ok(t.players.B.cur === 2.4, 'préchargement de la suivante au même point audible');
+    ok(t.calls.measure.length >= 2 && t.calls.measure[0].cueAt === 0 && t.calls.measure[0].endAt === 200,
+      'mesure demandée sur les bornes de l’entrée (cue, fin)');
+    ok(t.calls.measure[0].deck === 'A' && t.calls.measure.some((m) => m.deck === 'B'),
+      'une mesure par voie, sur sa propre source');
+
+    const write = t.calls.setCues[0];
+    ok(!!write && write.cueFit === true && Math.abs(write.cueAt - 2.4) < 0.01,
+      'bornes réécrites avec le drapeau cueFit');
+    ok(!!write && write.cueEndAt === 195, 'fin mesurée écrite dans l’entrée');
+    ok(t.calls.setCues.length === 2 && t.calls.setCues[1].position === 1,
+      'une écriture par entrée, à sa position dans la playlist');
+
+    // Le fondu se place sur la fin AUDIBLE, pas sur la fin du fichier.
+    t.calls.ramp.length = 0;
+    t.players.A.cur = 192;
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.calls.ramp.length === 1 && t.calls.ramp[0].sec === 4,
+      'fondu lancé à audibleEnd − fadeSec (192 s), pas à 196 s');
+    ok(t.Mix.status().deck === 'B', 'enchaînement après le fondu');
+    t.Mix.stop();
+    setup.silence = null;
+  }
+
+  // --- Entrée déjà ajustée : aucune mesure, aucun double décalage ---------
+  {
+    const order = [
+      ytEntry('TTTTTTTTTTA', { cueAt: 12, cueEndAt: 180, cueFit: true }),
+      ytEntry('TTTTTTTTTTB', { cueAt: 5, cueEndAt: 150, cueFit: true }),
+    ];
+    const t = setup(order); // aucun TrackSilence : rien ne doit être mesuré
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t.Mix.setFadeSec(4);
+    await t.Mix.start();
+    ok(t.calls.measure.length === 0, 'entrée ajustée : aucune mesure déclenchée');
+    ok(t.players.A.cur === 12, 'départ exactement au cue enregistré (pas de second décalage)');
+    ok(t.players.B.cur === 5, 'suivante ajustée jouée à son cue enregistré');
+    ok(t.calls.setCues.length === 0, 'aucune réécriture des bornes');
+    ok(t.players.B.dur === 200 && t.Mix.isRunning() === true, 'le mix reste nominal');
+    t.Mix.stop();
+  }
+
+  // --- Sortante déjà muette et dernière entrée ---------------------------
+  {
+    setup.silence = { headSilence: 0, audibleEnd: 150, tailSilence: 50, measured: 'exact' };
+    const order = [ytEntry('UUUUUUUUUUA'), ytEntry('UUUUUUUUUUB')];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t.Mix.setFadeSec(4);
+    await t.Mix.start();
+    ok(t.calls.ramp.length === 0, 'aucun fondu avant le seuil');
+
+    // La fin mesurée est atteinte : on enchaîne sans attendre la fin du fichier
+    // ni le seuil de fondu (150 < 196).
+    t.players.A.cur = 151;
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.calls.ramp.length === 1 && t.calls.ramp[0].sec <= 0.5,
+      'sortante déjà muette : bascule immédiate avec micro-fondu');
+    ok(t.Mix.status().deck === 'B', 'la piste suivante prend la main');
+
+    // Dernière entrée : elle s'arrête à sa fin audible, sans fondu vers le vide.
+    t.players.B.cur = 151;
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.Mix.isRunning() === false, 'dernière entrée arrêtée à sa fin audible');
+    setup.silence = null;
   }
 
   if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }

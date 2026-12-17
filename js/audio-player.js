@@ -259,6 +259,11 @@
       if (options.clearBuffer !== false && AudioEngine && typeof AudioEngine.clearDeckBuffer === 'function') {
         try { AudioEngine.clearDeckBuffer(deckId); } catch (_) {}
       }
+      // La mesure de silence (§28.12) suit la piste : plus de buffer ni de pics
+      // pour cette voie tant que le nouveau morceau n'a pas été décodé.
+      if (window.TrackSilence) {
+        try { window.TrackSilence.clear(deckId); } catch (_) {}
+      }
       if (options.detachMedia !== false) {
         try { audio.pause(); } catch (_) {}
         try { audio.removeAttribute('src'); audio.load(); } catch (_) {}
@@ -307,6 +312,19 @@
       window.DeckTransport?.setWaveform?.(deckId, buffer);
     }
 
+    // Sources de mesure du silence de tête / fin (§28.12) : les pics viennent
+    // d'être calculés pour le tracé d'onde, le buffer complet est déjà en
+    // mémoire. Aucune requête, aucun décodage supplémentaire ; le plafond de
+    // taille du buffer est appliqué par `track-silence.js`.
+    function registerSilenceSource(AE, peakList, buffer) {
+      var TS = window.TrackSilence;
+      var duration = (audio && audio.duration) || 0;
+      if (AE && typeof AE.setDeckPeaks === 'function') AE.setDeckPeaks(deckId, peakList || null, duration);
+      if (!TS) return;
+      if (peakList) TS.setPeaks(deckId, peakList, duration);
+      if (buffer) TS.keepBuffer(deckId, buffer, duration);
+    }
+
     // Tracé d'onde : décodage progressif par tranches de 2 min en 8 kHz, seuls
     // les pics sont conservés (mémoire indépendante de la durée du morceau).
     // Le scratch a son propre chemin borné (±60 s).
@@ -328,7 +346,10 @@
             if (AE.decodePeaksProgressive) return AE.decodePeaksProgressive(buffer, duration, bars);
             return AE.decodePeaksBuffer(buffer);
           }).then(function (decoded) {
-            if (decoded && isCurrent(generation)) setWaveform(decoded);
+            if (decoded && isCurrent(generation)) {
+              setWaveform(decoded);
+              registerSilenceSource(AE, decoded, buffer);
+            }
             resolve(decoded);
           }, function () { resolve(null); });
         }

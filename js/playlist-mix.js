@@ -38,6 +38,16 @@
     ready: { A: false, B: false },
     expected: { A: null, B: null },
     fin: { A: 0, B: 0 },
+    // Mesure du silence (§28.12) : point de départ réellement audible et fin
+    // audible par voie. `start` porte le cue demandé et le point de départ.
+    start: { A: null, B: null },
+    measure: { A: null, B: null },
+    // Bascule déjà programmée pour la voie (rendez-vous `later()`).
+    scheduled: { A: false, B: false },
+    // Début du silence observé au niveau live, par voie.
+    silentSince: { A: 0, B: 0 },
+    // Entrées dont les bornes ont déjà été réécrites dans cette exécution.
+    written: Object.create(null),
     retrying: false,
     lastRetryAt: 0,
     timer: null,
@@ -119,6 +129,168 @@
     if (d > 0) state.fin[deck] = d; // mémorisé : un getDuration() à 0 pendant un
                                     // rebuffer ne doit pas bloquer l'enchaînement
     return d > 0 ? d : 0;
+  }
+
+  // ===== Mesure du silence autour des bornes (§28.12) ======================
+  //
+  // Le mix n'enchaîne plus sur des bornes théoriques : il mesure le silence de
+  // tête à partir du cue et la fin réellement musicale (spectre), puis place le
+  // départ de la piste entrante et le fondu sur des passages audibles.
+  // Tolérance : on supprime les blancs, pas l'imprécision — 1 s perdue est OK.
+
+  function silence() { return window.TrackSilence || null; }
+
+  function num(name, fallback) {
+    var value = Number(cfg()[name]);
+    return Number.isFinite(value) ? value : fallback;
+  }
+
+  // Point de départ réellement audible d'une entrée chargée sur une voie.
+  function startOf(deck) {
+    var info = state.start[deck];
+    return info && Number.isFinite(info.startAt) ? info.startAt : 0;
+  }
+
+  // Fin audible : la fin théorique, ramenée à la dernière trame musicale
+  // mesurée. Jamais moins d'une seconde de musique.
+  function audibleEnd(entry, deck) {
+    var fin = endOf(entry, deck);
+    var measured = state.measure[deck];
+    if (!measured || !(measured.audibleEnd > 0)) return fin;
+    var floor = startOf(deck) + 1;
+    return Math.max(floor, Math.min(fin, measured.audibleEnd));
+  }
+
+  // Le crossfader est-il du côté de cette voie ? L'analyseur de voie est placé
+  // APRÈS le gain de crossfade : un fader au centre rendrait toute mesure live
+  // fausse. La valeur du slider est la seule source fiable (l'utilisateur peut
+  // la déplacer pendant le mix).
+  function deckIsAudible(deck) {
+    var slider = window.document && window.document.getElementById('crossfade');
+    var value = slider ? Number(slider.value) : (deck === 'A' ? 0 : 100);
+    if (!Number.isFinite(value)) value = deck === 'A' ? 0 : 100;
+    return deck === 'A' ? value <= 20 : value >= 80;
+  }
+
+  var levelBuffer = null;
+
+  // Niveau live : filet pour une piste non mesurée (ou un silence inattendu en
+  // fin de morceau). Ne remplace jamais la mesure hors-ligne.
+  function levelLooksSilent(deck) {
+    var AE = engine();
+    if (!AE || typeof AE.getAnalyser !== 'function') return false;
+    var analyser = AE.getAnalyser(deck);
+    if (!analyser || typeof analyser.getByteTimeDomainData !== 'function') return false;
+    if (!levelBuffer || levelBuffer.length !== analyser.fftSize) {
+      levelBuffer = new Uint8Array(analyser.fftSize);
+    }
+    analyser.getByteTimeDomainData(levelBuffer);
+    var sum = 0;
+    for (var i = 0; i < levelBuffer.length; i++) {
+      var v = (levelBuffer[i] - 128) / 128;
+      sum += v * v;
+    }
+    var rms = Math.sqrt(sum / levelBuffer.length);
+    var db = rms > 0 ? 20 * Math.log(rms) / Math.LN10 : -140;
+    return db < num('MIX_SILENCE_DB', -45);
+  }
+
+  // Silence observé en continu : on enchaîne sans attendre un fondu dans le vide.
+  function trackSilenceLevel(deck, isPlaying) {
+    if (!isPlaying || !deckIsAudible(deck)) {
+      state.silentSince[deck] = 0;
+      return false;
+    }
+    if (!levelLooksSilent(deck)) {
+      state.silentSince[deck] = 0;
+      return false;
+    }
+    var now = Date.now();
+    if (!state.silentSince[deck]) {
+      state.silentSince[deck] = now;
+      return false;
+    }
+    return now - state.silentSince[deck] >= Math.max(400, num('MIX_SILENCE_MIN_SEC', 0.25) * 1000 + 250);
+  }
+
+  // Applique la mesure à une entrée qui vient d'être chargée : point de départ
+  // audible, fin audible mémorisée, et bornes réécrites dans la playlist.
+  function applySilenceFit(entry, index, deck, cueAt) {
+    var p = player(deck);
+    var duration = p && typeof p.getDuration === 'function' ? Number(p.getDuration()) || 0 : 0;
+    if (!(duration > 0)) duration = Number(entry.duration) || 0;
+    var cueEnd = Number(entry.cueEndAt) || 0;
+    var endAt = cueEnd > cueAt ? cueEnd : duration;
+
+    state.start[deck] = { cueAt: cueAt, startAt: cueAt };
+    state.measure[deck] = { headSilence: 0, audibleEnd: cueEnd > cueAt ? cueEnd : 0, measured: 'none' };
+
+    // Borne déjà ajustée par un passage précédent : on la rejoue telle quelle,
+    // sans mesure (sinon le silence de tête serait sauté deux fois).
+    if (entry.cueFit === true) {
+      state.measure[deck] = { headSilence: 0, audibleEnd: cueEnd > cueAt ? cueEnd : 0, measured: 'stored' };
+      return Promise.resolve(state.measure[deck]);
+    }
+
+    var TS = silence();
+    if (!TS || typeof TS.measure !== 'function') return Promise.resolve(state.measure[deck]);
+
+    return Promise.resolve(TS.measure({
+      key: entryKey(entry),
+      cueAt: cueAt,
+      endAt: endAt,
+      duration: duration,
+      deck: deck,
+    })).then(function (result) {
+      if (!result) return state.measure[deck];
+      var startAt = cueAt;
+      if (result.headSilence > 0) {
+        var limit = (result.audibleEnd > 0 ? result.audibleEnd : endAt) - 2;
+        startAt = limit > cueAt ? Math.min(cueAt + result.headSilence, limit) : cueAt;
+      }
+      state.start[deck] = { cueAt: cueAt, startAt: startAt };
+      state.measure[deck] = {
+        headSilence: Number(result.headSilence) || 0,
+        audibleEnd: result.audibleEnd > 0 ? result.audibleEnd : 0,
+        measured: result.measured || 'none',
+      };
+      if (startAt > cueAt + 0.05 && typeof p.seekTo === 'function') p.seekTo(startAt);
+      writeCues(entry, index, deck, startAt, endAt);
+      return state.measure[deck];
+    }).catch(function () { return state.measure[deck]; });
+  }
+
+  // Ce que la mesure a trouvé devient la borne de l'entrée (une seule fois par
+  // morceau et par exécution). Sous le seuil d'écart, on n'écrit rien.
+  function writeCues(entry, index, deck, startAt, base) {
+    var measured = state.measure[deck];
+    var QP = window.QueuePanel;
+    if (!measured || measured.measured === 'none' || entry.cueFit === true) return;
+    if (!QP || typeof QP.setCues !== 'function') return;
+    var key = entryKey(entry);
+    if (state.written[key]) return;
+
+    var minDelta = num('MIX_CUE_WRITE_MIN_DELTA_SEC', 1);
+    var cueAt = Math.max(0, Number(entry.cueAt) || 0);
+    var cueEnd = Number(entry.cueEndAt) || 0;
+    var nextCueAt = Math.abs(startAt - cueAt) >= minDelta ? startAt : cueAt;
+    var nextCueEnd = cueEnd;
+    if (measured.audibleEnd > 0 && base > 0) {
+      // Fin mesurée proche de la fin réelle : « jusqu'à la fin » (0) est plus
+      // juste qu'une borne explicite.
+      nextCueEnd = base - measured.audibleEnd >= minDelta ? measured.audibleEnd : 0;
+    }
+    if (nextCueAt === cueAt && nextCueEnd === cueEnd) return;
+
+    var position = Number.isInteger(state.positions[index]) ? state.positions[index] : index;
+    state.written[key] = true;
+    // L'entrée du snapshot suit : un rejeu immédiat ne remesure pas.
+    entry.cueAt = nextCueAt;
+    entry.cueEndAt = nextCueEnd;
+    entry.cueFit = true;
+    Promise.resolve(QP.setCues(position, {
+      cueAt: nextCueAt, cueEndAt: nextCueEnd, cueFit: true,
+    })).catch(function () { /* l'écriture ne bloque jamais le mix */ });
   }
 
   function notify() {
@@ -240,8 +412,17 @@
       .then(function (ok) { return ok ? waitDuration(deck) : false; })
       .then(function (ok) {
         if (loadGeneration !== state.gen || !state.running || state.expected[deck] !== key) return false;
-        state.ready[deck] = !!ok;
-        return !!ok;
+        if (!ok) {
+          state.ready[deck] = false;
+          return false;
+        }
+        // Mesure du silence de tête / fin et recalage du point de départ avant
+        // de déclarer la voie prête : le fondu démarre sur un passage audible.
+        return applySilenceFit(entry, index, deck, cueAt).then(function () {
+          if (loadGeneration !== state.gen || !state.running || state.expected[deck] !== key) return false;
+          state.ready[deck] = true;
+          return true;
+        });
       })
       .catch(function () {
         if (loadGeneration === state.gen && state.expected[deck] === key) state.ready[deck] = false;
@@ -360,6 +541,11 @@
     var pFrom = player(from);
     if (pFrom && typeof pFrom.pauseVideo === 'function') pFrom.pauseVideo();
     if (window.state && window.state.stopAt) window.state.stopAt[from] = null;
+    // Rendez-vous et silence observé appartiennent à la piste sortante.
+    state.scheduled[from] = false;
+    state.scheduled[to] = false;
+    state.silentSince[from] = 0;
+    state.silentSince[to] = 0;
     state.idx = nextIdx;
     state.deck = to;
     state.fading = false;
@@ -378,24 +564,51 @@
     if (interrupted()) { stop(); return; }
 
     var fin = endOf(entry, deck);
+    var end = audibleEnd(entry, deck);
     var t = Number(p.getCurrentTime()) || 0;
     var ps = typeof p.getPlayerState === 'function' ? p.getPlayerState() : 1;
     var isLast = state.idx + 1 >= state.order.length;
+    // Un fondu ne dure jamais plus que l'extrait audible lui-même.
+    var fade = Math.min(state.fadeSec, Math.max(0.5, end - startOf(deck)));
 
-    // Durée/cue de fin atteints — y compris quand l'onglet a été throttlé et
-    // que le seuil de fondu a été sauté, ou après un seek au-delà du cue.
+    // Durée réelle ou fin de piste signalée par le lecteur — y compris quand
+    // l'onglet a été throttlé et que le seuil de fondu a été sauté, ou après un
+    // seek au-delà du cue.
     if (fin > 0 && t >= fin) {
       if (isLast) stop(); else advance(true);
       return;
     }
-    // Le lecteur signale la fin : on enchaîne même si le seuil n'a pas été vu.
     if (ps === 0) {
       if (isLast) stop(); else advance(true);
       return;
     }
-    // Seuil de fondu — jamais sur la dernière entrée de la liste : elle finit
-    // simplement, sans fondu vers le vide.
-    if (!isLast && fin > 0 && t >= fin - state.fadeSec) { advance(false); return; }
+    // Plus de son : la fin mesurée est atteinte alors que le fichier continue
+    // (silence de fin). On enchaîne tout de suite, sans fondu dans le vide.
+    if (end > 0 && end < fin && t >= end) {
+      if (isLast) stop(); else advance(true);
+      return;
+    }
+    // Filet pour une piste non mesurée : le niveau live est muet alors que la
+    // voie joue encore.
+    if (!isLast && trackSilenceLevel(deck, ps === 1)) { advance(true); return; }
+
+    // Seuil de fondu sur la fin AUDIBLE, jamais sur la fin du fichier — et
+    // jamais sur la dernière entrée de la liste, qui finit simplement.
+    if (!isLast && end > 0) {
+      var threshold = Math.max(startOf(deck) + 0.5, end - fade);
+      if (t >= threshold) { advance(false); return; }
+      // Rendez-vous : la bascule part à l'échéance au lieu d'attendre le tick
+      // suivant. Le tick reste le filet (onglet throttlé, seek).
+      var lookahead = Math.max(0.5, num('MIX_LOOKAHEAD_SEC', 1.5));
+      if (!state.scheduled[deck] && t >= threshold - lookahead) {
+        state.scheduled[deck] = true;
+        var from = deck;
+        later(function () {
+          if (state.fading || !state.running || state.deck !== from) return;
+          advance(false);
+        }, Math.max(0, (threshold - t) * 1000));
+      }
+    }
     // Voie active prête mais pas lancée (play() perdu) : on relance.
     if (ps === 5 || ps === -1) ensurePlaying(deck);
   }
@@ -458,6 +671,11 @@
       state.retrying = false;
       state.lastRetryAt = 0;
       state.fin = { A: 0, B: 0 };
+      state.start = { A: null, B: null };
+      state.measure = { A: null, B: null };
+      state.scheduled = { A: false, B: false };
+      state.silentSince = { A: 0, B: 0 };
+      state.written = Object.create(null);
       state.gen += 1;
       var startGeneration = state.gen;
       state.fadeSec = loadFadeSec();
@@ -594,6 +812,10 @@
     state.retrying = false;
     state.lastRetryAt = 0;
     state.fin = { A: 0, B: 0 };
+    state.start = { A: null, B: null };
+    state.measure = { A: null, B: null };
+    state.scheduled = { A: false, B: false };
+    state.silentSince = { A: 0, B: 0 };
     state.gen += 1;
     var generation = state.gen;
     clearPending();

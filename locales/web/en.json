@@ -32,6 +32,7 @@
       "loadMessage": "Load on deck {{deck}} paused at {{cue}}",
       "cueRange": "Excerpt: {{start}} to {{end}}",
       "cueStart": "Cue: track start position",
+      "cueFit": "Excerpt adjusted automatically: head silence and real end measured by the mix",
       "playEntry": "Play “{{track}}” with automatic deck selection and crossfade",
       "playEntryAria": "Play “{{track}}” with automatic deck selection and crossfade",
       "identifyLocal": "Identify “{{track}}”: fill ID3 tags and rename the MP3",
@@ -40,6 +41,10 @@
       "removeEntryAria": "Remove “{{track}}” from the playlist",
       "includeEntry": "Include in playlist playback (the mix skips unchecked entries)",
       "includeEntryAria": "Include “{{track}}” in playlist playback",
+      "showInfo": "Show the file metadata",
+      "showInfoAria": "Show the metadata of “{{track}}”",
+      "includeVisible": "Check or uncheck displayed tracks",
+      "includeVisibleAria": "Check or uncheck displayed playlist tracks",
       "mixStop": "Stop automatic playlist playback",
       "searchClear": "Clear the search"
     },
@@ -246,8 +251,13 @@
     "saveJson": "Save",
     "loadJson": "Load",
     "clear": "Clear",
+    "includeVisible": "Displayed tracks",
     "searchPlaceholder": "Search a title, a file, an ID…",
-    "searchAria": "Search the playlist"
+    "searchAria": "Search the playlist",
+    "infoTitle": "Metadata",
+    "infoFile": "File",
+    "infoCue": "Excerpt",
+    "infoSourceLocal": "Local file"
   },
   "identify": {
     "title": "Identification process",

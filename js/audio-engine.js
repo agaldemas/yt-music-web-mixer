@@ -1143,6 +1143,22 @@
     return next();
   }
 
+  // Pics du tracé d'onde conservés par voie (600 valeurs, 2,4 Ko) : ils servent
+  // de repli à js/track-silence.js quand le buffer complet n'est plus gardé.
+  var deckPeaks = { A: null, B: null };
+
+  function setDeckPeaks(deckId, peaks, durationSec) {
+    if (deckId !== 'A' && deckId !== 'B') return null;
+    deckPeaks[deckId] = peaks && peaks.length
+      ? { peaks: peaks, duration: Number(durationSec) || 0 }
+      : null;
+    return deckPeaks[deckId];
+  }
+
+  function getDeckPeaks(deckId) {
+    return deckPeaks[deckId] || null;
+  }
+
   // Enregistre la promesse de décodage scratch AVANT que le download ne termine.
   // audio-player.js compose : scratchPromise = fetchDownload.then(decode), puis
   // appelle setDeckBufferLoadPromise(deck, scratchPromise) dès le début du fetch.
@@ -1446,6 +1462,8 @@ function makeDistortionCurve(amount) {
     loadDeckBufferFromBlob: loadDeckBufferFromBlob,
     decodePeaksBuffer: decodePeaksBuffer,
     decodePeaksProgressive: decodePeaksProgressive,
+    setDeckPeaks: setDeckPeaks,
+    getDeckPeaks: getDeckPeaks,
     setDeckBufferLoadPromise: setDeckBufferLoadPromise,
     getDeckBufferLoadPromise: getDeckBufferLoadPromise,
     setDeckBufferSliceOffset: setDeckBufferSliceOffset,

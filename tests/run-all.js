@@ -55,6 +55,7 @@ const TESTS = [
   'test_extract.js',
   'test_local_load.js',
   'test_track_waveform.js',
+  'test_track_silence.js',
 ];
 let failed = 0;
 for (const file of TESTS) {

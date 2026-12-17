@@ -104,6 +104,12 @@
         <button id="queue-close" class="modal-close" type="button" data-close-modal="queue" data-i18n-aria-label="common.close">✕</button>
       </header>
       <div class="queue-search" role="search">
+        <label class="queue-include-visible">
+          <input id="queue-include-visible" type="checkbox"
+                 data-i18n-title="tooltips.playlist.includeVisible"
+                 data-i18n-aria-label="tooltips.playlist.includeVisibleAria" />
+          <span data-i18n="playlist.includeVisible"></span>
+        </label>
         <input id="queue-search-input" class="queue-search-input" type="search" autocomplete="off"
                spellcheck="false" data-i18n-placeholder="playlist.searchPlaceholder"
                data-i18n-aria-label="playlist.searchAria" />
@@ -114,6 +120,21 @@
       </div>
       <div id="queue-mix-status" class="queue-mix-status" aria-live="polite"></div>
       <div id="queue-body" class="queue-body" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <!-- Fiche d'un élément de la playlist : s'ouvre au clic sur la vignette ou
+       le titre d'une ligne. Même mécanisme de popup que la playlist et les
+       réglages (.modal), métadonnées rendues par js/audio-info.js. -->
+  <div id="queue-info-modal" class="modal queue-info-modal" hidden role="dialog" aria-modal="true" aria-labelledby="queue-info-title">
+    <div class="modal-backdrop" data-close-modal="queue-info"></div>
+    <div class="modal-content">
+      <header class="modal-header">
+        <h2 id="queue-info-title" data-i18n="playlist.infoTitle"></h2>
+        <button id="queue-info-close" class="modal-close" type="button" data-close-modal="queue-info" data-i18n-aria-label="common.close">✕</button>
+      </header>
+      <p id="queue-info-subtitle" class="queue-info-subtitle"></p>
+      <dl id="queue-info-list" class="identify-audio-info-list"></dl>
     </div>
   </div>
 
@@ -694,6 +715,7 @@
   <script src="js/piped-streams.js"></script>
   <script src="js/audio-engine.js"></script>
   <script src="js/track-waveform.js"></script>
+  <script src="js/track-silence.js"></script>
   <script src="js/audio-player.js"></script>
   <script src="js/mixer.js"></script>
   <script src="js/deck-controls.js"></script>

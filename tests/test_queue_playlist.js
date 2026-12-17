@@ -107,6 +107,27 @@ function ok(v, m) { if (!v) throw new Error(m); pass++; }
   ok(reloaded.list()[59].included === false, 'décochage conservé au rechargement');
   ok(reloaded.list()[58].included === true, 'les autres entrées restent cochées');
 
+  // --- Bornes réécrites par le mix automatique (§28.12) -------------------
+  ok(reloaded.list()[59].cueFit === false, 'cueFit absent d’un ancien fichier → faux');
+  const cues = reloaded.setCues(59, { cueAt: 12.4, cueEndAt: 195, cueFit: true });
+  ok(cues.cueAt === 12.4 && cues.cueEndAt === 195 && cues.cueFit === true, 'setCues renvoie les bornes écrites');
+  ok(reloaded.list()[59].cueAt === 12.4 && reloaded.list()[59].cueFit === true, 'bornes relues en mémoire');
+  ok(reloaded.list()[59].included === false, 'un changement de bornes ne touche pas l’inclusion');
+  await new Promise((r) => setTimeout(r, 120));
+  const afterCues = createQueueStore({ file });
+  ok(afterCues.list()[59].cueEndAt === 195 && afterCues.list()[59].cueFit === true,
+    'bornes ajustées conservées au redémarrage');
+  let badCue = null;
+  try { reloaded.setCues(59, { cueAt: 300, cueEndAt: 250 }); } catch (e) { badCue = e.code; }
+  ok(badCue === 'invalid-cue', 'bornes incohérentes refusées');
+  ok(reloaded.list()[59].cueAt === 12.4, 'refus sans aucune mutation');
+  let badIndex = null;
+  try { reloaded.setCues(999, { cueAt: 0 }); } catch (e) { badIndex = e.code; }
+  ok(badIndex === 'no-such-index', 'index hors bornes rejeté');
+  reloaded.setCues(59, { cueFit: false });
+  ok(reloaded.list()[59].cueEndAt === 195 && reloaded.list()[59].cueFit === false,
+    'mise à jour partielle : seule la clé fournie change');
+
   // Vidage complet.
   const cleared = reloaded.clear();
   ok(cleared.count === 0 && reloaded.list().length === 0, 'file vidée');

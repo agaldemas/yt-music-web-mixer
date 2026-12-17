@@ -41,12 +41,24 @@ const HTML = `
         <button id="queue-close" class="modal-close" data-close-modal="queue" aria-label="Fermer">✕</button>
       </header>
       <div class="queue-search" role="search">
+        <label class="queue-include-visible"><input id="queue-include-visible" type="checkbox" /><span>Morceaux affichés</span></label>
         <input id="queue-search-input" class="queue-search-input" type="search" />
         <button id="queue-search-clear" class="queue-search-clear" type="button" hidden>✕</button>
         <span id="queue-search-count" class="queue-search-count"></span>
       </div>
       <div id="queue-mix-status"></div>
       <div id="queue-body" class="queue-body"></div>
+    </div>
+  </div>
+  <div id="queue-info-modal" class="modal queue-info-modal" hidden>
+    <div class="modal-backdrop" data-close-modal="queue-info"></div>
+    <div class="modal-content">
+      <header class="modal-header">
+        <h2 id="queue-info-title" data-i18n="playlist.infoTitle">Métadonnées</h2>
+        <button id="queue-info-close" class="modal-close" type="button" data-close-modal="queue-info">✕</button>
+      </header>
+      <p id="queue-info-subtitle" class="queue-info-subtitle"></p>
+      <dl id="queue-info-list" class="identify-audio-info-list"></dl>
     </div>
   </div>`;
 
@@ -125,14 +137,21 @@ async function waitFor(predicate, label) {
       const urlStr = String(url);
       const index = Number(urlStr.split('/').pop());
       const body = JSON.parse(String(options.body || '{}'));
-      calls.patch.push({ index, included: body.included });
+      calls.patch.push({
+        index, included: body.included, cueAt: body.cueAt, cueEndAt: body.cueEndAt, cueFit: body.cueFit,
+      });
       if (!entries[index]) {
         return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({ ok: false, error: 'Index hors de la file.' }) });
       }
-      entries[index] = Object.assign({}, entries[index], { included: body.included !== false });
+      const next = Object.assign({}, entries[index]);
+      if (body.included !== undefined) next.included = body.included !== false;
+      if (body.cueAt !== undefined) next.cueAt = Number(body.cueAt) || 0;
+      if (body.cueEndAt !== undefined) next.cueEndAt = Number(body.cueEndAt) || 0;
+      if (body.cueFit !== undefined) next.cueFit = body.cueFit === true;
+      entries[index] = next;
       return Promise.resolve({
         ok: true, status: 200,
-        json: () => Promise.resolve({ ok: true, index, included: entries[index].included, count: entries.length }),
+        json: () => Promise.resolve({ ok: true, index, included: next.included !== false, count: entries.length }),
       });
     }
     if (method === 'DELETE') {
@@ -265,6 +284,41 @@ async function waitFor(predicate, label) {
   [...win.document.querySelectorAll('.queue-include')].forEach((box) => { if (!box.checked) box.click(); });
   await waitFor(() => mixToggle.disabled === false, 'bouton du mix réactivé après recochage');
   await waitFor(() => calls.patch.length === patchesBeforeAll + 6, 'recochages enregistrés');
+
+  // --- Bornes réécrites par le mix (cueFit) ----------------------------
+  {
+    const patchesBefore = calls.patch.length;
+    const cueCell = first.querySelector('.queue-cue');
+    ok(cueCell.textContent === '0:42 → 2:30', 'colonne cue : début → fin');
+    ok(cueCell.getAttribute('title') === 'tooltips.playlist.cueRange', 'infobulle d’extrait borné');
+
+    await win.QueuePanel.setCues(0, { cueAt: 45.5, cueEndAt: 148, cueFit: true });
+    ok(calls.patch.length === patchesBefore + 1, 'setCues écrit une seule fois');
+    const sent = calls.patch[calls.patch.length - 1];
+    ok(sent.index === 0 && sent.cueAt === 45.5 && sent.cueEndAt === 148 && sent.cueFit === true,
+      'PATCH /api/queue/0 avec les bornes calculées et le drapeau');
+    const repainted = win.document.querySelector('.queue-row[data-position="0"] .queue-cue');
+    ok(repainted.textContent === '0:45 → 2:28', 'la cellule cue est repeinte sans reconstruire la liste');
+    ok(repainted.getAttribute('title') === 'tooltips.playlist.cueFit', 'une entrée ajustée le dit dans son infobulle');
+    ok(win.document.querySelectorAll('.queue-row').length === 3, 'aucune ligne ajoutée ni perdue');
+
+    // Le drapeau voyage avec la playlist exportée puis réimportée.
+    const exported = win.QueuePanel.serialize();
+    const exportedRow = exported.items.find((item) => item.id === 'vid00000000');
+    ok(exportedRow && exportedRow.cueFit === true && exportedRow.cueAt === 45.5,
+      'export JSON : bornes et drapeau cueFit');
+    const withoutFit = exported.items.find((item) => item.id === 'vid00000002');
+    ok(withoutFit && withoutFit.cueFit === false, 'export JSON : cueFit faux par défaut');
+
+    // Un échec serveur remet la cellule dans son état précédent.
+    const restoreFetch = win.LocalAPI.fetch;
+    win.LocalAPI.fetch = () => Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) });
+    const failed = await win.QueuePanel.setCues(0, { cueAt: 10, cueEndAt: 0, cueFit: true });
+    win.LocalAPI.fetch = restoreFetch;
+    ok(failed === false, 'échec d’écriture signalé');
+    const afterFail = win.document.querySelector('.queue-row[data-position="0"] .queue-cue');
+    ok(afterFail.textContent === '0:45 → 2:28', 'bornes locales restaurées après échec');
+  }
 
   // --- Morceau chargé sur une voie : ligne surlignée --------------------
   win.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'vid00000000' });
@@ -787,6 +841,145 @@ async function waitFor(predicate, label) {
     cWin.QueuePanel.close();
     await tick();
     coverDom.dom.window.close();
+  }
+
+  // --- Fiche du fichier : clic sur la vignette ou le titre ----------------
+  // Trois chemins de lecture sont couverts : route `/api/audio-info` (MP3 en
+  // cache), route absente (serveur embarqué Android) avec lecture par plage,
+  // et MP3 local lu dans le dossier associé.
+  {
+    const infoDom = makeDom();
+    const iWin = infoDom.win;
+    iWin.eval(fs.readFileSync(path.join(ROOT, 'js/audio-info.js'), 'utf8'));
+    // Une seule trame MPEG-1 Layer III (128 kbps, 44,1 kHz) : le parseur
+    // partagé y lit format, débit, échantillonnage et canaux.
+    const frame = Buffer.alloc(417);
+    frame[0] = 0xFF; frame[1] = 0xFB; frame[2] = 0x90; frame[3] = 0x00;
+    const frameBytes = frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.length);
+    const cachedPayload = {
+      cached: true,
+      source: 'youtube',
+      fileName: 'cached-track.mp3',
+      info: {
+        container: 'MP3', codec: 'MPEG-1 Layer III', bitrate: 320, mode: 'CBR',
+        sampleRate: 44100, channels: 2, bitDepth: null, duration: 245.6, size: 9830400,
+        tags: {
+          version: 'ID3v2.3', size: 8192, artwork: true, artworkMime: 'image/jpeg',
+          artworkSize: 40000, title: 'Alpha', artist: 'Chaîne A', album: 'Setlist',
+          date: '2024', genre: 'Soul', track: '1',
+        },
+      },
+    };
+    const infoEntries = [
+      makeEntry(0, { id: 'AAAAAAAAAAA', title: 'Alpha', uploader: 'Chaîne A', duration: 246, cueAt: 12, cueEndAt: 240 }),
+      makeEntry(1, { id: 'BBBBBBBBBBB', title: 'Beta', uploader: 'Chaîne B' }),
+      makeEntry(2, { id: 'CCCCCCCCCCC', title: 'Gamma', uploader: '', thumbnailUrl: '' }),
+      makeEntry(3, { src: 'local', id: 'Album/Delta.mp3', path: 'Album/Delta.mp3', title: 'Delta', uploader: '', thumbnailUrl: '' }),
+    ];
+    const rangeRequests = [];
+    iWin.fetch = (url, options) => {
+      const href = String(url);
+      const method = (options && options.method) || 'GET';
+      if (href.indexOf('/api/audio-info/') === 0) {
+        const id = href.split('/')[3].split('?')[0];
+        if (id === 'CCCCCCCCCCC') {
+          // Serveur embarqué de l'application Android : route non implémentée.
+          return Promise.resolve({ ok: false, status: 501, json: () => Promise.resolve({ error: 'not_implemented' }) });
+        }
+        if (id === 'AAAAAAAAAAA') {
+          return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(cachedPayload) });
+        }
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ cached: false, source: 'youtube' }) });
+      }
+      if (href.indexOf('/api/download-ready/') === 0) return Promise.resolve({ ok: true, status: 200 });
+      if (href.indexOf('/api/audio/') === 0) {
+        rangeRequests.push({ url: href, range: options && options.headers && options.headers.Range, method });
+        return Promise.resolve({
+          ok: true,
+          status: 206,
+          headers: { get: (name) => (String(name).toLowerCase() === 'content-range' ? 'bytes 0-416/4170' : null) },
+          arrayBuffer: () => Promise.resolve(frameBytes),
+        });
+      }
+      const snapshot = infoEntries.map((entry) => Object.assign({}, entry));
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ ok: true, count: snapshot.length, totals: { durationSec: 0 }, items: snapshot }),
+      });
+    };
+    iWin.LocalAPI = { available: () => true, fetch: iWin.fetch, getToken: () => Promise.resolve('jeton') };
+    iWin.FolderLibrary = {
+      resolve: () => Promise.resolve({
+        size: 4170,
+        slice: () => ({ arrayBuffer: () => Promise.resolve(frameBytes) }),
+      }),
+    };
+    iWin.I18n = win.I18n;
+    iWin.PlaylistMix = win.PlaylistMix;
+    iWin.QueuePanel.init();
+    await tick();
+    iWin.QueuePanel.open();
+    await waitFor(() => iWin.document.querySelectorAll('.queue-row').length === 4, 'rendu avant la fiche');
+    const iRows = () => iWin.document.querySelectorAll('.queue-row');
+    const infoList = () => iWin.document.getElementById('queue-info-list');
+    const infoSubtitle = () => iWin.document.getElementById('queue-info-subtitle');
+    const infoDialog = () => iWin.document.getElementById('queue-info-modal');
+    const infoOpen = () => !infoDialog().hidden;
+
+    ok(!infoOpen(), 'la fiche reste fermée avant tout clic');
+    iRows()[0].querySelector('.queue-title').click();
+    ok(infoOpen(), 'le clic sur le titre ouvre la fiche');
+    await waitFor(() => infoList().textContent.indexOf('MPEG-1 Layer III') !== -1, 'fiche technique du MP3 en cache');
+    ok(infoSubtitle().textContent.indexOf('AAAAAAAAAAA') !== -1, 'sous-titre : source et identifiant');
+    ok(infoList().textContent.indexOf('cached-track.mp3') !== -1, 'nom du fichier en cache affiché');
+    ok(infoList().textContent.indexOf('320 kbps') !== -1, 'débit du fichier affiché');
+    ok(infoList().textContent.indexOf('Setlist') !== -1, 'tags ID3 du fichier affichés');
+    ok(infoList().textContent.indexOf('0:12 → 4:00') !== -1, 'extrait de l’entrée affiché');
+    const durationLabels = [...infoList().querySelectorAll('dt')]
+      .filter((node) => node.textContent === 'identify.infoDuration').length;
+    ok(durationLabels === 1, 'une seule ligne « Durée » : celle du fichier');
+
+    iWin.document.getElementById('queue-info-close').click();
+    ok(!infoOpen(), 'la croix referme la fiche');
+    // Même mécanisme que les autres popups : le fond ferme aussi.
+    iRows()[0].querySelector('.queue-title').click();
+    iWin.document.querySelector('#queue-info-modal .modal-backdrop').click();
+    ok(!infoOpen(), 'le fond de la popup referme la fiche');
+    // Échap ferme la fiche sans fermer la playlist.
+    iRows()[0].querySelector('.queue-title').click();
+    iWin.document.dispatchEvent(new iWin.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    ok(!infoOpen() && iWin.document.getElementById('queue-modal').hidden === false,
+      'Échap ferme la fiche et laisse la playlist ouverte');
+
+    // MP3 pas encore extrait : le popup le dit, sans lancer d'extraction.
+    iRows()[1].querySelector('.queue-thumb-wrap').click();
+    ok(infoOpen(), 'le clic sur la vignette ouvre la fiche');
+    await waitFor(() => infoList().textContent.indexOf('deck.streamInfoNotCached') !== -1,
+      'flux sans MP3 en cache : mention explicite');
+    ok([...infoList().querySelectorAll('dt')].filter((node) => node.textContent === 'identify.infoDuration').length === 1,
+      'sans fiche technique : la durée annoncée reste affichée');
+    ok(rangeRequests.length === 0, 'aucune lecture de fichier sans MP3 en cache');
+
+    // Route /api/audio-info absente (serveur Android) : en-tête lu par plage.
+    iRows()[2].querySelector('.queue-title').click();
+    await waitFor(() => infoList().textContent.indexOf('MPEG-1 Layer III') !== -1,
+      'route absente : fiche lue par plage sur /api/audio');
+    ok(rangeRequests.length === 1 && rangeRequests[0].range === 'bytes=0-262143',
+      'une seule plage bornée demandée');
+    ok(infoList().textContent.indexOf('CCCCCCCCCCC.mp3') !== -1, 'nom du MP3 en cache du serveur embarqué');
+
+    // MP3 local : en-tête lu dans le dossier associé.
+    iRows()[3].querySelector('.queue-thumb-wrap').click();
+    await waitFor(() => infoList().textContent.indexOf('MPEG-1 Layer III') !== -1, 'fiche du MP3 local');
+    ok(infoSubtitle().textContent.indexOf('playlist.infoSourceLocal') === 0
+      && infoSubtitle().textContent.indexOf('Album/Delta.mp3') !== -1, 'sous-titre du fichier local');
+    ok(infoList().textContent.indexOf('Delta.mp3') !== -1, 'nom du fichier local affiché');
+
+    iWin.QueuePanel.close();
+    await tick();
+    await tick();
+    infoDom.dom.window.close();
   }
 
   if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }

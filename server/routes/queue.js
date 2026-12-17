@@ -48,6 +48,9 @@ function normalizeItem(raw) {
     cueEndAt: Number.isFinite(Number(raw.cueEndAt)) && Number(raw.cueEndAt) > 0 ? Number(raw.cueEndAt) : 0,
     // Inclusion dans la lecture de la playlist (case à cocher) : cochée par défaut.
     included: raw.included !== false,
+    // Bornes calculées par la mesure du mix automatique (silence de tête, fin
+    // réelle) : une entrée ajustée se rejoue telle quelle.
+    cueFit: raw.cueFit === true,
   };
   // MP3 d'un dossier : l'identité est le chemin relatif, validé par le store.
   if (src === 'local') {
@@ -100,6 +103,8 @@ function describe(entry) {
     cueEndAt: Number(entry.cueEndAt) || 0,
     // Cochée par défaut : une entrée ajoutée avant ce champ reste inclue.
     included: entry.included !== false,
+    // Bornes issues de la mesure du mix (vrai) ou saisies / jamais mesurées.
+    cueFit: entry.cueFit === true,
     thumbnailUrl: meta.thumbnailUrl || entry.thumbnailUrl
       || (entry.src === 'yt' ? 'https://i.ytimg.com/vi/' + entry.id + '/hqdefault.jpg' : ''),
     views: Number(meta.views) || 0,
@@ -187,20 +192,47 @@ module.exports = function register(app, ctx) {
     }
   });
 
+  // --- PATCH /api/queue/included ---
+  // Une seule écriture atomique pour la case globale qui agit sur les lignes
+  // visibles du filtre. Cette route précède `/:index` pour ne pas être avalée.
+  app.patch('/api/queue/included', express.json({ limit: '64kb' }), (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    if (!Array.isArray(body.indices) || body.indices.length > MAX_ENTRIES || typeof body.included !== 'boolean') {
+      return res.status(400).json({ ok: false, error: 'Indices et champ « included » booléen attendus.' });
+    }
+    try {
+      res.json(Object.assign({ ok: true }, store.setIncludedMany(body.indices, body.included)));
+    } catch (err) {
+      res.status(err.status || 400).json({ ok: false, error: err.message, code: err.code || 'invalid' });
+    }
+  });
+
   // --- PATCH /api/queue/:index ---
-  // Cocher/décocher une entrée : elle reste dans la playlist mais n'est plus
-  // lue par `▶ Lancer le mix`. Aucun retrait, aucun décalage d'index.
+  // Trois usages, sur la même ligne et sans décalage d'index :
+  //   { included: false }                          → coche/décoche (mix, tête)
+  //   { cueAt, cueEndAt, cueFit }                  → bornes réécrites par le mix
+  //   { included, … } mélangés                     → une seule réponse
+  // Une entrée décochée reste dans la playlist ; une entrée « cueFit » garde
+  // les bornes calculées et n'est pas remesurée.
   app.patch('/api/queue/:index', express.json({ limit: '2kb' }), (req, res) => {
     const index = Number(req.params.index);
     if (!Number.isInteger(index) || index < 0) {
       return res.status(400).json({ ok: false, error: 'Index invalide : entier positif attendu.' });
     }
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    if (typeof body.included !== 'boolean') {
+    const hasIncluded = body.included !== undefined;
+    const hasCues = ['cueAt', 'cueEndAt', 'cueFit'].some((key) => body[key] !== undefined);
+    if (!hasIncluded && !hasCues) {
+      return res.status(400).json({ ok: false, error: 'Champ « included » ou bornes (« cueAt », « cueEndAt », « cueFit ») attendu.' });
+    }
+    if (hasIncluded && typeof body.included !== 'boolean') {
       return res.status(400).json({ ok: false, error: 'Champ « included » booléen attendu.' });
     }
     try {
-      res.json(Object.assign({ ok: true }, store.setIncluded(index, body.included)));
+      let result = null;
+      if (hasCues) result = store.setCues(index, { cueAt: body.cueAt, cueEndAt: body.cueEndAt, cueFit: body.cueFit });
+      if (hasIncluded) result = Object.assign({}, result, store.setIncluded(index, body.included));
+      res.json(Object.assign({ ok: true }, result));
     } catch (err) {
       res.status(err.status || 400).json({ ok: false, error: err.message, code: err.code || 'invalid' });
     }
