@@ -9,14 +9,14 @@ Plan de création d'une application **Android uniquement** en React Native. L'in
 Socle en place et vérifié sur `emulator-5556` (Android 17 / API 37) :
 
 - `mobile/` : projet React Native 0.89.1 (CLI), Hermes, newArch, `compileSdk`/`targetSdk` 37, `minSdk` 26, `buildTools` 37.0.0, NDK 28.2.
-- `android/app/src/main/java/com/ytmusicmixer/app/LocalServer.kt` : serveur NanoHTTPD sur `127.0.0.1:18734`, sert `assets/web` (dont `Range` pour l'audio) et les routes `session`, `health`, `ready`, `config`, `queue`, `msg/list`, `msg/events`, `library` (réponses vides pour l'instant).
+- `LocalServer` côté RN : serveur NanoHTTPD sur `127.0.0.1:18734`, sert `assets/web` (dont `Range` pour l'audio), avec les routes session/health/config et audio ; `/api/queue`, `/api/library` et `/api/msg/*` restent des stubs. Le queue client Android est persistant dans le `localStorage` de la WebView ; les routes `/api/mobile-folder*` gèrent le SAF, le scan récursif, le streaming des fichiers et l'écriture de `playlist.json`.
 - `MainActivity` démarre/arrête le serveur autour du cycle de vie de l'activité.
 - `App.tsx` : WebView plein écran sur `http://localhost:18734/index.html` (le hostname `localhost` et non `127.0.0.1` : YouTube refuse les embeds depuis une adresse loopback numérique, erreur iframe 150, alors qu'il accepte `localhost`), splash, écran d'erreur, `BackHandler`.
 - `scripts/sync-web-assets.sh` + tâche Gradle `:app:syncWebAssets` (branchée sur `preBuild`) : copie `index.html`, `css/`, `js/`, `locales/`, `assets/`, `sequencer.html`, `favicon.ico`.
 - Manifeste : portrait, `network_security_config` limitant le cleartext à `127.0.0.1`/`localhost`, `ACCESS_LOCAL_NETWORK` retirée (inutile pour le loopback, vérifié) et `enableOnBackInvokedCallback=false` pour que `BackHandler` reçoive le bouton retour.
 - Navigation dans la WebView : le lien « Séquenceur » (`target="_blank"`) est ouvert dans la même WebView, « ← Retour au Mixer » remonte l'historique, et le bouton retour Android ramène au mixer puis quitte l'app. Debug : bundle JS embarqué (`debuggableVariants = []`, `useDevSupport = false`) et WebView inspectable via `chrome://inspect`.
 
-Vérifié : build debug et release OK, l'app charge la page et exécute tout le JS (`app.js`, locales, `/api/session`, `/api/health`, `/api/queue`, `/api/library`, `/api/msg/*`), aucune erreur JS. Navigation mixer ↔ séquenceur testée dans la WebView (clic, lien retour, bouton retour Android). Lecture YouTube testée dans la WebView : la vidéo se charge (`isPlayable: true`, durée 272 s, `errorCode: null`), `playVideo()` passe en état « playing » et `currentTime` avance (4,3 s après 5 s).
+Vérifié : build debug et release OK, l'app charge la page et exécute le JS (`app.js`, locales, `/api/session`, `/api/health`, stubs `/api/queue`, `/api/library`, `/api/msg/*`), aucune erreur JS. Le parcours playlist mobile est client-side : ajout deck direct, persistance/restauration `localStorage`, scan SAF qui coche tout et écrit `playlist.json`; tests couvrent 1 586 éléments + un ajout après redémarrage simulé. Navigation mixer ↔ séquenceur et lecture YouTube restent vérifiées dans la WebView (durée 272 s, état `PLAYING`, temps qui avance).
 
 ### Mode DJ embarqué (16/12/2026)
 
@@ -25,7 +25,7 @@ Vérifié : build debug et release OK, l'app charge la page et exécute tout le 
 - yt-dlp est épinglé en wheel dans `assets/python/` (`yt_dlp-2026.12.12-py3-none-any.whl`, importé par zipimport et placé avant la version de l'AAR). Raison : l'AAR `yt-dlp-android:2.0.2` embarque yt-dlp 2026.6.9, qui renvoie `HTTP 403` sur toutes les URL média, et refuse la mise à jour in-app. Mettre à jour = remplacer le wheel dans `assets/python` + la constante `YT_DLP_WHEEL`.
 - `dev.ffmpegkit-maintained:ffmpeg-kit-audio:8.1.9` fournit l'API Java `com.arthenica.ffmpegkit.*` et le binaire ffmpeg (arm64-v8a, x86_64) ; le bundle `bundle-audio-shared-lgpl` seul ne contient que `libffmpegkit.so`, sans classes Java.
 - Mesures sur l'émulateur API 37 : extraction à froid 7,5 s (3,2 Mo), piste en cache 80 ms, `Range` → 206.
-- Reste : `/api/scratch/:id` (tranche pour le scratch vinyle), `/api/audio-info/:id` (ffprobe), bibliothèque/queue persistées, `/api/msg/*` réels.
+- Reste : `/api/scratch/:id` (tranche pour le scratch vinyle), `/api/audio-info/:id` (ffprobe), les endpoints natifs persistants `/api/queue` et `/api/library`, et `/api/msg/*` réels. La playlist mobile (ajout depuis deck, SAF, inclusion et cues) est déjà persistée côté WebView dans `localStorage`; elle ne dépend pas de ces stubs.
 
 ### Mode SoundCloud embarqué (17/12/2026)
 
@@ -38,7 +38,7 @@ Vérifié : build debug et release OK, l'app charge la page et exécute tout le 
 - Vérifié sur l'émulateur API 37 : recherche « daft punk » → 10 résultats (le premier, *Get Lucky*, 246 s) en 20 s à froid puis 2 s ; `resolve` 1,9 s ; extraction audio 8,7 s pour 246 s → MP3 256 kbps de 7,9 Mo (durée 246,39 s) ; `Range` → 206 ; lecture du widget SoundCloud (`w.soundcloud.com/player`, état `PLAYING`, 246 s) ; bascule en DJ sur la même piste (audio 21,4 s après 10 s, état `PLAYING`).
 - Tests : `SoundcloudTest` (instrumenté, 8 tests sur les helpers purs) + `tests/test_mobile_background_audio.js` étendu au mode SoundCloud (31 vérifs).
 
-Reste à faire pour la v1 : `/api/scratch/:id`, `/api/audio-info/:id`, la persistance playlist/queue et les routes `/api/msg/*` réelles.
+Reste à faire pour la v1 : `/api/scratch/:id`, `/api/audio-info/:id`, éventuels endpoints natifs `/api/queue`/`/api/library` et `/api/msg/*` réels. La file actuellement utilisée par l'app est persistée dans WebView `localStorage`, et le parcours SAF écrit `playlist.json`.
 
 ## Tests
 
@@ -46,8 +46,8 @@ Deux suites, exécutables séparément :
 
 | Suite | Commande | Portée |
 |---|---|---|
-| Unitaire (Jest) | `cd mobile && npm test` | `App.tsx` : URL `localhost:18734`, verrouillage de la WebView, hook de navigation, retour matériel (mixer → `exitApp`, ailleurs → `history.back()`), messages malformés ignorés, splash, écrans d'erreur `onError`/`onHttpError` (10 tests) |
-| Instrumentée (Android) | `cd mobile && npm run test:android` | `LocalServer` en HTTP loopback réel : `health` annonce `audio:true`, token de session, 501 sur route non implémentée, identifiants vidéo invalides, `/` → `index.html`, 404 sur asset absent, HEAD sans corps, `Range` → 206 borné sur l'audio en cache, refus du path traversal (13 tests) |
+| Unitaire (Jest) | `cd mobile && npm test` | `App.tsx` : URL `localhost:18734`, verrouillage de la WebView, hook de navigation, retour matériel (mixer → `exitApp`, ailleurs → `history.back()`), messages malformés ignorés, splash, écrans d'erreur `onError`/`onHttpError` (15 tests) |
+| Instrumentée (Android) | `cd mobile && npm run test:android` | `LocalServer` en HTTP loopback réel : `health` annonce `audio:true`, token de session, 501 sur route non implémentée, identifiants vidéo invalides, `/` → `index.html`, 404 sur asset absent, HEAD sans corps, `Range` → 206 borné sur l'audio en cache, refus du path traversal (24 tests : contrat loopback, assets/Range, path traversal, routes SAF et helpers SoundCloud) |
 
 À savoir :
 
@@ -153,7 +153,7 @@ Socle de départ : projet React Native Android déjà fonctionnel sur cette mach
 - [x] Conséquence à acter : le « serveur » n'est pas Express dans l'APK, mais un serveur HTTP loopback natif (Kotlin/Java) réimplémentant les routes `/api/*` du projet, `yt-dlp-android` pour la résolution et `FFmpegKit` pour les conversions. `server/` desktop reste la référence fonctionnelle, pas le code exécuté.
 - [x] Prouver dans un APK sur l'émulateur API 37 : résolution réelle d'un identifiant YouTube par `yt-dlp-android`, conversion MP3 par `FFmpegKit`, durée/bitrate validés, cache dans le stockage privé, puis lecture `HTTP Range` depuis la WebView.
 - [x] Vérifier que la WebView (`http://localhost:<port>` — `127.0.0.1` est refusé par YouTube, erreur 150) résout bien tous les appels relatifs existants (`/api/...`) et que l'audio reste lisible avec Range.
-- [~] Périmètre v1 des routes à porter, avec `server/` comme spec : `system` (session/health/config), `youtube` (streams/meta), `audio` (audio/scratch/progress/prepare), `queue`, `library`, `messages`. `soundcloud.js`, `music-recognition.js`/`identify.js` (`fpcalc`) et `media.js` restent hors v1 sauf décision contraire. Porté à ce jour : `system`, `youtube`, `audio` (dont `progress`/`prepare`/`download`) ; `queue`, `library` et `msg` sont des stubs.
+- [~] Périmètre v1 des routes à porter, avec `server/` comme spec : `system` (session/health/config), `youtube` (streams/meta), `audio` (audio/scratch/progress/prepare), `queue`, `library`, `messages`. `soundcloud.js`, `music-recognition.js`/`identify.js` (`fpcalc`) et `media.js` restent hors v1 sauf décision contraire. Porté à ce jour : `system`, `youtube`, `audio` (dont `progress`/`prepare`/`download`) et le parcours mobile playlist SAF/`localStorage` côté client ; `/api/queue`, `/api/library` et `msg` natifs restent des stubs.
 - [ ] Si une route indispensable n'est pas portable, arrêter avant le portage UI et réviser l'architecture.
 
 ## 1. Socle projet (studease, mis à niveau) [x]
@@ -174,9 +174,10 @@ Socle de départ : projet React Native Android déjà fonctionnel sur cette mach
 - [x] Porter `system` : `GET /api/session` (jeton), `GET /api/health`, `GET /api/ready`, `GET /api/config`.
 - [x] Porter `youtube` : `GET /api/streams/:id` via `yt-dlp-android` (`-J`), `GET /api/meta/:id`, `GET /api/video-info/:id`.
 - [x] Porter `audio` : conversion MP3 par `FFmpegKit`, cache privé borné, `GET /api/audio/:id` avec `Range`, `/api/progress`, `/api/prepare`.
-- [~] Porter `queue` et `library` : playlist persistée (JSON privé) et streaming des fichiers locaux avec `Range`.
+- [~] Porter `queue` et `library` côté serveur : `/api/queue` et `/api/library` restent des stubs. Le parcours playlist mobile est livré côté client : file WebView dans `localStorage`, ajouts depuis les decks sans `/api/msg/send`, scans SAF récursifs et écriture de `playlist.json` ; streaming des fichiers par `/api/mobile-folder/file` avec `Range`.
+- [x] Playlist Android (côté WebView) : scans SAF recréent chaque entrée cochée, remplacent les exclusions précédentes, écrivent `playlist.json` et sauvegardent la file/cues/inclusions dans `localStorage` (`ytwm.mobileQueue.v1`). Les ajouts YouTube et locaux SAF depuis un deck passent directement par `QueuePanel`; tests couvrent 1 586 pistes après redémarrage simulé et l'absence d'appels aux routes queue/message stubs.
 - [x] Implémenter `LocalServer` côté RN : démarrage unique, readiness `/api/health`, erreurs visibles, arrêt/reprise, aucun processus orphelin.
-- [x] Ne monter la WebView qu'après readiness; au redémarrage, réutiliser cache et playlist persistés.
+- [x] Ne monter la WebView qu'après readiness; au redémarrage, réutiliser le cache natif, restaurer la file depuis `localStorage` et reproposer le dossier SAF autorisé.
 - [x] Ne pas activer cleartext pour des hôtes réseau arbitraires; borner strictement le loopback.
 
 ---
@@ -233,7 +234,8 @@ Socle de départ : projet React Native Android déjà fonctionnel sur cette mach
 - [x] **JavaScript activé** dans la WebView (`javaScriptEnabled={true}`) — requis pour l'API IFrame
 - [x] **Chargement du script API** : `https://www.youtube.com/iframe_api` doit se charger → permissions réseau OK
 - [x] **localStorage** activé :
-  - Android : `domStorageEnabled={true}`; tester la persistance de la clé API, des videoIds et des réglages après redémarrage.
+  - Android : `domStorageEnabled={true}` ; la playlist `ytwm.mobileQueue.v1` (1 587 éléments avec cues/inclusion) a été restaurée dans un nouveau contexte WebView simulé.
+  - [ ] Vérifier encore sur téléphone réel la persistance de la clé API, des `videoIds` et des autres réglages après fermeture/relance.
 - [ ] **Autoplay muted** : la politique du navigateur (WebView) exige `muted:1` pour l'autoplay. L'app web le fait déjà (`playerVars.mute = 1`). Vérifier que les 2 lecteurs démarrent bien en muted sans geste utilisateur
 - [ ] **Bouton unmute** : vérifier que le tap sur « Activer le son » déclenche `unMute()` dans la WebView.
 - [~] **`playsinline: 1`** : vérifier que la vidéo reste intégrée à la WebView.
@@ -355,8 +357,8 @@ L'app web est autonome → communication RN↔WebView **minimale**. Prévoir un 
 
 Suites automatisées en place (voir « Tests » plus haut) :
 
-- [x] `cd mobile && npm test` — 10 tests Jest sur `App.tsx` (URL, verrouillage WebView, hook de navigation, retour matériel, erreurs)
-- [x] `cd mobile && npm run test:android` — 13 tests instrumentés sur `LocalServer` (contrat HTTP, `Range`, HEAD, path traversal), qui ont révélé 3 défauts depuis corrigés
+- [x] `cd mobile && npm test` — 15 tests Jest sur `App.tsx` (URL, verrouillage WebView, hook de navigation, retour matériel, erreurs)
+- [x] `cd mobile && npm run test:android` — 24 tests instrumentés sur `LocalServer`/`Soundcloud` (contrat HTTP, SAF, `Range`, HEAD, path traversal, helpers SoundCloud), qui ont révélé 3 défauts depuis corrigés
 
 - [ ] **Tests fonctionnels** (sur appareils/simulateurs) :
   - [ ] Lancement de l'app en portrait → 2 lecteurs se chargent (vidéos de test)
