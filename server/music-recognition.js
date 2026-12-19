@@ -21,7 +21,10 @@ const FP_RE = /^[A-Za-z0-9,_-]+$/;
 const MAX_FP_LENGTH = 20000;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_TRACK_CACHE = 64;
-const SIGNATURE_SECONDS = 8;
+// Shazam n'accepte plus de signature courte : 8 s et 10 s renvoient
+// `matches: []` (HTTP 200, pas d'erreur), 12 s reconnaît le morceau. Toute
+// réduction de cette fenêtre casse l'identification sans message d'erreur.
+const SIGNATURE_SECONDS = 12;
 // Fenêtre réellement lue pour la signature quand elle ne démarre pas au début
 // du fichier (intro silencieuse, identification depuis un deck en lecture).
 const SIGNATURE_WINDOW_SEC = 12;

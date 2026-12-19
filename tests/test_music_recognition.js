@@ -38,7 +38,9 @@ function CREATE_OS_TEMP_FILES() {
     recognizeBytes: (bytes, offset, seconds) => {
       assert.strictEqual(Buffer.from(bytes).toString('hex'), audioBytes.toString('hex'));
       assert.strictEqual(offset, 0);
-      assert.strictEqual(seconds, 8);
+      // Fenêtre imposée par Shazam : moins de 12 s renvoie toujours zéro
+      // correspondance, sans erreur HTTP.
+      assert.strictEqual(seconds, 12);
       return [{
         uri: 'data:audio/vnd.shazam.sig;base64,dGVzdA==',
         samplems: 8000,

@@ -59,7 +59,7 @@ function shazamSignature(filePath) {
     return { skipped: 'shazamio-core absent (' + error.code + ')' };
   }
   const bytes = fs.readFileSync(filePath).subarray(0, 16 * 1024 * 1024);
-  const signatures = recognizeBytes(new Uint8Array(bytes), 0, 8);
+  const signatures = recognizeBytes(new Uint8Array(bytes), 0, 12);
   try {
     assert(Array.isArray(signatures) && signatures.length, 'aucune signature Shazam extraite');
     const signature = signatures[0];
