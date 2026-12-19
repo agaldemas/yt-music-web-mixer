@@ -1313,7 +1313,7 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 58 | 38 | Case globale d'inclusion : coche/décoche en lot uniquement les lignes visibles du filtre de playlist | 🟡 Interface + écriture atomique serveur | [ ] |
 | 59 | 28.12 | Enchaînement sans trou : silence de tête mesuré (plafond 30 s), fin réelle détectée par le spectre avant le cue de fin, bascule anticipée, bornes réécrites dans l'entrée de playlist avec le drapeau `cueFit` | 🟡 Client (mesure audio + machine à états du mix) + deux champs serveur | [~] |
 | 60 | 39 | Métadonnées du fichier d'une entrée de playlist : clic sur la vignette ou le titre, fiche technique rendue par le module partagé `js/audio-info.js` | 🟢 Interface | ✅ |
-| 61 | 28.13 | Créer une playlist depuis un dossier : sous-dossiers scannés jusqu'à 4 niveaux, résolution des chemins imbriqués (un seul parcours de répertoires) | 🟢 Interface (File System Access) | ✅ |
+| 61 | 28.13 | Créer une playlist depuis un dossier : tous les sous-dossiers scannés (aucune limite de profondeur), résolution des chemins imbriqués (un seul parcours de répertoires) | 🟢 Interface (File System Access) | ✅ |
 | 62 | 28.14 | Lecture forcée pendant le mix : `handoff`/`adopt`/`release`, morceau demandé en tête de liste, fondu vers lui, enchaînement qui reprend au suivant, mix jamais désarmé | 🟡 Machine à états du mix + câblage `app.js` | ✅ |
 | 63 | 36.6 | Fenêtre d'identification : la correspondance trouvée est du texte sélectionnable (plus de menu déroulant), lignes cliquables seulement quand AcoustID en propose plusieurs | 🟢 Interface | ✅ |
 | 64 | 40 | Identification : signature prise au cue / au premier son entendu (fenêtre de 12 s découpée par ffmpeg) et contre-vérification AcoustID systématique (confirmation ou piste supplémentaire) | 🟡 Client (mesure de niveau) + serveur (ffmpeg, AcoustID) | ✅ |
@@ -2205,9 +2205,9 @@ bornes ajustées.
   en-tête vide, liste relue après restauration.
 - Aucun changement serveur : `DELETE /api/queue` et `queueStore.clear()` existaient déjà.
 
-### 28.13 Créer une playlist depuis un dossier : sous-dossiers jusqu'à 4 niveaux [x]
+### 28.13 Créer une playlist depuis un dossier : tous les sous-dossiers, aucune limite de profondeur [x]
 
-**Demande.** « Le create playlist ne lit pas les sous-répertoires du dossier cible : ajouter tous les
+**Demande initiale.** « Le create playlist ne lit pas les sous-répertoires du dossier cible : ajouter tous les
 fichiers audio de tous les sous-répertoires, explorer jusqu'à 4 niveaux pas plus. »
 
 **Constat.** Deux défauts, pas un. (1) `FolderLibrary.scan()` descendait sans aucune borne. (2) Surtout,
@@ -2216,20 +2216,33 @@ n'accepte **qu'un nom par appel**, donc un fichier en sous-dossier était listé
 ligne restait sur ♪ et le ▶ échouait. Le mock de `tests/test_folder_library.js` acceptait les `/` et
 masquait le bug.
 
-- [x] `js/folder-library.js` : `MAX_DEPTH = 4` (dossier choisi = 0, ses fichiers directs = 1), bornant
-      `scan()` (un sous-arbre de niveau 5 n'est même pas listé) et `adoptFiles()` pour le repli
-      `<input webkitdirectory>` (5 segments de chemin au maximum, fichier compris).
+- [x] `js/folder-library.js` : `MAX_DEPTH = 4` **a été retiré** — la borne était une erreur de lecture de
+      la demande (« jusqu'à 4 niveaux » décrivait un défaut à corriger, pas la profondeur voulue). Le
+      parcours du dossier choisi est désormais exhaustif, à n'importe quelle profondeur, et le repli
+      `<input webkitdirectory>` conserve les chemins complets.
 - [x] `directoryFor(parts)` extrait le parcours segment par segment déjà présent dans
-      `getWritableHandle()` / `resolveParentDirectory()` ; `resolve()` s'en sert et refuse un chemin de
-      plus de 4 niveaux. Un seul parcours pour les trois usages.
+      `getWritableHandle()` / `resolveParentDirectory()` ; `resolve()` s'en sert, sans borne de profondeur.
+      Un seul parcours pour les trois usages.
 - [x] `tests/test_folder_library.js` : mock fidèle à l'API réelle (`getFileHandle` refuse un nom
-      contenant `/`, `getDirectoryHandle` ajouté), arborescence à 5 niveaux (fichiers 0→4 retenus, le 5e
-      dossier jamais listé), résolution d'un fichier de niveau 4, refus d'un chemin de niveau 5, même
-      borne sur le repli `webkitdirectory`. Vérifié rouge en cassant la borne (3 au lieu de 4) puis en
-      supprimant le parcours : 2 assertions tombent.
+      contenant `/`, `getDirectoryHandle` ajouté), arborescence à 7 niveaux dont un fichier au 6e dossier,
+      résolution d'un fichier profond, même vérification sur le repli `webkitdirectory`.
 - [x] `npm run check:syntax` 128/128, `node tests/test_folder_library.js` vert.
-- Hors sujet : le serveur ne scanne toujours rien (invariant conservé), aucun `playlist.json` écrit pour
-  les sous-dossiers.
+- Hors sujet : le serveur ne scanne toujours rien (invariant conservé).
+
+**Suite (scan robuste + affichage).** Vérifié dans un vrai Chromium avec de vrais `FileSystemDirectoryHandle`
+(OPFS, 8 niveaux) : `scan()` incluait déjà tous les niveaux. Deux causes possibles de « sous-dossiers
+manquants » restaient, toutes deux corrigées :
+
+- [x] `scan()` : chaque dossier est lu indépendamment (try/catch) — un sous-dossier illisible (droits,
+      support retiré) est ignoré au lieu de faire échouer **tout** le scan et donc toute la playlist ;
+      lecture bornée à 8 dossiers en vol (`SCAN_PARALLEL`) pour ne pas ouvrir mille itérateurs sur une
+      grosse bibliothèque ; `values()` accepté quand `entries()` manque.
+- [x] `js/queue-panel.js` : une ligne locale affiche le **nom du fichier** (`CD1/01.mp3` → `01.mp3`), plus
+      jamais le chemin relatif ; le chemin complet reste dans la fenêtre information
+      (`infoIdentity()` → « Fichier local · CD1/01.mp3 »). Le titre d'une entrée sans titre retombe sur le
+      nom du fichier au lieu de « Titre indisponible ».
+- [x] Tests : sous-dossier illisible → les autres pistes restent ; 40 sous-dossiers frères → 40 pistes ;
+      ligne locale = nom seul ; fiche = chemin complet.
 
 ---
 

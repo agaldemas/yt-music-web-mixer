@@ -327,8 +327,15 @@
     });
   }
 
-  // Parcours récursif complet du dossier sélectionné. Ne lit pas le contenu
-  // des fichiers audio.
+  // Parcours récursif complet du dossier sélectionné : AUCUNE limite de
+  // profondeur, tous les sous-dossiers sont explorés. Ne lit pas le contenu
+  // des fichiers audio (nom + chemin seulement).
+  // Deux garanties : un sous-dossier illisible est ignoré sans faire échouer
+  // les autres (une entrée cassée ne doit pas vider la playlist), et la lecture
+  // reste bornée en parallèle (une bibliothèque de mille albums n'ouvre pas
+  // mille itérateurs de dossier à la fois).
+  var SCAN_PARALLEL = 8;
+
   function scan(dirHandle) {
     if (mobileFolder) {
       return fetch('/api/mobile-folder?refresh=1', { cache: 'no-store' }).then(function (res) {
@@ -345,7 +352,7 @@
     var root = dirHandle || handle;
     var out = [];
 
-    if (!root || typeof root.entries !== 'function') {
+    if (!root || (typeof root.entries !== 'function' && typeof root.values !== 'function')) {
       // Repli : ce qui a déjà été adopté côté input fichier.
       files.forEach(function (file, p) {
         out.push({ path: p, name: file.name, size: file.size, file: file });
@@ -353,32 +360,54 @@
       return Promise.resolve(sortRows(out));
     }
 
-    async function listEntries(dir) {
+    // Une tâche = un dossier à lister. Le dossier est lu ici, ses enfants sont
+    // renvoyés à la boucle appelante, qui garde au plus SCAN_PARALLEL lectures
+    // en vol. Un dossier illisible (droits, support retiré) n'interrompt jamais
+    // le parcours : il est simplement ignoré.
+    async function readDirectory(job) {
       var entries = [];
-      for await (const entry of dir.entries()) entries.push(entry);
-      return entries;
-    }
-
-    async function walk(dir, prefix) {
-      const entries = await listEntries(dir);
-      const subdirectories = [];
-      for (const entry of entries) {
-        const name = entry[0];
-        const ent = entry[1];
-        if (name === PLAYLIST_FILE) continue;
-        const p = prefix ? prefix + '/' + name : name;
+      try {
+        function push(entry) {
+          if (!entry) return;
+          entries.push(Array.isArray(entry) ? entry : [entry.name, entry]);
+        }
+        if (typeof job.handle.entries === 'function') {
+          for await (const entry of job.handle.entries()) push(entry);
+        } else if (typeof job.handle.values === 'function') {
+          for await (const entry of job.handle.values()) push(entry);
+        }
+      } catch (_) {
+        return [];
+      }
+      var subdirectories = [];
+      for (var i = 0; i < entries.length; i += 1) {
+        var name = entries[i][0];
+        var ent = entries[i][1];
+        if (name === undefined || name === null || ent === undefined || ent === null) continue;
+        name = String(name);
+        if (!name || name === PLAYLIST_FILE) continue;
+        var p = job.prefix ? job.prefix + '/' + name : name;
         if (ent.kind === 'directory') {
-          subdirectories.push({ handle: ent, path: p });
+          subdirectories.push({ handle: ent, prefix: p });
         } else if (isAudio(name)) {
           out.push({ path: p, name: name, size: 0, file: null });
         }
       }
-      await Promise.all(subdirectories.map(function (child) {
-        return walk(child.handle, child.path);
-      }));
+      return subdirectories;
     }
 
-    return walk(root, '', 0).then(function () { return sortRows(out); });
+    async function collect() {
+      var queue = [{ handle: root, prefix: '' }];
+      while (queue.length) {
+        var batch = queue.splice(0, SCAN_PARALLEL);
+        var found = await Promise.all(batch.map(function (job) { return readDirectory(job); }));
+        found.forEach(function (list) {
+          for (var i = 0; i < list.length; i += 1) queue.push(list[i]);
+        });
+      }
+    }
+
+    return collect().then(function () { return sortRows(out); });
   }
 
   function fileText(file) {

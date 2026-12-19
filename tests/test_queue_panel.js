@@ -440,7 +440,10 @@ async function waitFor(predicate, label) {
   const localRow = [...win.document.querySelectorAll('.queue-row')]
     .find((row) => row.querySelector('.queue-status').textContent === 'Dossier');
   ok(!!localRow, 'badge Dossier sur une entrée locale');
-  ok(localRow.querySelector('.queue-artist').textContent === 'Sub/01 - Intro.mp3', 'chemin affiché en second');
+  ok(localRow.querySelector('.queue-artist').textContent === '01 - Intro.mp3',
+    'la ligne locale affiche le nom du fichier, pas le chemin relatif');
+  ok(localRow.querySelector('.queue-artist').textContent.indexOf('Sub/') === -1,
+    'aucun segment de dossier dans la seconde ligne de la playlist');
   win.QueuePanel.close();
 
   // --- Vider une playlist serveur avant le mode local ---------------------
@@ -776,8 +779,13 @@ async function waitFor(predicate, label) {
   const infoButtons = sRows().map((row) => row.querySelector('.queue-info-btn'));
   ok(infoButtons.every(Boolean), 'un bouton ! info apparaît sur chaque piste, locale ou distante');
   ok(infoButtons[2].textContent === '!', 'le bouton de ligne est toujours ! info, jamais la loupe Identify');
+  ok(sRows()[2].querySelector('.queue-artist').textContent === '01 - MELKIOR...WEND SAN SAKE.mp3',
+    'nom du fichier seul sur la ligne locale, sans dossier');
   infoButtons[2].click();
   await waitFor(() => !sWin.document.getElementById('queue-info-modal').hidden, 'la fiche s’ouvre depuis la ligne locale');
+  ok(sWin.document.getElementById('queue-info-subtitle').textContent
+    .indexOf('Album/01 - MELKIOR...WEND SAN SAKE.mp3') !== -1,
+    'le chemin relatif complet reste affiché dans la fenêtre information');
   sWin.document.getElementById('queue-info-identify').click();
   await waitFor(() => identifiedItems.length === 1, 'l’identification démarre depuis la fiche');
   ok(identifiedItems[0] && identifiedItems[0].path === 'Album/01 - MELKIOR...WEND SAN SAKE.mp3',

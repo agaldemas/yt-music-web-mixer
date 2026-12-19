@@ -349,6 +349,47 @@ function loadLibrary(win) {
       'le repli dossier conserve les pistes au-delà de quatre sous-dossiers');
   }
 
+  // --- Un sous-dossier illisible n'efface pas les autres -------------------
+  {
+    const broken = {
+      kind: 'directory',
+      name: 'Broken',
+      entries: async function* () { throw Object.assign(new Error('droits refusés'), { name: 'NotAllowedError' }); },
+    };
+    const readable = dirHandle('Ok', { 'ok.mp3': fileHandle('ok.mp3', 3) });
+    const guardRoot = dirHandle('Guard', {
+      'root.mp3': fileHandle('root.mp3', 1),
+      Broken: broken,
+      Ok: readable,
+    });
+    const guardWin = makeWindow();
+    const FLGuard = loadLibrary(guardWin);
+    guardWin.showDirectoryPicker = function () { return Promise.resolve(guardRoot); };
+    await FLGuard.pick();
+    const guardPaths = (await FLGuard.scan()).map((r) => r.path);
+    ok(guardPaths.length === 2 && guardPaths.includes('Ok/ok.mp3') && guardPaths.includes('root.mp3'),
+      'un sous-dossier illisible est ignoré, les autres sont quand même inclus (' + guardPaths.join(', ') + ')');
+  }
+
+  // --- Le parcours reste borné et descend toujours (40 dossiers frères) ----
+  {
+    const siblings = {};
+    for (let i = 0; i < 40; i += 1) {
+      const dirName = 'D' + String(i).padStart(2, '0');
+      siblings[dirName] = dirHandle(dirName, {
+        Leaf: dirHandle('Leaf', { 't.mp3': fileHandle('t.mp3', i) }),
+      });
+    }
+    const wideRoot = dirHandle('Wide', siblings);
+    const wideWin = makeWindow();
+    const FLWide = loadLibrary(wideWin);
+    wideWin.showDirectoryPicker = function () { return Promise.resolve(wideRoot); };
+    await FLWide.pick();
+    const widePaths = (await FLWide.scan()).map((r) => r.path);
+    ok(widePaths.length === 40 && widePaths.includes('D07/Leaf/t.mp3'),
+      'quarante sous-dossiers frères sont tous parcourus (' + widePaths.length + ')');
+  }
+
   // No arbitrary count cap: include every audio file found.
   const manyChildren = Object.fromEntries(Array.from({ length: 2005 }, (_, index) => {
     const name = 'Track-' + String(index).padStart(4, '0') + '.mp3';

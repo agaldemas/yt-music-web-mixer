@@ -83,6 +83,15 @@
     return value;
   }
 
+  // Nom du fichier audio d'une entrée locale (« CD1/01 - Intro.mp3 » → « 01 - Intro.mp3 »).
+  // Le chemin relatif complet n'est affiché que dans la fiche du morceau.
+  function fileNameOf(item) {
+    var source = item && (item.path || item.fileName || item.id);
+    var value = String(source === undefined || source === null ? '' : source);
+    if (!value) return '';
+    return value.split('/').pop();
+  }
+
   function searchKey(item) {
     var parts = [item.title, item.uploader, item.path, item.id];
     if (item.path) parts.push(String(item.path).split('/').pop());
@@ -622,13 +631,15 @@
     row.appendChild(thumbWrap);
 
     var main = el('span', 'queue-main');
-    var title = el('span', 'queue-title', item.title || 'Titre indisponible');
+    var title = el('span', 'queue-title', item.title || fileNameOf(item) || 'Titre indisponible');
     if (window.I18n) {
       window.I18n.bindAttribute(title, 'title', 'tooltips.playlist.showInfo',
         item.title ? { track: item.title } : undefined);
     }
     main.appendChild(title);
-    main.appendChild(el('span', 'queue-artist', item.uploader || (item.src === 'local' ? (item.path || '') : '—')));
+    // Un fichier local affiche son nom, jamais son chemin relatif : le chemin
+    // complet ne sert qu'à la fiche du morceau (fenêtre information).
+    main.appendChild(el('span', 'queue-artist', item.uploader || (item.src === 'local' ? fileNameOf(item) : '—')));
     row.appendChild(main);
 
     row.appendChild(el('span', 'queue-duration', item.duration > 0 ? fmtTime(item.duration) : '—'));
