@@ -141,6 +141,61 @@ class LocalServerTest {
     }
 
     @Test
+    fun healthAdvertisesTheShazamRelayThatUnlocksInPageIdentification() {
+        val reply = request("/api/health")
+        assertEquals(200, reply.code)
+        assertTrue(
+            "identification popup needs capabilities.shazamLookup, got ${reply.body}",
+            reply.body.contains("\"shazamLookup\":true"),
+        )
+    }
+
+    @Test
+    fun shazamLookupRefusesAnythingButAValidSignature() {
+        val get = request("/api/shazam-lookup")
+        assertEquals(405, get.code)
+
+        val noSignature = request(
+            "/api/shazam-lookup",
+            method = "POST",
+            headers = mapOf("Content-Type" to "application/json"),
+            body = """{"startSec":0}""",
+        )
+        assertEquals(400, noSignature.code)
+        assertTrue(noSignature.body.contains("shazam-signature"))
+
+        val wrongPrefix = request(
+            "/api/shazam-lookup",
+            method = "POST",
+            headers = mapOf("Content-Type" to "application/json"),
+            body = """{"signature":{"uri":"data:audio/mpeg;base64,AAAA","samplems":11997}}""",
+        )
+        assertEquals(400, wrongPrefix.code)
+        assertTrue(wrongPrefix.body.contains("shazam-signature"))
+
+        val noDuration = request(
+            "/api/shazam-lookup",
+            method = "POST",
+            headers = mapOf("Content-Type" to "application/json"),
+            body = """{"signature":{"uri":"data:audio/vnd.shazam.sig;base64,AAAA","samplems":0}}""",
+        )
+        assertEquals(400, noDuration.code)
+        assertTrue(noDuration.body.contains("shazam-signature"))
+    }
+
+    @Test
+    fun theShazamSignatureEngineIsServedAsWebAssembly() {
+        val reply = request("/vendor/shazamio-core/shazamio-core_bg.wasm")
+        assertEquals(200, reply.code)
+        assertEquals("application/wasm", reply.headers["content-type"])
+        // Magic number of a WebAssembly module: the bundle really ships the engine.
+        assertEquals(0x00, reply.bytes[0].toInt())
+        assertEquals(0x61, reply.bytes[1].toInt())
+        assertEquals(0x73, reply.bytes[2].toInt())
+        assertEquals(0x6d, reply.bytes[3].toInt())
+    }
+
+    @Test
     fun malformedVideoIdsAreRejectedBeforeTouchingYtDlp() {
         assertEquals(400, request("/api/meta/trop-court").code)
         // NanoHTTPD collapses the ".." before the route sees it: the request

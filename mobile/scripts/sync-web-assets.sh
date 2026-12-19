@@ -36,4 +36,11 @@ copy "$ROOT/assets"
 copy "$ROOT/sequencer.html"
 copy "$ROOT/favicon.ico"
 
+# Shazam signature engine: the wasm build of `shazamio-core` (the same package the
+# desktop server requires) is shipped to the WebView, which builds the signature on
+# device. Copied from node_modules because it is a build artifact, not a source file.
+VENDOR="$DEST/vendor/shazamio-core"
+mkdir -p "$VENDOR"
+rsync -a --delete "$ROOT/node_modules/shazamio-core/web/" "$VENDOR/"
+
 echo "web assets synced to $DEST"

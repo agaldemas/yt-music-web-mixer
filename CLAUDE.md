@@ -77,6 +77,7 @@ yt-music-web-mixer/
     ├── id3.js                   # ID3v2.3/2.4 parser: tags, APIC picture, tag length
     ├── audio-info.js            # Technical header of a local file (folder, backend library or cached MP3 URL); format() + renderRows() shared by the ID sheet, deck bar and playlist sheet
     ├── identify-song.js         # Local identification popup, technical sheet, ID3 writing
+    ├── shazam-local.js          # In-page Shazam signature (wasm) for the Android app
     ├── playlist-covers.js       # Lazy ID3 cover art for local playlist rows
     ├── playlist-mix.js          # Automatic A→B→A playlist mix with ramped crossfade
     ├── queue-panel.js           # ♫ Playlist popup: search, covers, metadata sheet, play, JSON, mix
@@ -102,7 +103,7 @@ yt-music-web-mixer/
   - **Instant Sync**: Seeks lagging deck to lead deck `currentTime`.
   - **Continuous Sync (optional)**: 1s interval check. Re-seeks if drift > 0.5s (IFrame) or > 0.2s (DSP). Normal residual drift: 200-500ms (IFrame), 50-200ms (DSP).
 - **`search.js`**: UI states (`idle`, `loading`, `results`, `error`, `no-results`). Parses search results or direct URLs (`youtu.be`, `watch?v=`, `/shorts/`, `/embed/`, raw ID).
-- **`js/identify-song.js` + `server/routes/identify.js`** : identification locale (MP3 et tout format audio, écriture des tags réservée au MP3). Tous les champs sont éditables, y compris après une identification réussie ou sans correspondance. La sauvegarde ne réécrit que les tags réellement modifiés, remplace la pochette si l'utilisateur en fournit une (fichier ou URL HTTPS), écrit le fichier sous le nouveau nom, puis supprime l'ancien et met la playlist à jour.
+- **`js/identify-song.js` + `server/routes/identify.js`** : identification locale (MP3 et tout format audio, écriture des tags réservée au MP3). Tous les champs sont éditables, y compris après une identification réussie ou sans correspondance. La sauvegarde ne réécrit que les tags réellement modifiés, remplace la pochette si l'utilisateur en fournit une (fichier ou URL HTTPS), écrit le fichier sous le nouveau nom, puis supprime l'ancien et met la playlist à jour. Dans l'app Android, le serveur embarqué n'expose ni `/api/identify` ni `fpcalc` : `js/shazam-local.js` calcule la signature Shazam de 12 s dans la WebView (wasm `shazamio-core` copié dans `assets/web/vendor`) et `POST /api/shazam-lookup` ne transmet que la signature ; la fiche reste alors en lecture seule (`identify.saveDesktopOnly`) puisque l'écriture ID3 passe par les routes du serveur desktop. Le chemin est choisi sur `capabilities.shazamLookup`.
 - **Plafonds et transports de la sauvegarde** : un seul plafond de pochette, `MAX_ARTWORK_BYTES` (`server/media.js`, 16 Mio), importé par la route. `/api/identify/save` reçoit un JSON (limite 24 Mo, base64 compris) ; `/api/identify/tagged-file` reçoit un corps encadré `application/x-ytwm-tagged` (`uint32 BE` = taille du JSON, JSON, audio) pour ne jamais dépendre de la limite d'en-tête HTTP (~16 Ko).
 - **`app.js`**: Orchestration, startup auto-detection, and `localStorage` persistence (`youtubeApiKey`, `lastVideoIdA/B`, `lastSeekA/B`, `playerMode`, EQ/filter/pitch/cue/loop settings).
 

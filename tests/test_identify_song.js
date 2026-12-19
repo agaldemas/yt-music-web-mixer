@@ -314,6 +314,70 @@ win.IdentifySong.init();
   cancelButton.click();
   assert.strictEqual(identifyPanel.hidden, true, 'Annuler replie le panneau sans fermer la fiche');
 
+  // --- Application Android : signature dans la page, aucun /api/identify ----
+  {
+    const mobileFile = new win.File([new Uint8Array(2048)], 'piste mobile.mp3', { type: 'audio/mpeg' });
+    win.state.sourceKind.A = 'local';
+    win.state.localFiles.A = mobileFile;
+    win.state.localQueuePaths.A = 'Album/piste mobile.mp3';
+    win.state.players.A.getCurrentTime = () => 0;
+    let healthCalls = 0;
+    win.LocalAPI.getHealth = async () => {
+      healthCalls += 1;
+      return { ok: true, ready: true, capabilities: { metadata: true, audio: true, shazamLookup: true } };
+    };
+    const localCalls = { signature: 0, lookup: 0, bytes: 0, args: null };
+    win.ShazamLocal = {
+      available: () => true,
+      signature: async (bytes) => {
+        localCalls.signature += 1;
+        localCalls.bytes = bytes.length;
+        return { uri: 'data:audio/vnd.shazam.sig;base64,AAAA', samplems: 11997 };
+      },
+      lookup: async (uri, samplems) => {
+        localCalls.lookup += 1;
+        localCalls.args = { uri, samplems };
+        return { matches: [{ id: '1' }], track: { key: 'abc-1' } };
+      },
+      normalize: () => [{
+        recordingId: 'shazam-abc-1', title: 'Titre local', artist: 'Artiste local', album: 'Album local',
+        date: '1998', genre: 'Rock', track: '', provider: 'Shazam',
+        artworkUrl: 'https://is1-ssl.mzstatic.com/cover.jpg',
+      }],
+    };
+    const beforeLocal = requests.length;
+    win.IdentifySong.identify('A');
+    await wait();
+    assert.strictEqual(healthCalls, 1, 'la capacité du serveur embarqué décide du chemin d’identification');
+    assert.strictEqual(requests.slice(beforeLocal).filter((item) => item.url === '/api/identify').length, 0,
+      'sur l’appareil, aucun POST vers /api/identify (route absente du serveur embarqué)');
+    assert.strictEqual(localCalls.signature, 1, 'la signature Shazam est calculée dans la page');
+    assert.strictEqual(localCalls.bytes, 2048, 'les octets du fichier local sont passés au moteur embarqué');
+    assert.deepStrictEqual(localCalls.args, { uri: 'data:audio/vnd.shazam.sig;base64,AAAA', samplems: 11997 },
+      'seule la signature part au relais Shazam');
+    assert.strictEqual(win.document.getElementById('identify-tag-title').value, 'Titre local');
+    assert.strictEqual(win.document.getElementById('identify-tag-album').value, 'Album local');
+    assert.strictEqual(win.document.getElementById('identify-tag-title').readOnly, true,
+      'sur l’appareil les champs restent un aperçu, pas une écriture');
+    assert.strictEqual(win.document.getElementById('identify-song-save').disabled, true,
+      'aucune écriture de tags proposée sur l’appareil');
+    assert.strictEqual(win.document.getElementById('identify-song-status').textContent, 'identify.saveDesktopOnly',
+      'l’état explique pourquoi la fiche est un aperçu');
+    assert.strictEqual(win.document.getElementById('identify-song-artwork').src, 'https://is1-ssl.mzstatic.com/cover.jpg',
+      'la pochette renvoyée par Shazam est prévisualisée sans passer par le serveur');
+    const mobileProcess = [...win.document.getElementById('identify-song-process').children].map((node) => node.textContent);
+    assert(mobileProcess.includes('identify.processStartedLocal'), 'le processus annonce le calcul sur l’appareil');
+
+    // Sans la capacité, on revient au serveur desktop : le POST reparaît.
+    win.LocalAPI.getHealth = async () => ({ ok: true, ready: true, capabilities: { metadata: true, audio: true } });
+    const beforeDesktop = requests.length;
+    win.IdentifySong.identify('A');
+    await wait();
+    assert(requests.slice(beforeDesktop).some((item) => item.url === '/api/identify'),
+      'sans capacité Shazam locale, l’identification repasse par le serveur');
+    delete win.ShazamLocal;
+  }
+
   console.log('Identify UI: deck et playlist locale, aperçu, non-écrasement et sauvegarde confirmés.');
 })().catch((error) => {
   console.error(error);

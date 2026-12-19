@@ -5,12 +5,17 @@ import android.content.res.AssetManager
 import org.json.JSONObject
 import fi.iki.elonen.NanoHTTPD
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
+import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.SocketTimeoutException
+import java.net.URL
 import java.security.SecureRandom
+import java.util.UUID
 
 /**
  * Loopback HTTP server embedded in the APK.
@@ -33,6 +38,17 @@ class LocalServer(
         const val PORT = 18734
         private const val WEB_ROOT = "web"
 
+        /** Unofficial Shazam endpoint the desktop server uses too. */
+        private const val SHAZAM_URL = "https://amp.shazam.com/discovery/v5/en/US/iphone/-/tag/"
+        private const val SHAZAM_QUERY =
+            "sync=true&webv3=true&sampling=true&connected=&shazamapiversion=v3&sharehub=true&video=v3"
+        private const val SHAZAM_SIGNATURE_PREFIX = "data:audio/vnd.shazam.sig;base64,"
+        private const val SHAZAM_USER_AGENT =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15"
+        /** A real 12 s signature is ~6 k base64 chars; anything huge is refused. */
+        private const val MAX_SIGNATURE_CHARS = 200_000
+        private const val MAX_SHAZAM_BYTES = 2 * 1024 * 1024
+
         private val MIME = mapOf(
             "html" to "text/html; charset=utf-8",
             "js" to "text/javascript; charset=utf-8",
@@ -54,6 +70,8 @@ class LocalServer(
             "woff2" to "font/woff2",
             "ttf" to "font/ttf",
             "map" to "application/json; charset=utf-8",
+            // Shazam signature engine bundled under `web/vendor/shazamio-core`.
+            "wasm" to "application/wasm",
         )
     }
 
@@ -82,8 +100,12 @@ class LocalServer(
                     Response.Status.OK,
                     // `dependencies.ytDlp` is what makes the web client offer the
                     // SoundCloud mode: search and resolution go through yt-dlp.
+                    // `capabilities.shazamLookup` tells the identification popup to
+                    // build the Shazam signature in the page (wasm) and post it to
+                    // `/api/shazam-lookup`; the desktop server answers `/api/identify`
+                    // itself and must not advertise it.
                     """{"ok":true,"ready":true,"port":$port,"host":"$HOST",""" +
-                        """"capabilities":{"metadata":true,"audio":true,"soundcloud":true,"scPreviewBatch":0},""" +
+                        """"capabilities":{"metadata":true,"audio":true,"soundcloud":true,"shazamLookup":true,"scPreviewBatch":0},""" +
                         """"dependencies":{"ytDlp":true,"ffmpeg":true}}""",
                 )
                 rawPath == "/api/config" -> json(Response.Status.OK, """{"maxTrackDurationSec":1800,"scratchMaxDurationSec":600}""")
@@ -96,6 +118,7 @@ class LocalServer(
                 rawPath == "/api/mobile-folder" -> mobileFolder(session)
                 rawPath == "/api/mobile-folder/file" -> mobileFolderFile(session)
                 rawPath == "/api/mobile-folder/playlist" -> mobileFolderWritePlaylist(session)
+                rawPath == "/api/shazam-lookup" -> shazamLookup(session)
                 rawPath == "/api/msg/events" -> newFixedLengthResponse(Response.Status.NO_CONTENT, "text/plain", "")
                 rawPath == "/api/sc/prefetch-flags" -> json(Response.Status.OK, """{"previewOnly":[]}""")
                 rawPath == "/api/sc/search" -> scSearch(session)
@@ -183,6 +206,17 @@ class LocalServer(
     private val BAD_GATEWAY: Response.IStatus = object : Response.IStatus {
         override fun getRequestStatus(): Int = 502
         override fun getDescription(): String = "502 Bad Gateway"
+    }
+
+    /** Same gap for 429 and 504: the identification popup maps both codes. */
+    private val TOO_MANY_REQUESTS: Response.IStatus = object : Response.IStatus {
+        override fun getRequestStatus(): Int = 429
+        override fun getDescription(): String = "429 Too Many Requests"
+    }
+
+    private val GATEWAY_TIMEOUT: Response.IStatus = object : Response.IStatus {
+        override fun getRequestStatus(): Int = 504
+        override fun getDescription(): String = "504 Gateway Timeout"
     }
 
     private fun gatewayError(payload: String): Response =
@@ -398,6 +432,105 @@ class LocalServer(
             addHeader("Accept-Ranges", "bytes")
             addHeader("Cache-Control", "no-store")
         }
+    }
+
+    // --- Audio identification (Shazam) -------------------------------------
+
+    /**
+     * Forwards a signature computed in the WebView.
+     *
+     * The signature itself is generated on device by the bundled `shazamio-core`
+     * wasm (`web/vendor/shazamio-core`), so the audio never leaves the phone; only
+     * this POST has to happen outside the page because the provider answers
+     * without CORS headers. There is no AcoustID fallback: `fpcalc` is not part
+     * of the APK (see `mobile-app-tasks-list.md`).
+     */
+    private fun shazamLookup(session: IHTTPSession): Response {
+        if (session.method != Method.POST) {
+            return json(Response.Status.METHOD_NOT_ALLOWED, """{"error":"method_not_allowed","code":"invalid-request"}""")
+        }
+        val body = mutableMapOf<String, String>()
+        try {
+            session.parseBody(body)
+        } catch (e: Exception) {
+            return json(Response.Status.BAD_REQUEST, """{"error":"invalid_body","code":"invalid-request"}""")
+        }
+        val raw = body["postData"]
+            ?: return json(Response.Status.BAD_REQUEST, """{"error":"missing_body","code":"invalid-request"}""")
+        val invalidSignature = json(
+            Response.Status.BAD_REQUEST,
+            """{"error":"invalid_signature","code":"shazam-signature"}""",
+        )
+        val signature = try {
+            JSONObject(raw).optJSONObject("signature")
+        } catch (e: Exception) {
+            null
+        } ?: return invalidSignature
+        val uri = signature.optString("uri")
+        val samplems = signature.optLong("samplems", 0)
+        if (!uri.startsWith(SHAZAM_SIGNATURE_PREFIX) || uri.length > MAX_SIGNATURE_CHARS || samplems <= 0) {
+            return invalidSignature
+        }
+        val outbound = JSONObject()
+            .put("timezone", "Europe/Paris")
+            .put("signature", JSONObject().put("uri", uri).put("samplems", samplems))
+            .put("timestamp", System.currentTimeMillis())
+            .put("context", JSONObject())
+            .put("geolocation", JSONObject())
+        val url = URL(SHAZAM_URL + UUID.randomUUID() + "/" + UUID.randomUUID() + "?" + SHAZAM_QUERY)
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10_000
+                readTimeout = 30_000
+                doOutput = true
+                setRequestProperty("X-Shazam-Platform", "IPHONE")
+                setRequestProperty("X-Shazam-AppVersion", "14.1.0")
+                setRequestProperty("Accept", "*/*")
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept-Language", "en")
+                setRequestProperty("User-Agent", SHAZAM_USER_AGENT)
+            }
+            connection.outputStream.use { it.write(outbound.toString().toByteArray(Charsets.UTF_8)) }
+            when (val status = connection.responseCode) {
+                200 -> {
+                    val payload = connection.inputStream.use { readCapped(it) }
+                    newFixedLengthResponse(
+                        Response.Status.OK,
+                        "application/json; charset=utf-8",
+                        String(payload, Charsets.UTF_8),
+                    ).apply { addHeader("Cache-Control", "no-store") }
+                }
+                429 -> newFixedLengthResponse(
+                    TOO_MANY_REQUESTS,
+                    "application/json; charset=utf-8",
+                    """{"error":"shazam_rate_limited","code":"shazam-rate-limited"}""",
+                )
+                else -> gatewayError("""{"error":"shazam_http_$status","code":"shazam-http"}""")
+            }
+        } catch (e: SocketTimeoutException) {
+            newFixedLengthResponse(
+                GATEWAY_TIMEOUT,
+                "application/json; charset=utf-8",
+                """{"error":"shazam_timeout","code":"recognition-timeout"}""",
+            )
+        } catch (e: IOException) {
+            gatewayError("""{"error":${quote(messageOf(e))},"code":"shazam-http"}""")
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun readCapped(stream: InputStream, limit: Int = MAX_SHAZAM_BYTES): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        while (out.size() < limit) {
+            val read = stream.read(buffer)
+            if (read <= 0) break
+            out.write(buffer, 0, minOf(read, limit - out.size()))
+        }
+        return out.toByteArray()
     }
 
     // --- SoundCloud routes ------------------------------------------------

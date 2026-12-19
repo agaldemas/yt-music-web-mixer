@@ -337,6 +337,9 @@
     "unitKb": "Ko",
     "unitMb": "Mo",
     "unitKhz": "kHz",
-    "tagsMp3Only": "Morceau reconnu. L’écriture des tags (ID3) n’est possible que sur un MP3 : la fiche technique reste affichée pour ce format."
+    "tagsMp3Only": "Morceau reconnu. L’écriture des tags (ID3) n’est possible que sur un MP3 : la fiche technique reste affichée pour ce format.",
+    "processStartedLocal": "Fichier local lu sur l’appareil; la signature Shazam est calculée ici, seul le résultat de la recherche sort du téléphone.",
+    "saveDesktopOnly": "Correspondance trouvée. L’écriture des tags, de la pochette et du nom reste réservée à l’application desktop; cette fiche est un aperçu.",
+    "noteLocalOnly": "Résultat de l’identification : les champs restent en lecture seule sur l’appareil. Pour réécrire le MP3, ouvrez l’application desktop."
   }
 }

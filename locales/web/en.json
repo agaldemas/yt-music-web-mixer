@@ -337,6 +337,9 @@
     "unitKb": "KB",
     "unitMb": "MB",
     "unitKhz": "kHz",
-    "tagsMp3Only": "Track recognised. Tag writing (ID3) is only available for MP3 files; the technical details stay visible for this format."
+    "tagsMp3Only": "Track recognised. Tag writing (ID3) is only available for MP3 files; the technical details stay visible for this format.",
+    "processStartedLocal": "Local file read on the device; the Shazam signature is built here and only the lookup leaves the phone.",
+    "saveDesktopOnly": "Match found. Writing the tags, cover art and filename stays on the desktop app; this sheet is a preview.",
+    "noteLocalOnly": "Identification result: the fields stay read-only on the device. To rewrite the MP3, open the desktop app."
   }
 }

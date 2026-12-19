@@ -18,6 +18,7 @@
   // Écouteurs déjà posés (voir `init`).
   var wired = false;
   var fieldsNode = null;
+  var noteNode = null;
   var processNode = null;
   var artworkNode = null;
   var filenameInput = null;
@@ -166,6 +167,107 @@
     });
   }
 
+  // Identification sur l'appareil (application Android) : le serveur embarqué ne
+  // connaît pas `/api/identify`, il annonce seulement le relais Shazam
+  // (`capabilities.shazamLookup`). La page calcule alors la signature elle-même.
+  function useLocalRecognition() {
+    var local = window.ShazamLocal;
+    if (!local || typeof local.signature !== 'function' || typeof local.available !== 'function' || !local.available()) {
+      return Promise.resolve(false);
+    }
+    if (!window.LocalAPI || typeof window.LocalAPI.getHealth !== 'function') return Promise.resolve(false);
+    return Promise.resolve(window.LocalAPI.getHealth()).then(function (health) {
+      return !!(health && health.capabilities && health.capabilities.shazamLookup);
+    }).catch(function () { return false; });
+  }
+
+  function readBytes(url, code) {
+    return window.LocalAPI.fetch(url).then(function (response) {
+      if (!response.ok) throw Object.assign(new Error('Lecture du fichier audio impossible.'), { code: code });
+      return response.arrayBuffer();
+    });
+  }
+
+  // Octets du fichier à identifier : le fichier choisi est déjà en mémoire, une
+  // piste du cache ou du dossier Android est lue par le serveur local (mêmes URL
+  // que la lecture audio, `FolderLibrary.resolve` renvoyant une URL sur Android).
+  function sourceBytes(source) {
+    if (source.kind === 'file' && source.file && typeof source.file.arrayBuffer === 'function') {
+      return Promise.resolve(source.file.arrayBuffer());
+    }
+    if (source.kind === 'cached') {
+      return readBytes('/api/audio/' + encodeURIComponent(source.id) + (source.src === 'sc' ? '?src=sc' : ''), 'audio-not-cached');
+    }
+    var folder = window.FolderLibrary;
+    if (!folder || typeof folder.resolve !== 'function') {
+      return Promise.reject(Object.assign(new Error('Source locale indisponible.'), { code: 'invalid-request' }));
+    }
+    return Promise.resolve(folder.resolve(source.path)).then(function (resolved) {
+      if (!resolved) throw Object.assign(new Error('Fichier introuvable.'), { code: 'library-file-missing' });
+      if (typeof resolved.arrayBuffer === 'function') return resolved.arrayBuffer();
+      return readBytes(String(resolved), 'library-file-missing');
+    });
+  }
+
+  // Fenêtre donnée au moteur : la tête du fichier, ou une tranche prise à
+  // `startSec` quand le son ne commence pas au début (même découpe MP3 que celle
+  // utilisée par le scratch et par le serveur).
+  function localSampleBytes(buffer, source, startSec, duration) {
+    var bytes = new Uint8Array(buffer);
+    var head = bytes.length > MAX_UPLOAD_BYTES ? bytes.subarray(0, MAX_UPLOAD_BYTES) : bytes;
+    var Mp3Slice = window.Mp3Slice;
+    if (!(startSec >= 0.5) || !duration || !Mp3Slice || typeof Mp3Slice.sliceMp3Window !== 'function'
+      || !isMp3(source.name || source.path)) return head;
+    try {
+      var slice = Mp3Slice.sliceMp3Window(buffer, duration, startSec, 12, { beforeSec: 0, afterSec: 12 });
+      if (slice && slice.buffer && slice.buffer.byteLength) return new Uint8Array(slice.buffer);
+    } catch (_) {}
+    return head;
+  }
+
+  // Tags et pochette déjà présents dans le fichier : lus localement, comme le fait
+  // `readId3TextTags` côté serveur, pour que l'aperçu ne remplace rien à l'aveugle.
+  function readExistingTags(bytes) {
+    var result = { tags: {}, artwork: false };
+    if (!window.ID3 || typeof window.ID3.metadata !== 'function') return result;
+    try {
+      var meta = window.ID3.metadata(bytes);
+      Object.keys(FIELD_IDS).forEach(function (key) {
+        var value = String(meta && meta[key] || '').trim();
+        if (value) result.tags[key] = value;
+      });
+      result.artwork = typeof window.ID3.picture === 'function' ? !!window.ID3.picture(bytes) : false;
+    } catch (_) {}
+    return result;
+  }
+
+  // Chemin Android : signature dans la page, POST relayé, fiche construite
+  // localement (aucune requête `/api/identify`, aucun repli AcoustID).
+  function identifyLocally(source, probe, generation) {
+    var startSec = Math.max(0, Number(probe && probe.startSec) || 0);
+    return sourceBytes(source).then(function (buffer) {
+      if (!current || generation !== requestGeneration) return null;
+      var bytes = localSampleBytes(buffer, source, startSec, Number(probe && probe.duration) || 0);
+      var existing = readExistingTags(bytes);
+      return window.ShazamLocal.signature(bytes).then(function (signature) {
+        if (!current || generation !== requestGeneration) return null;
+        // Le journal de fin de recherche est posé par `applyResult`, commun aux
+        // deux chemins : le dupliquer ici affichait deux fois la même étape.
+        return window.ShazamLocal.lookup(signature.uri, signature.samplems);
+      }).then(function (payload) {
+        if (!payload || !current || generation !== requestGeneration) return null;
+        return applyResult({
+          matches: window.ShazamLocal.normalize(payload),
+          existingTags: existing.tags,
+          hasArtwork: existing.artwork,
+          acoustid: { checked: false, confirmed: false, added: 0 },
+          acoustidFallbackAvailable: false,
+          startSec: startSec,
+        }, generation);
+      });
+    });
+  }
+
   // « 0:47 » — position lisible dans le journal du processus.
   function clockAt(seconds) {
     var total = Math.max(0, Math.round(Number(seconds) || 0));
@@ -263,7 +365,7 @@
     });
     // Une pochette déjà présente dans le fichier est conservée : seule une
     // image choisie explicitement par l'utilisateur la remplace.
-    current.artwork = artwork && artwork.data && artwork.mimeType && !current.existingArtwork ? artwork : null;
+    current.artwork = artwork && (artwork.data || artwork.url) && !current.existingArtwork ? artwork : null;
     current.readyToSave = true;
     manualFilename = false;
     updateFilenameFromTags();
@@ -278,7 +380,9 @@
         artworkNode.src = existingCover;
         artworkNode.hidden = false;
       } else if (!current.existingArtwork && current.artwork) {
-        artworkNode.src = 'data:' + current.artwork.mimeType + ';base64,' + current.artwork.data;
+        artworkNode.src = current.artwork.data
+          ? 'data:' + current.artwork.mimeType + ';base64,' + current.artwork.data
+          : String(current.artwork.url);
         artworkNode.hidden = false;
       } else {
         artworkNode.removeAttribute('src');
@@ -298,6 +402,17 @@
     var generation = ++requestGeneration;
     current.readyToSave = false;
     current.recordingId = match.recordingId;
+    // Identification sur l'appareil : Shazam a déjà renvoyé la fiche complète
+    // (album, année, genre, pochette). Aucune requête de métadonnées n'est
+    // possible ni nécessaire, et les tags restent un aperçu (pas d'écriture).
+    if (current.local) {
+      showFields(match, match.artworkUrl ? { url: match.artworkUrl } : null);
+      addProcess(current.existingArtwork ? 'artworkKept' : (match.artworkUrl ? 'artworkFound' : 'artworkMissing'));
+      addProcess(saveHint());
+      setStatus(saveHint());
+      setBusy(false);
+      return Promise.resolve(true);
+    }
     setBusy(true);
     setStatus('loadingMetadata');
     addProcess('loadingMetadata');
@@ -364,6 +479,47 @@
     }
   }
 
+  // Message d'état après l'aperçu : sur l'appareil, les tags restent un aperçu
+  // parce que l'écriture ID3 passe par le serveur desktop.
+  function saveHint() {
+    if (!current) return 'requestFailed';
+    if (!current.saveAllowed) return 'saveDesktopOnly';
+    return current.mp3 ? 'review' : 'tagsMp3Only';
+  }
+
+  // Traitement commun aux deux chemins (serveur desktop, moteur embarqué).
+  function applyResult(result, generation) {
+    if (!result || !current || generation !== requestGeneration) return null;
+    current.existingTags = result.existingTags || {};
+    current.existingArtwork = !!result.hasArtwork;
+    current.acoustidFallbackAvailable = !!result.acoustidFallbackAvailable;
+    addProcess('fingerprintDone');
+    var acoustid = result.acoustid;
+    if (acoustid && acoustid.checked) {
+      addProcess(acoustid.confirmed ? 'acoustidConfirmed' : 'acoustidChecked');
+      if (acoustid.added) addProcess('acoustidAdded', { count: acoustid.added });
+    }
+    if (!result.matches || !result.matches.length) {
+      var noMatchKey = current.acoustidFallbackAvailable ? 'noMatch' : 'noMatchNeedsAcoustidKey';
+      addProcess(noMatchKey);
+      showFields({}, null);
+      addProcess('manualEntry');
+      setStatus(noMatchKey);
+      return null;
+    }
+    setStatus('chooseCandidate');
+    return fillCandidates(result.matches);
+  }
+
+  function applyFailure(error, generation) {
+    if (!current || generation !== requestGeneration) return;
+    current.existingTags = {};
+    current.existingArtwork = false;
+    showFields({}, null);
+    addProcess('manualEntry');
+    setStatus(error && error.code === 'backend-unavailable' ? 'backendUnavailable' : errorKey(error));
+  }
+
   function identify(deck, sourceOverride, origin, trackItem) {
     var source = sourceOverride || sourceForDeck(deck);
     if (!source) return false;
@@ -371,7 +527,7 @@
     current = {
       deck: deck || '', source: source, origin: origin || 'deck', item: trackItem || null,
       matches: [], existingTags: {}, existingArtwork: false, artwork: null, recordingId: '',
-      readyToSave: false, saveAllowed: saveAllowed, mp3: isMp3(source.name || source.path),
+      readyToSave: false, saveAllowed: saveAllowed, mp3: isMp3(source.name || source.path), local: false,
     };
     if (!openDialog()) return false;
     if (fieldsNode) fieldsNode.hidden = true;
@@ -382,53 +538,36 @@
     if (filenameInput) filenameInput.value = '';
     manualFilename = false;
     clearProcess();
-    addProcess('processStarted');
-    setStatus('checking');
     var generation = ++requestGeneration;
     // Signature prise là où le son est probant : position de lecture du deck
     // (ou son cue) puis, si la mesure de silence le dit, après l'intro muette.
     var cueAt = (origin || 'deck') === 'deck' && deck ? deckCuePosition(deck) : 0;
-    probeStartSec(origin === 'playlist' ? '' : deck, cueAt).then(function (probe) {
+    useLocalRecognition().then(function (local) {
       if (!current || generation !== requestGeneration) return null;
-      current.startSec = probe.startSec;
-      if (probe.startSec >= 0.5) addProcess('signatureWindow', { time: clockAt(probe.startSec) });
-      return sampleBody(source, probe.startSec).then(function (payload) {
+      current.local = local;
+      // Sur l'appareil, aucune route d'écriture : l'aperçu reste en lecture seule.
+      if (local) current.saveAllowed = false;
+      addProcess(local ? 'processStartedLocal' : 'processStarted');
+      setStatus('checking');
+      if (noteNode) noteNode.textContent = t(local ? 'noteLocalOnly' : 'fillMissingOnly');
+      return probeStartSec(origin === 'playlist' ? '' : deck, cueAt).then(function (probe) {
         if (!current || generation !== requestGeneration) return null;
-        return identifyRequest(source, payload, probe.startSec);
+        current.startSec = probe.startSec;
+        if (probe.startSec >= 0.5) addProcess('signatureWindow', { time: clockAt(probe.startSec) });
+        if (local) return identifyLocally(source, probe, generation);
+        return sampleBody(source, probe.startSec).then(function (payload) {
+          if (!current || generation !== requestGeneration) return null;
+          return identifyRequest(source, payload, probe.startSec);
+        }).then(function (response) {
+          if (!response) return null;
+          if (!response.ok) return apiError(response);
+          return response.json();
+        }).then(function (result) {
+          return applyResult(result, generation);
+        });
       });
-    }).then(function (response) {
-      if (!response) return null;
-      if (!response.ok) return apiError(response);
-      return response.json();
-    }).then(function (result) {
-      if (!result || !current || generation !== requestGeneration) return;
-      current.existingTags = result.existingTags || {};
-      current.existingArtwork = !!result.hasArtwork;
-      current.acoustidFallbackAvailable = !!result.acoustidFallbackAvailable;
-      addProcess('fingerprintDone');
-      var acoustid = result.acoustid;
-      if (acoustid && acoustid.checked) {
-        addProcess(acoustid.confirmed ? 'acoustidConfirmed' : 'acoustidChecked');
-        if (acoustid.added) addProcess('acoustidAdded', { count: acoustid.added });
-      }
-      var noMatch = !result.matches || !result.matches.length;
-      if (!result.matches || !result.matches.length) {
-        var noMatchKey = current.acoustidFallbackAvailable ? 'noMatch' : 'noMatchNeedsAcoustidKey';
-        addProcess(noMatchKey);
-        showFields({}, null);
-        addProcess('manualEntry');
-        setStatus(noMatchKey);
-        return;
-      }
-      setStatus('chooseCandidate');
-      return fillCandidates(result.matches);
     }).catch(function (error) {
-      if (!current || generation !== requestGeneration) return;
-      current.existingTags = {};
-      current.existingArtwork = false;
-      showFields({}, null);
-      addProcess('manualEntry');
-      setStatus(error.code === 'backend-unavailable' ? 'backendUnavailable' : errorKey(error));
+      applyFailure(error, generation);
     });
   }
 
@@ -714,6 +853,7 @@
     candidatesNode = document.getElementById('identify-song-candidate');
     fieldsNode = document.getElementById('identify-song-fields');
     artworkNode = document.getElementById('identify-song-artwork');
+    noteNode = panel ? panel.querySelector('.identify-song-note') : null;
     filenameInput = document.getElementById('identify-file-name');
     saveButton = document.getElementById('identify-song-save');
     if (!panel || !statusNode || !processNode || !candidatesNode || !fieldsNode || !artworkNode || !filenameInput || !saveButton) return;

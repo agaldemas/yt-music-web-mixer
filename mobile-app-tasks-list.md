@@ -9,10 +9,10 @@ Plan de création d'une application **Android uniquement** en React Native. L'in
 Socle en place et vérifié sur `emulator-5556` (Android 17 / API 37) :
 
 - `mobile/` : projet React Native 0.89.1 (CLI), Hermes, newArch, `compileSdk`/`targetSdk` 37, `minSdk` 26, `buildTools` 37.0.0, NDK 28.2.
-- `LocalServer` côté RN : serveur NanoHTTPD sur `127.0.0.1:18734`, sert `assets/web` (dont `Range` pour l'audio), avec les routes session/health/config et audio ; `/api/queue`, `/api/library` et `/api/msg/*` restent des stubs. Le queue client Android est persistant dans le `localStorage` de la WebView ; les routes `/api/mobile-folder*` gèrent le SAF, le scan récursif, le streaming des fichiers et l'écriture de `playlist.json`.
+- `LocalServer` côté RN : serveur NanoHTTPD sur `127.0.0.1:18734`, sert `assets/web` (dont `Range` pour l'audio), avec les routes session/health/config et audio ; `/api/queue`, `/api/library` et `/api/msg/*` restent des stubs, et l'identification passe par le relais `POST /api/shazam-lookup` (voir « Identification Shazam embarquée »). Le queue client Android est persistant dans le `localStorage` de la WebView ; les routes `/api/mobile-folder*` gèrent le SAF, le scan récursif, le streaming des fichiers et l'écriture de `playlist.json`.
 - `MainActivity` démarre/arrête le serveur autour du cycle de vie de l'activité.
 - `App.tsx` : WebView plein écran sur `http://localhost:18734/index.html` (le hostname `localhost` et non `127.0.0.1` : YouTube refuse les embeds depuis une adresse loopback numérique, erreur iframe 150, alors qu'il accepte `localhost`), splash, écran d'erreur, `BackHandler`.
-- `scripts/sync-web-assets.sh` + tâche Gradle `:app:syncWebAssets` (branchée sur `preBuild`) : copie `index.html`, `css/`, `js/`, `locales/`, `assets/`, `sequencer.html`, `favicon.ico`.
+- `scripts/sync-web-assets.sh` + tâche Gradle `:app:syncWebAssets` (branchée sur `preBuild`) : copie `index.html`, `css/`, `js/`, `locales/`, `assets/`, `sequencer.html`, `favicon.ico`, plus le moteur d'identification `node_modules/shazamio-core/web` → `vendor/shazamio-core`.
 - Manifeste : portrait, `network_security_config` limitant le cleartext à `127.0.0.1`/`localhost`, `ACCESS_LOCAL_NETWORK` retirée (inutile pour le loopback, vérifié) et `enableOnBackInvokedCallback=false` pour que `BackHandler` reçoive le bouton retour.
 - Navigation dans la WebView : le lien « Séquenceur » (`target="_blank"`) est ouvert dans la même WebView, « ← Retour au Mixer » remonte l'historique, et le bouton retour Android ramène au mixer puis quitte l'app. Debug : bundle JS embarqué (`debuggableVariants = []`, `useDevSupport = false`) et WebView inspectable via `chrome://inspect`.
 
@@ -38,6 +38,16 @@ Vérifié : build debug et release OK, l'app charge la page et exécute le JS (`
 - Vérifié sur l'émulateur API 37 : recherche « daft punk » → 10 résultats (le premier, *Get Lucky*, 246 s) en 20 s à froid puis 2 s ; `resolve` 1,9 s ; extraction audio 8,7 s pour 246 s → MP3 256 kbps de 7,9 Mo (durée 246,39 s) ; `Range` → 206 ; lecture du widget SoundCloud (`w.soundcloud.com/player`, état `PLAYING`, 246 s) ; bascule en DJ sur la même piste (audio 21,4 s après 10 s, état `PLAYING`).
 - Tests : `SoundcloudTest` (instrumenté, 8 tests sur les helpers purs) + `tests/test_mobile_background_audio.js` étendu au mode SoundCloud (31 vérifs).
 
+### Identification Shazam embarquée (19/12/2026)
+
+- Le serveur embarqué n'implémente pas `/api/identify` (pas de `fpcalc`, pas de repli AcoustID) : la signature Shazam est calculée **dans la page** par le wasm de `shazamio-core` 1.3.1 (le paquet que `server/music-recognition.js` utilise en Node), copié dans `assets/web/vendor/shazamio-core` par `sync-web-assets.sh` et servi en `application/wasm`.
+- `js/shazam-local.js` : signature de **12 s** sur les octets du fichier (jamais moins : à 8 s et 10 s Shazam répond 200 avec zéro correspondance, sans erreur), `POST /api/shazam-lookup` pour la recherche, normalisation identique à `normalizeTrack` (titre, artiste, album, année, genre, piste, pochette distante).
+- `POST /api/shazam-lookup` (Kotlin) : relais `HttpURLConnection` vers `amp.shazam.com/discovery/v5/…` — le fournisseur ne renvoie pas d'en-têtes CORS, donc la requête ne peut pas partir de la WebView. Signature validée (préfixe `data:audio/vnd.shazam.sig;base64,`, `samplems > 0`, 200 k caractères max), réponse plafonnée à 2 Mio, codes 400 `shazam-signature`, 429 `shazam-rate-limited`, 502 `shazam-http`, 504 `recognition-timeout`.
+- `/api/health` annonce `capabilities.shazamLookup` : c'est ce drapeau qui fait choisir le chemin local dans `js/identify-song.js`, sans jamais appeler une route absente.
+- Écriture des tags hors périmètre : `/api/identify/save` et `/api/identify/tagged-file` (`media.js`) restent côté desktop. Sur l'appareil la fiche est un aperçu en lecture seule (message `identify.saveDesktopOnly`), pochette affichée depuis l'URL Shazam.
+- Vérifié sur l'émulateur API 37, dans la WebView de l'app (APK debug piloté par CDP) : MP3 de 3,3 Mo lu depuis le cache → signature 11 997 ms calculée sur l'appareil → relais 200 → « Pourquoi n'essaies-tu pas ? (Remasterisé en 2015) — Téléphone / Au cœur de la nuit », 1,9 s. Popup ouverte depuis l'app : titre, album, année et genre remplis, champs en lecture seule, bouton d'écriture désactivé.
+- Tests : `tests/test_shazam_local.js` (relais, codes d'erreur, normalisation, jsdom), cas « appareil » dans `tests/test_identify_song.js` (aucun POST `/api/identify`, retour au serveur desktop quand la capacité disparaît) et 3 tests instrumentés (`shazamLookup` annoncé, signature refusée hors format, wasm servi en `application/wasm`).
+
 Reste à faire pour la v1 : `/api/scratch/:id`, `/api/audio-info/:id`, éventuels endpoints natifs `/api/queue`/`/api/library` et `/api/msg/*` réels. La file actuellement utilisée par l'app est persistée dans WebView `localStorage`, et le parcours SAF écrit `playlist.json`.
 
 ## Tests
@@ -47,7 +57,7 @@ Deux suites, exécutables séparément :
 | Suite | Commande | Portée |
 |---|---|---|
 | Unitaire (Jest) | `cd mobile && npm test` | `App.tsx` : URL `localhost:18734`, verrouillage de la WebView, hook de navigation, retour matériel (mixer → `exitApp`, ailleurs → `history.back()`), messages malformés ignorés, splash, écrans d'erreur `onError`/`onHttpError` (15 tests) |
-| Instrumentée (Android) | `cd mobile && npm run test:android` | `LocalServer` en HTTP loopback réel : `health` annonce `audio:true`, token de session, 501 sur route non implémentée, identifiants vidéo invalides, `/` → `index.html`, 404 sur asset absent, HEAD sans corps, `Range` → 206 borné sur l'audio en cache, refus du path traversal (24 tests : contrat loopback, assets/Range, path traversal, routes SAF et helpers SoundCloud) |
+| Instrumentée (Android) | `cd mobile && npm run test:android` | `LocalServer` en HTTP loopback réel : `health` annonce `audio:true`, token de session, 501 sur route non implémentée, identifiants vidéo invalides, `/` → `index.html`, 404 sur asset absent, HEAD sans corps, `Range` → 206 borné sur l'audio en cache, refus du path traversal (27 tests : contrat loopback, assets/Range, path traversal, routes SAF, helpers SoundCloud, relais `POST /api/shazam-lookup` et wasm d'identification servi en `application/wasm`) |
 
 À savoir :
 
@@ -153,7 +163,7 @@ Socle de départ : projet React Native Android déjà fonctionnel sur cette mach
 - [x] Conséquence à acter : le « serveur » n'est pas Express dans l'APK, mais un serveur HTTP loopback natif (Kotlin/Java) réimplémentant les routes `/api/*` du projet, `yt-dlp-android` pour la résolution et `FFmpegKit` pour les conversions. `server/` desktop reste la référence fonctionnelle, pas le code exécuté.
 - [x] Prouver dans un APK sur l'émulateur API 37 : résolution réelle d'un identifiant YouTube par `yt-dlp-android`, conversion MP3 par `FFmpegKit`, durée/bitrate validés, cache dans le stockage privé, puis lecture `HTTP Range` depuis la WebView.
 - [x] Vérifier que la WebView (`http://localhost:<port>` — `127.0.0.1` est refusé par YouTube, erreur 150) résout bien tous les appels relatifs existants (`/api/...`) et que l'audio reste lisible avec Range.
-- [~] Périmètre v1 des routes à porter, avec `server/` comme spec : `system` (session/health/config), `youtube` (streams/meta), `audio` (audio/scratch/progress/prepare), `queue`, `library`, `messages`. `soundcloud.js`, `music-recognition.js`/`identify.js` (`fpcalc`) et `media.js` restent hors v1 sauf décision contraire. Porté à ce jour : `system`, `youtube`, `audio` (dont `progress`/`prepare`/`download`) et le parcours mobile playlist SAF/`localStorage` côté client ; `/api/queue`, `/api/library` et `msg` natifs restent des stubs.
+- [~] Périmètre v1 des routes à porter, avec `server/` comme spec : `system` (session/health/config), `youtube` (streams/meta), `audio` (audio/scratch/progress/prepare), `queue`, `library`, `messages`. `soundcloud.js`, `music-recognition.js`/`identify.js` (`fpcalc`) et `media.js` restent hors v1 sauf décision contraire — l'identification Shazam est désormais portée hors de ce périmètre par la WebView (`js/shazam-local.js` : signature wasm embarquée + `POST /api/shazam-lookup`), l'écriture des tags (`media.js`) restant réservée au desktop. Porté à ce jour : `system`, `youtube`, `audio` (dont `progress`/`prepare`/`download`) et le parcours mobile playlist SAF/`localStorage` côté client ; `/api/queue`, `/api/library` et `msg` natifs restent des stubs.
 - [ ] Si une route indispensable n'est pas portable, arrêter avant le portage UI et réviser l'architecture.
 
 ## 1. Socle projet (studease, mis à niveau) [x]
@@ -174,6 +184,7 @@ Socle de départ : projet React Native Android déjà fonctionnel sur cette mach
 - [x] Porter `system` : `GET /api/session` (jeton), `GET /api/health`, `GET /api/ready`, `GET /api/config`.
 - [x] Porter `youtube` : `GET /api/streams/:id` via `yt-dlp-android` (`-J`), `GET /api/meta/:id`, `GET /api/video-info/:id`.
 - [x] Porter `audio` : conversion MP3 par `FFmpegKit`, cache privé borné, `GET /api/audio/:id` avec `Range`, `/api/progress`, `/api/prepare`.
+- [x] Porter l'identification : `POST /api/shazam-lookup` (relais de la signature vers Shazam) + `capabilities.shazamLookup`, la signature elle-même étant calculée dans la WebView (`js/shazam-local.js`). `/api/identify`, `/api/identify/save` et `/api/identify/tagged-file` restent desktop — sans `fpcalc`, l'écriture ID3 n'est pas portée.
 - [~] Porter `queue` et `library` côté serveur : `/api/queue` et `/api/library` restent des stubs. Le parcours playlist mobile est livré côté client : file WebView dans `localStorage`, ajouts depuis les decks sans `/api/msg/send`, scans SAF récursifs et écriture de `playlist.json` ; streaming des fichiers par `/api/mobile-folder/file` avec `Range`.
 - [x] Playlist Android (côté WebView) : scans SAF recréent chaque entrée cochée, remplacent les exclusions précédentes, écrivent `playlist.json` et sauvegardent la file/cues/inclusions dans `localStorage` (`ytwm.mobileQueue.v1`). Les ajouts YouTube et locaux SAF depuis un deck passent directement par `QueuePanel`; tests couvrent 1 586 pistes après redémarrage simulé et l'absence d'appels aux routes queue/message stubs.
 - [x] Implémenter `LocalServer` côté RN : démarrage unique, readiness `/api/health`, erreurs visibles, arrêt/reprise, aucun processus orphelin.
@@ -366,7 +377,7 @@ Mesures et décisions détaillées : `docs/mobile-architecture.md` §11 (protoco
 Suites automatisées en place (voir « Tests » plus haut) :
 
 - [x] `cd mobile && npm test` — 15 tests Jest sur `App.tsx` (URL, verrouillage WebView, hook de navigation, retour matériel, erreurs)
-- [x] `cd mobile && npm run test:android` — 24 tests instrumentés sur `LocalServer`/`Soundcloud` (contrat HTTP, SAF, `Range`, HEAD, path traversal, helpers SoundCloud), qui ont révélé 3 défauts depuis corrigés
+- [x] `cd mobile && npm run test:android` — 27 tests instrumentés sur `LocalServer`/`Soundcloud` (contrat HTTP, SAF, `Range`, HEAD, path traversal, helpers SoundCloud), qui ont révélé 3 défauts depuis corrigés
 
 - [ ] **Tests fonctionnels** (sur appareils/simulateurs) :
   - [ ] Lancement de l'app en portrait → 2 lecteurs se chargent (vidéos de test)
@@ -393,6 +404,7 @@ Suites automatisées en place (voir « Tests » plus haut) :
 - [ ] Mettre à jour `CLAUDE.md` : documenter l'architecture Android React Native + backend local embarqué, le dossier `mobile/` et la synchronisation des assets web.
 - [~] Créer `mobile/README.md` : instructions de build et lancement Android, runtime backend, dépendances et outils embarqués.
 - [x] Documenter le pont RN ↔ WebView, les données persistées et les fonctions serveur effectivement portées.
+- [x] Documenter l'identification embarquée (wasm `shazamio-core`, relais `POST /api/shazam-lookup`, fiche en lecture seule) dans `docs/mobile-architecture.md` et `CLAUDE.md`.
 
 ---
 
@@ -413,7 +425,7 @@ Suites automatisées en place (voir « Tests » plus haut) :
 - **Approche Android :** l'app React Native embarque un serveur HTTP loopback natif; la WebView charge cette origine et appelle les routes `/api/*` en relatif. Aucun serveur sur ordinateur n'est nécessaire.
 - **Le verrouillage portrait** se fait au niveau natif Android (`AndroidManifest.xml`), avec la limite API 37 : ignoré sur les écrans sw ≥ 600 dp.
 - **Assets web bundlisés** : `index.html` + `css/` + `js/` sont synchronisés dans les assets Android et servis par le serveur local.
-- **Portabilité non présumée** : `server/` est la spec; chaque route retenue est réécrite en Kotlin/Java et vérifiée sur l'émulateur. `fpcalc` (identification musicale) est hors v1.
+- **Portabilité non présumée** : `server/` est la spec; chaque route retenue est réécrite en Kotlin/Java et vérifiée sur l'émulateur. `fpcalc` (repli AcoustID) est hors v1 : l'identification passe par la signature wasm de la WebView et le relais `POST /api/shazam-lookup`, jamais par un binaire natif.
 - **Priorité d'implémentation suggérée** : 0 (stack + preuve MP3) → 1 (socle Gradle repris) → 2 (serveur local) → 3 (orientation) → 4 (shell) → 5 (WebView/assets) → fonctions web → APK/tests → documentation.
 
 ---
