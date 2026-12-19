@@ -1319,6 +1319,8 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 64 | 40 | Identification : signature prise au cue / au premier son entendu (fenêtre de 12 s découpée par ffmpeg) et contre-vérification AcoustID systématique (confirmation ou piste supplémentaire) | 🟡 Client (mesure de niveau) + serveur (ffmpeg, AcoustID) | ✅ |
 | 65 | 41 | Fiche info commune à tous les decks et lignes de playlist ; résultats Identify en dessous des métadonnées, lecture des commentaires ID3/Vorbis et export MP3 enrichi sans modifier le cache | 🟡 Interface + parseur ID3 + serveur export/identification | ✅ |
 | 66 | 28.15 | Lancer le mix démarre sur le morceau déjà en lecture quand il appartient à la playlist (A ou B), sinon sur la première entrée cochée | 🟡 Machine à états du mix | ✅ |
+| 67 | 28.16 | Aucune limite de durée pour un fichier local : le validateur `loadedmetadata` de 30 minutes est retiré, l'album de 48 minutes se charge | 🟢 Client (lecteur local) | ✅ |
+| 68 | 28.17 | En-tête des fenêtres fixe pendant le défilement : titre et ✕ toujours visibles sur une longue fiche de métadonnées | 🟢 Interface | ✅ |
 
 ---
 
@@ -2358,6 +2360,48 @@ depuis le début au lieu de continuer l'écoute en cours.
 - [x] `README.md` / `README.fr.md` : la description du mix dit que l'enchaînement démarre sur la première
       entrée cochée **ou** sur le morceau déjà en lecture quand il appartient à la playlist.
 - [x] `npm run check:syntax` 130/130, `npm test` **52/52**.
+
+### 28.16 Aucune limite de durée sur un fichier local [x]
+
+**Demande.** « Enlève cette contrainte à la con de maxi 30 minutes pour un élément de la playlist » —
+un album complet (`48:44`) était refusé en mode DJ.
+
+**Constat.** `js/audio-player.js` validait `audio.duration` sur `loadedmetadata` contre
+`YT_CONFIG.MAX_TRACK_DURATION_SEC` (30 min, `js/config.js`), puis déchargeait la piste et émettait
+« Cette piste dépasse la limite de 30 minutes ». La limite n'était nécessaire à rien : le fichier est lu
+par URL objet (aucune copie en mémoire) et le tracé d'onde est déjà borné par `traceMaxBytes()`
+(décodage par fenêtres de 2 min via `Mp3Slice`).
+
+- [x] `js/audio-player.js` : validateur supprimé. `js/config.js` : `MAX_TRACK_DURATION_SEC` supprimé
+      (plus aucun appelant).
+- [x] Ce qui borne encore la mémoire : `withBytes` (octets complets seulement sous le budget, sinon le
+      tracé est sauté et la lecture continue) et `SCRATCH_MAX_DURATION_SEC` (10 min, scratch PCM).
+      La limite du backend (4 h, réglable dans Paramètres → Serveur) ne concerne que l'extraction
+      **distante**.
+- [x] `tests/test_audio_player.js` : un MP3 local de 46 minutes se charge, conserve sa source et
+      n'émet aucune erreur de durée.
+- [x] `README.md`, `README.fr.md`, `CLAUDE.md` : « plus de limite de durée pour un fichier local ».
+- [x] `npm run check:syntax` 130/130, `npm test` **52/52**.
+
+### 28.17 En-tête des fenêtres fixe pendant le défilement [x]
+
+**Demande.** « Le titre et le bouton de fermeture de l'en-tête de la fenêtre Metadata doivent rester
+visibles et ne pas être scrollables avec le contenu. »
+
+**Constat.** `.modal-content` porte `overflow-y: auto` : la description d'une entrée de playlist (neuf
+lignes et plus) emportait le titre et le ✕ hors de l'écran, laissant la fenêtre sans bouton de fermeture
+visible.
+
+- [x] `css/styles.css` : `.modal-header` en `position: sticky; top: 0; z-index: 2` avec le fond opaque de
+      la fenêtre et `flex: 0 0 auto`. Vaut pour toutes les fenêtres (playlist, paramètres, identification),
+      sans changer la structure HTML.
+- [x] Vérifié dans Chromium : contenu défilé de 492 px, en-tête à la même position (à 1 px du bord haut),
+      ✕ visible.
+- [x] Android : `mobile/scripts/sync-web-assets.sh` resynchronise `assets/web`, release resignée et
+      vérifiée (`apksigner`), motif `position: sticky` contrôlé **dans l'APK** et dans le CSS servi par le
+      serveur embarqué de l'app installée sur un émulateur API 34. Le débogage WebView étant désactivé en
+      release, le défilement lui-même n'a pas été mesuré dans la WebView ; il l'a été dans Chromium, même
+      moteur.
 
 ---
 
