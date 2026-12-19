@@ -482,6 +482,20 @@
     return null;
   }
 
+  // Index de l'entrée cochée qu'une voie joue déjà : le mix démarre sur le
+  // morceau choisi dans la playlist, sinon sur le premier rang.
+  function startIndex(order) {
+    var decks = ['A', 'B'];
+    for (var d = 0; d < decks.length; d += 1) {
+      var p = player(decks[d]);
+      if (!p || Number(p.getPlayerState()) !== 1) continue;
+      for (var i = 0; i < order.length; i += 1) {
+        if (order[i] && deckHas(decks[d], order[i])) return i;
+      }
+    }
+    return 0;
+  }
+
   // Index d'une entrée dans le snapshot du mix. `entry.index` (position dans la
   // playlist affichée) est préféré à la recherche par clé : deux entrées
   // identiques dans la liste désignent la ligne réellement cliquée.
@@ -760,7 +774,7 @@
         });
       }
 
-      return loadFirst(0).then(function (started) {
+      return loadFirst(startIndex(order)).then(function (started) {
         if (!state.running || state.gen !== startGeneration) return null;
         if (!started) {
           // Rien de jouable : on explique pourquoi au lieu de laisser la

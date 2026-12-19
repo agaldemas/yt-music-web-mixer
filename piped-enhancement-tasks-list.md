@@ -1318,6 +1318,7 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 63 | 36.6 | Fenêtre d'identification : la correspondance trouvée est du texte sélectionnable (plus de menu déroulant), lignes cliquables seulement quand AcoustID en propose plusieurs | 🟢 Interface | ✅ |
 | 64 | 40 | Identification : signature prise au cue / au premier son entendu (fenêtre de 12 s découpée par ffmpeg) et contre-vérification AcoustID systématique (confirmation ou piste supplémentaire) | 🟡 Client (mesure de niveau) + serveur (ffmpeg, AcoustID) | ✅ |
 | 65 | 41 | Fiche info commune à tous les decks et lignes de playlist ; résultats Identify en dessous des métadonnées, lecture des commentaires ID3/Vorbis et export MP3 enrichi sans modifier le cache | 🟡 Interface + parseur ID3 + serveur export/identification | ✅ |
+| 66 | 28.15 | Lancer le mix démarre sur le morceau déjà en lecture quand il appartient à la playlist (A ou B), sinon sur la première entrée cochée | 🟡 Machine à états du mix | ✅ |
 
 ---
 
@@ -2338,6 +2339,25 @@ il n'a pas de suite à suivre.
 **Hors v1.** Fondu vers un morceau étranger à la liste (adoption impossible aujourd'hui) ;
 mémorisation de la nouvelle tête après rechargement de page ; adoption sur les entrées décochées via ▶
 (déjà assurée par `resumeFrom`) ; réordonnancement de la liste pendant le mix.
+
+### 28.15 Démarrer le mix sur le morceau déjà en lecture [x]
+
+**Demande.** « Lancer le mix doit partir du morceau en cours, pas repartir du premier rang. »
+
+**Constat.** `start()` appelait `loadFirst(0)` : la première entrée cochée devenait toujours la tête,
+même quand une voie jouait déjà un morceau de la playlist plus bas dans la liste — le mix rejouait donc
+depuis le début au lieu de continuer l'écoute en cours.
+
+- [x] `js/playlist-mix.js` : `startIndex(order)` renvoie l'index de l'entrée qu'une voie **joue**
+      (`getPlayerState() === 1` et identité de piste `deckHas`, la même que `adopt()`/`interrupted()`),
+      testée sur A puis B ; `start()` l'utilise (`loadFirst(startIndex(order))`). Voie en pause, morceau
+      absent de la playlist ou aucune lecture → premier rang, comportement inchangé.
+- [x] `tests/test_playlist_mix.js` : lecture sur A → tête = entrée jouée (index 2), suivante préchargée
+      sur B ; lecture sur B → tête chargée sur A ; morceau chargé mais en pause → premier rang ; morceau
+      étranger à la liste en lecture → premier rang.
+- [x] `README.md` / `README.fr.md` : la description du mix dit que l'enchaînement démarre sur la première
+      entrée cochée **ou** sur le morceau déjà en lecture quand il appartient à la playlist.
+- [x] `npm run check:syntax` 130/130, `npm test` **52/52**.
 
 ---
 

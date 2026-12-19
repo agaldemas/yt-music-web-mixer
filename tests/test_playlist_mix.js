@@ -215,6 +215,62 @@ function ytEntry(id, extra) {
     ok(t.Mix.isRunning() === false, 'dernière piste : arrêt sans fondu vers le vide');
   }
 
+  // --- Le mix démarre sur le morceau déjà en lecture ----------------------
+  {
+    const order = [
+      ytEntry('DDDDDDDDDDD'), ytEntry('EEEEEEEEEEE'),
+      ytEntry('FFFFFFFFFFF'), ytEntry('GGGGGGGGGGG'),
+    ];
+    // La 3e entrée joue dans la voie A : c'est elle la tête du mix.
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t.Mix.setFadeSec(1);
+    await t.win.YTMixerApp.cueTrack('A', { id: 'FFFFFFFFFFF' }, 0);
+    t.players.A.status = 1;
+    t.players.A.cur = 42;
+
+    const st = await t.Mix.start();
+    ok(st && st.running === true, 'mix armé');
+    ok(st.index === 2 && st.deck === 'A', 'le mix démarre sur l’entrée en cours (index 2)');
+    ok(t.calls.cue.some((c) => c.deck === 'A' && c.id === 'FFFFFFFFFFF'),
+      'la tête est chargée par le mix comme au premier rang');
+    ok(t.calls.cue.some((c) => c.deck === 'B' && c.id === 'GGGGGGGGGGG'),
+      'l’entrée suivante est préchargée sur B');
+    t.Mix.stop();
+
+    // Voie B en lecture : même règle, le mix charge cette entrée.
+    const t2 = setup(order);
+    t2.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t2.Mix.setFadeSec(1);
+    await t2.win.YTMixerApp.cueTrack('B', { id: 'EEEEEEEEEEE' }, 0);
+    t2.players.B.status = 1;
+    const st2 = await t2.Mix.start();
+    ok(st2.index === 1, 'une lecture sur B devient aussi la tête (index 1)');
+    ok(t2.calls.cue.some((c) => c.deck === 'A' && c.id === 'EEEEEEEEEEE'),
+      'la tête est chargée sur A, comme toujours');
+    t2.Mix.stop();
+
+    // Morceau chargé mais en pause : ce n'est pas une écoute en cours.
+    const t3 = setup(order);
+    t3.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t3.Mix.setFadeSec(1);
+    await t3.win.YTMixerApp.cueTrack('A', { id: 'FFFFFFFFFFF' }, 0);
+    const st3 = await t3.Mix.start();
+    ok(st3.index === 0, 'voie en pause : le mix repart du premier rang');
+    t3.Mix.stop();
+
+    // Morceau hors playlist en lecture : le mix ne s'y accroche pas.
+    const t4 = setup(order);
+    t4.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t4.Mix.setFadeSec(1);
+    await t4.win.YTMixerApp.cueTrack('A', { id: 'ZZZZZZZZZZZ' }, 0);
+    t4.players.A.status = 1;
+    const st4 = await t4.Mix.start();
+    ok(st4.index === 0 && t4.calls.cue.some((c) => c.deck === 'A' && c.id === 'DDDDDDDDDDD'),
+      'morceau étranger à la liste : le mix démarre sur le premier rang');
+    t4.Mix.stop();
+  }
+
   // --- Lecture forcée d'une autre entrée : le mix reste armé (§28.14) -----
   {
     const t = setup([ytEntry('MMMMMMMMMMM'), ytEntry('NNNNNNNNNNN'), ytEntry('OOOOOOOOOOO')]);
