@@ -7,7 +7,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..');
-const calls = { loads: [], plays: [], pauses: [], ramps: [], crossfades: [], resumes: [], takes: 0, folderAssociation: 0, localProbes: 0, serverLoads: 0 };
+const calls = { loads: [], plays: [], pauses: [], ramps: [], crossfades: [], resumes: [], adopts: [], releases: 0, takes: 0, folderAssociation: 0, localProbes: 0, serverLoads: 0 };
 const win = {
   YT_CONFIG: { PLAYER_MODE_DEFAULT: 'piped', STORAGE_KEYS: {} },
   YTWrapper: { STATE: { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 } },
@@ -61,7 +61,14 @@ win.QueuePanel = {
 };
 win.PlaylistMix = {
   status() { return { running: true, deck: 'B', fading: false, fadeSec: 0.01 }; },
-  takeover() { calls.takes += 1; return { from: 'B', to: 'A', fading: false, fadeSec: 0.01, resumeAutoMix: true }; },
+  // §28.14 : la prise de main ne désarme pas le mix (pas de `stop()`), elle
+  // prête la voie libre puis `adopt()` fait suivre la tête de liste.
+  handoff() { calls.takes += 1; return { from: 'B', to: 'A', fading: false, fadeSec: 0.01, keepMix: true }; },
+  adopt(item, deck) {
+    calls.adopts.push({ id: item.id, deck });
+    return { running: true, index: 0, deck };
+  },
+  release() { calls.releases += 1; return { running: true }; },
   resumeFrom(item, deck) {
     calls.resumes.push({ id: item.id, deck });
     return Promise.resolve({ running: true });
@@ -81,13 +88,15 @@ win.YTMixerApp.loadQueuedLocalFile = function (deck, file, filePath, cueAt) {
   assert.deepStrictEqual(calls.plays, ['A']);
   assert.deepStrictEqual(calls.ramps[0], { value: 0, seconds: 0.01 });
   assert.strictEqual(calls.pauses.includes('B'), true);
-  assert.deepStrictEqual(calls.resumes, [{ id: row.id, deck: 'A' }], 'le mix reprend après le fondu sur l’entrée suivante du morceau choisi');
-  assert.strictEqual(calls.takes, 1, 'la takeover automatique ne dépile pas la ligne sélectionnée');
+  assert.deepStrictEqual(calls.adopts, [{ id: row.id, deck: 'A' }],
+    'le morceau demandé devient la tête du mix, sans désarmement');
+  assert.deepStrictEqual(calls.resumes, [], 'aucune reprise froide : le mix n’a jamais été arrêté');
+  assert.strictEqual(calls.takes, 1, 'la prise de main ne dépile pas la ligne sélectionnée');
   assert.strictEqual(win.QueuePanel.count(), 2);
 
   calls.loads.length = 0; calls.plays.length = 0; calls.pauses.length = 0; calls.ramps.length = 0;
   win.PlaylistMix.status = () => ({ running: false });
-  win.PlaylistMix.takeover = () => { calls.takes += 1; return null; };
+  win.PlaylistMix.handoff = () => { calls.takes += 1; return null; };
   state.players.A.status = 1;
   state.players.B.status = 2;
   await win.YTMixerApp.playQueueItem(row);
@@ -112,6 +121,22 @@ win.YTMixerApp.loadQueuedLocalFile = function (deck, file, filePath, cueAt) {
   assert.strictEqual(calls.localProbes, 1, 'le chemin du serveur est testé une fois avant lecture locale');
   assert.strictEqual(calls.serverLoads, 0, 'ne pas charger un flux local déjà introuvable');
   assert.strictEqual(calls.folderAssociation, 1, 'échec du chemin serveur local révèle l’association de dossier');
+
+  // --- Échec du chargement manuel : le mix n'est pas laissé figé (§28.14) --
+  {
+    win.PlaylistMix.status = () => ({ running: true, deck: 'B', fading: false, fadeSec: 0.01 });
+    state.players.A.status = 2;
+    state.players.B.status = 1;
+    calls.adopts.length = 0;
+    calls.releases = 0;
+    win.LocalAPI = { fetch() { return Promise.resolve({ ok: true, status: 206 }); } };
+    win.YTMixerApp.loadLocalUrl = () => Promise.reject(new Error('lecture impossible'));
+    let failed = '';
+    try { await win.YTMixerApp.playQueueItem(row); } catch (error) { failed = error.message; }
+    assert.strictEqual(failed, 'lecture impossible');
+    assert.strictEqual(calls.releases, 1, 'un chargement manuel raté rend la main au mix');
+    assert.deepStrictEqual(calls.adopts, [], 'aucune adoption sur un chargement raté');
+  }
 
   console.log('Playlist row play: deck selection, crossfade, automatic resume, and local-file fallback verified.');
 })().catch((error) => {

@@ -215,31 +215,77 @@ function ytEntry(id, extra) {
     ok(t.Mix.isRunning() === false, 'dernière piste : arrêt sans fondu vers le vide');
   }
 
-  // --- Manual row play : arrêt du scheduler sans couper la voie active ----
+  // --- Lecture forcée d'une autre entrée : le mix reste armé (§28.14) -----
   {
     const t = setup([ytEntry('MMMMMMMMMMM'), ytEntry('NNNNNNNNNNN'), ytEntry('OOOOOOOOOOO')]);
     t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
     t.Mix.setFadeSec(2);
     await t.Mix.start();
-    const handoff = t.Mix.takeover();
+    const handoff = t.Mix.handoff();
     ok(handoff && handoff.from === 'A' && handoff.to === 'B' && handoff.fadeSec === 2,
-      'takeover choisit l’autre deck et conserve la durée de fondu');
-    ok(!t.Mix.isRunning() && t.players.A.status === 1,
-      'takeover arrête l’automatisation sans mettre la voie active en pause');
+      'handoff prête l’autre deck et conserve la durée de fondu');
+    ok(handoff.keepMix === true && t.Mix.isRunning() && t.players.A.status === 1,
+      'la prise de main ne désarme pas le mix et ne coupe pas la voie active');
+
+    // Le morceau demandé est chargé sur la voie prêtée, puis adopté.
+    await t.win.YTMixerApp.cueTrack('B', { id: 'NNNNNNNNNNN' }, 0);
     t.players.B.status = 1;
-    const resumed = await t.Mix.resumeFrom(Object.assign(ytEntry('NNNNNNNNNNN'), { index: 1 }), 'B');
-    ok(resumed && resumed.running && resumed.index === 1 && resumed.deck === 'B',
-      'le mix reprend sur le morceau choisi et le deck entrant');
+    const adopted = t.Mix.adopt(Object.assign(ytEntry('NNNNNNNNNNN'), { index: 1 }), 'B');
+    ok(adopted && adopted.running && adopted.index === 1 && adopted.deck === 'B',
+      'adopt fait du morceau demandé la nouvelle tête de liste, mix toujours armé');
+    await sleep(30);
     ok(t.calls.cue.some((c) => c.deck === 'A' && c.id === 'OOOOOOOOOOO'),
-      'la piste suivante est préchargée après la reprise manuelle');
+      'l’entrée suivante est préchargée sur la voie libérée');
     t.players.B.cur = 199;
     t.Mix.tick();
     await sleep(40);
     ok(t.Mix.status().index === 2 && t.Mix.status().deck === 'A',
-      'l’enchaînement reprend ensuite sur l’entrée suivante de la liste');
+      'l’enchaînement continue au morceau suivant celui qui a été choisi');
   }
 
-  // --- Manual row play pendant un fondu ---------------------------------
+  // --- Chargement manuel dans la voie qui joue : adopté, pas d'arrêt ------
+  {
+    const t = setup([ytEntry('RRRRRRRRRRR'), ytEntry('SSSSSSSSSSS'), ytEntry('TTTTTTTTTTT')]);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    await t.Mix.start();
+    // L'utilisateur charge la troisième entrée à la main dans la voie active.
+    await t.win.YTMixerApp.cueTrack('A', { id: 'TTTTTTTTTTT' }, 0);
+    t.players.A.status = 1;
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.Mix.isRunning() && t.Mix.status().index === 2 && t.Mix.status().deck === 'A',
+      'un autre morceau de la liste devient la tête du mix sans l’arrêter');
+    ok(!t.calls.cue.some((c) => !c.id), 'aucun préchargement hors bornes de la liste');
+  }
+
+  // --- Morceau étranger à la liste : le mix s'arrête (plus de tête) -------
+  {
+    const t = setup([ytEntry('UUUUUUUUUUU'), ytEntry('VVVVVVVVVVV')]);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    await t.Mix.start();
+    await t.win.YTMixerApp.cueTrack('A', { id: 'ZZZZZZZZZZZ' }, 0);
+    t.players.A.status = 1;
+    t.Mix.tick();
+    ok(t.Mix.isRunning() === false, 'un morceau hors playlist arrête le mix');
+  }
+
+  // --- Préchargement écrasé par un chargement manuel ---------------------
+  {
+    const t = setup([ytEntry('DDDDDDDDDDD'), ytEntry('EEEEEEEEEEE'), ytEntry('FFFFFFFFFFFF'.slice(0, 11))]);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    await t.Mix.start();
+    // La voie libre (B) précharge la 2e entrée, puis l'utilisateur y charge autre chose.
+    await t.win.YTMixerApp.cueTrack('B', { id: 'ZZZZZZZZZZZ' }, 0);
+    t.players.B.status = 1;
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.Mix.isRunning() && t.Mix.status().deck === 'A',
+      'la tête du mix ne change pas quand c’est la voie libre qui est modifiée');
+    ok(t.calls.cue.filter((c) => c.deck === 'B' && c.id === 'EEEEEEEEEEE').length >= 1,
+      'l’entrée suivante est reprogrammée au lieu de fondre vers un morceau étranger');
+  }
+
+  // --- Prise de main pendant un fondu ------------------------------------
   {
     const t = setup([ytEntry('PPPPPPPPPPP'), ytEntry('QQQQQQQQQQQ')]);
     t.Mix.setTiming({ tickMs: 5, leadMs: 50, durationTimeoutMs: 30 });
@@ -247,11 +293,13 @@ function ytEntry(id, extra) {
     await t.Mix.start();
     t.players.A.cur = 198;
     t.Mix.tick();
-    const handoff = t.Mix.takeover();
-    ok(handoff && handoff.fading && handoff.from === 'A' && handoff.to === 'B',
-      'takeover pendant un fondu conserve la voie entrante comme cible');
-    ok(!t.Mix.isRunning() && t.players.A.status === 1 && t.players.B.status === 1,
-      'prise de main annule le scheduler sans couper les deux lecteurs');
+    const handoff = t.Mix.handoff();
+    ok(handoff && handoff.from === 'B' && handoff.to === 'A',
+      'prise de main pendant un fondu : la voie entrante est déjà audible, c’est elle qui sort');
+    ok(t.Mix.isRunning() && t.players.A.status === 1 && t.players.B.status === 1,
+      'prise de main pendant un fondu laisse les deux lecteurs et le mix en place');
+    const released = t.Mix.release();
+    ok(released && released.running, 'release rend la main au mix après un chargement raté');
   }
 
   // --- Entrée cassée sautée ---------------------------------------------

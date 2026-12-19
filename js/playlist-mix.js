@@ -437,23 +437,61 @@
   // ===== Interruption ========================================================
 
   // Seuls deux signaux arrêtent le mix : un scratch engagé sur la voie qui
-  // joue, et un AUTRE morceau chargé dans cette voie. Déplacer la position
+  // joue, et un morceau qui n'appartient PAS à la liste. Déplacer la position
   // dans le morceau (seek) n'est pas une interruption : l'enchaînement suit la
   // liste jusqu'au cue de fin programmé, ou jusqu'à la fin du morceau si ce
-  // cue vaut 0.
+  // cue vaut 0. Un AUTRE morceau de la liste est adopté comme nouvelle tête
+  // (§28.14) : le mix n'est pas désarmé.
   function interrupted() {
-    var deck = state.deck;
-    var s = window.state;
     var entry = state.order[state.idx];
+    if (!entry) return false;
+    if (engine().isScratchEngaged && engine().isScratchEngaged(state.deck)) return true;
+    return !deckHas(state.deck, entry);
+  }
+
+  // La voie porte-t-elle bien cette entrée ? Même identification que
+  // `QueuePanel.setNowPlaying` : chemin relatif pour un MP3, identifiant pour
+  // une référence distante.
+  function deckHas(deck, entry) {
+    var s = window.state;
     if (!s || !entry) return false;
-    if (engine().isScratchEngaged && engine().isScratchEngaged(deck)) return true;
     if (entry.src === 'local') {
-      var name = String(entry.path || '').split('/').pop();
       var file = s.localFiles ? s.localFiles[deck] : null;
-      return !file || String(file.name || '') !== name;
+      var name = String(entry.path || '').split('/').pop();
+      return !!file && !!name && String(file.name || '') === name;
     }
-    if (entry.src === 'yt') return String(s.videoIds ? s.videoIds[deck] : '') !== String(entry.id);
-    return false; // SoundCloud : l'identifiant de voie est une URL, pas comparable
+    if (entry.src === 'yt') return String(s.videoIds ? s.videoIds[deck] : '') === String(entry.id);
+    if (entry.src === 'sc') {
+      var url = String(s.videoIds ? s.videoIds[deck] : '');
+      return !!entry.url && !!url && url.indexOf(String(entry.url)) !== -1;
+    }
+    return false;
+  }
+
+  // Entrée de la liste (autre que la tête courante) que porte cette voie, ou
+  // null. C'est ce que l'utilisateur vient de charger à la main.
+  function entryOnDeck(deck) {
+    var order = state.order || [];
+    for (var i = 0; i < order.length; i += 1) {
+      if (i === state.idx || !order[i]) continue;
+      if (deckHas(deck, order[i])) return { entry: order[i], index: i };
+    }
+    return null;
+  }
+
+  // Index d'une entrée dans le snapshot du mix. `entry.index` (position dans la
+  // playlist affichée) est préféré à la recherche par clé : deux entrées
+  // identiques dans la liste désignent la ligne réellement cliquée.
+  function locateEntry(entry) {
+    var key = entryKey(entry);
+    var order = state.order || [];
+    var requested = Number(entry && entry.index);
+    if (Number.isInteger(requested) && requested >= 0 && requested < order.length
+      && entryKey(order[requested]) === key) return requested;
+    for (var i = 0; i < order.length; i += 1) {
+      if (entryKey(order[i]) === key) return i;
+    }
+    return -1;
   }
 
   // ===== Transitions ========================================================
@@ -560,12 +598,26 @@
   }
 
   function tick() {
-    if (!state.running || state.fading) return;
+    if (!state.running || state.fading || state.manual) return;
     var deck = state.deck;
     var p = player(deck);
     var entry = state.order[state.idx];
     if (!p || !entry) return;
-    if (interrupted()) { stop(); return; }
+    if (interrupted()) {
+      // Un autre morceau de la liste vient d'être chargé dans la voie qui joue :
+      // il devient la tête du mix et l'enchaînement continue au suivant. Un
+      // morceau étranger à la liste, lui, n'a pas de suite : on arrête.
+      var taken = entryOnDeck(deck);
+      if (!taken || !adopt(taken.entry, deck, { index: taken.index })) { stop(); return; }
+      return;
+    }
+    // Le préchargement de la voie libre a été écrasé par un chargement manuel :
+    // on l'oublie, l'enchaînement rechargera la bonne entrée au moment du fondu.
+    var spare = OTHER[deck];
+    if (state.ready[spare] && state.expected[spare] && !deckHas(spare, state.order[state.idx + 1])) {
+      state.ready[spare] = false;
+      state.expected[spare] = null;
+    }
 
     var fin = endOf(entry, deck);
     var end = audibleEnd(entry, deck);
@@ -668,6 +720,7 @@
       state.order = order.slice();
       state.positions = positions.slice();
       state.idx = -1;
+      state.manual = false;
       state.deck = 'A';
       state.fading = false;
       state.skipped = 0;
@@ -736,6 +789,7 @@
     if (!state.running) return status();
     state.running = false;
     state.fading = false;
+    state.manual = false;
     state.gen += 1;
     clearPending();
     if (state.timer) { window.clearInterval(state.timer); state.timer = null; }
@@ -752,27 +806,77 @@
     return status();
   }
 
-  function takeover() {
+  // Prise de main SANS désarmer le mix (§28.14). La voie libre est renvoyée :
+  // l'appelant y charge le morceau demandé, fait son fondu, puis `adopt()` fait
+  // suivre la tête de liste. Le tick est suspendu (`manual`) entre-temps pour ne
+  // pas déclencher un enchaînement pendant le chargement.
+  function handoff() {
     if (!state.running) return null;
-    var handoff = {
-      from: state.deck,
-      to: OTHER[state.deck],
-      fadeSec: state.fadeSec,
-      fading: state.fading,
-      resumeAutoMix: true,
-    };
-    state.running = false;
+    var from = state.deck;
+    var to = OTHER[from];
+    if (state.fading) {
+      // Pendant un fondu, la voie entrante est déjà audible : c'est elle qui
+      // sort, et l'ancienne redevient libre.
+      from = to;
+      to = state.deck;
+    }
+    state.manual = true;
     state.fading = false;
     state.gen += 1;
     state.retrying = false;
     clearPending();
-    if (state.timer) { window.clearInterval(state.timer); state.timer = null; }
-    // Leave the audible deck running. The caller replaces the other deck and
-    // performs a manual crossfade to it.
+    notify();
+    return { from: from, to: to, fadeSec: state.fadeSec, fading: false, keepMix: true };
+  }
+
+  // Le morceau demandé est chargé et audible sur `deck` : il devient la tête de
+  // liste, le mix reste armé et l'entrée suivante est préchargée sur l'autre
+  // voie. Retourne `status()`, ou `null` si l'entrée n'est pas dans la liste en
+  // cours (le mix n'a alors plus de tête à suivre : l'appelant décide).
+  function adopt(entry, deck, options) {
+    if (!state.running || !entry || (deck !== 'A' && deck !== 'B')) return null;
+    var opts = options || {};
+    var index = Number.isInteger(opts.index) ? opts.index : locateEntry(entry);
+    if (!Number.isInteger(index) || index < 0 || index >= state.order.length) return null;
+    var other = OTHER[deck];
+
+    state.gen += 1;                       // invalide chargements et mesures en vol
+    clearPending();
+    state.fading = false;
+    state.manual = false;
+    state.retrying = false;
+    state.lastRetryAt = 0;
+    state.idx = index;
+    state.deck = deck;
     state.expected = { A: null, B: null };
     state.ready = { A: false, B: false };
+    state.expected[deck] = entryKey(state.order[index]);
+    state.ready[deck] = true;
+    // Bornes et mesure propres à l'ancienne tête : recalculées pour celle-ci.
+    state.fin[deck] = 0;
+    state.start[deck] = null;
+    state.measure[deck] = null;
+    state.scheduled = { A: false, B: false };
+    state.silentSince = { A: 0, B: 0 };
+    state.hint = '';
+    if (window.state && window.state.stopAt) window.state.stopAt[other] = null;
+    var generation = state.gen;
+    if (state.timer) window.clearInterval(state.timer);
+    state.timer = window.setInterval(tick, timing.tickMs);
     notify();
-    return handoff;
+    loadEntry(index + 1, other).then(function () {
+      if (generation === state.gen && state.running) notify();
+    });
+    return status();
+  }
+
+  // Le chargement manuel a échoué : le mix reprend son cours normal sur la tête
+  // qu'il suivait déjà. Il n'est jamais désarmé pour un échec de chargement.
+  function release() {
+    if (!state.running) return status();
+    state.manual = false;
+    notify();
+    return status();
   }
 
   function resumeFrom(entry, deck) {
@@ -812,6 +916,7 @@
     state.idx = resumeIndex;
     state.deck = deck;
     state.fading = false;
+    state.manual = false;
     state.hint = '';
     state.retrying = false;
     state.lastRetryAt = 0;
@@ -853,7 +958,9 @@
     init: init,
     start: start,
     stop: stop,
-    takeover: takeover,
+    handoff: handoff,
+    adopt: adopt,
+    release: release,
     resumeFrom: resumeFrom,
     tick: tick,           // exposé pour les tests (horloge simulée)
     status: status,

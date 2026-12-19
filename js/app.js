@@ -2119,9 +2119,11 @@
   function chooseQueuePlayHandoff() {
     var M = window.PlaylistMix;
     var status = M && typeof M.status === 'function' ? M.status() : null;
-    if (status && status.running && M && typeof M.takeover === 'function') {
-      var takeover = M.takeover();
-      if (takeover) return takeover;
+    // Mix en cours : on ne le désarme pas (§28.14). La voie libre est prêtée
+    // pour le morceau demandé, puis `adopt()` fait suivre la tête de liste.
+    if (status && status.running && M && typeof M.handoff === 'function') {
+      var handoff = M.handoff();
+      if (handoff) return handoff;
     }
     var playing = ['A', 'B'].filter(function (deck) {
       var player = state.players[deck];
@@ -2220,7 +2222,12 @@
             var outgoing = state.players[from];
             if (outgoing && typeof outgoing.pauseVideo === 'function') outgoing.pauseVideo();
             var playlistMix = window.PlaylistMix;
-            if (handoff.resumeAutoMix && playlistMix && typeof playlistMix.resumeFrom === 'function') {
+            if (handoff.keepMix && playlistMix && typeof playlistMix.adopt === 'function') {
+              // Le mix n'a jamais été arrêté : la tête de liste suit le morceau
+              // demandé et l'enchaînement reprend au suivant.
+              if (playlistMix.adopt(item, deck)) return true;
+            }
+            if (playlistMix && typeof playlistMix.resumeFrom === 'function') {
               return Promise.resolve(playlistMix.resumeFrom(item, deck)).then(function (status) {
                 if (!status) throw new Error('Le mix automatique n’a pas pu reprendre après cette piste.');
                 return true;
@@ -2231,6 +2238,10 @@
         });
       })
       .catch(function (err) {
+        // Le chargement manuel a échoué : le mix reprend son cours au lieu de
+        // rester figé sur une prise de main qui n'aboutira jamais.
+        var mixModule = window.PlaylistMix;
+        if (mixModule && typeof mixModule.release === 'function') mixModule.release();
         if (generation === manualQueuePlayGeneration) {
           showDeckError(deck, (err && err.message) || 'Impossible de lire cette piste de la playlist.');
           var FL = window.FolderLibrary;
