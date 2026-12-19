@@ -75,11 +75,11 @@ yt-music-web-mixer/
     ├── music-library.js         # Music folder served by the backend (/api/library/file)
     ├── folder-library.js        # Browser folder handle, audio scan, playlist.json
     ├── id3.js                   # ID3v2.3/2.4 parser: tags, APIC picture, tag length
-    ├── audio-info.js            # Technical header of a local file (codec, bitrate, tags)
+    ├── audio-info.js            # Technical header of a local file (folder, backend library or cached MP3 URL); format() + renderRows() shared by the ID sheet, deck bar and playlist sheet
     ├── identify-song.js         # Local identification popup, technical sheet, ID3 writing
     ├── playlist-covers.js       # Lazy ID3 cover art for local playlist rows
     ├── playlist-mix.js          # Automatic A→B→A playlist mix with ramped crossfade
-    ├── queue-panel.js           # ♫ Playlist popup: search, covers, play, JSON, mix
+    ├── queue-panel.js           # ♫ Playlist popup: search, covers, metadata sheet, play, JSON, mix
     ├── track-waveform.js        # Shared waveform SVG (DJ transport and sequencer)
     └── local-load.js            # File import binding & local library index
 

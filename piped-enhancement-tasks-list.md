@@ -1313,6 +1313,11 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 58 | 38 | Case globale d'inclusion : coche/décoche en lot uniquement les lignes visibles du filtre de playlist | 🟡 Interface + écriture atomique serveur | [ ] |
 | 59 | 28.12 | Enchaînement sans trou : silence de tête mesuré (plafond 30 s), fin réelle détectée par le spectre avant le cue de fin, bascule anticipée, bornes réécrites dans l'entrée de playlist avec le drapeau `cueFit` | 🟡 Client (mesure audio + machine à états du mix) + deux champs serveur | [~] |
 | 60 | 39 | Métadonnées du fichier d'une entrée de playlist : clic sur la vignette ou le titre, fiche technique rendue par le module partagé `js/audio-info.js` | 🟢 Interface | ✅ |
+| 61 | 28.13 | Créer une playlist depuis un dossier : sous-dossiers scannés jusqu'à 4 niveaux, résolution des chemins imbriqués (un seul parcours de répertoires) | 🟢 Interface (File System Access) | ✅ |
+| 62 | 28.14 | Lecture forcée pendant le mix : `handoff`/`adopt`/`release`, morceau demandé en tête de liste, fondu vers lui, enchaînement qui reprend au suivant, mix jamais désarmé | 🟡 Machine à états du mix + câblage `app.js` | ✅ |
+| 63 | 36.6 | Fenêtre d'identification : la correspondance trouvée est du texte sélectionnable (plus de menu déroulant), lignes cliquables seulement quand AcoustID en propose plusieurs | 🟢 Interface | ✅ |
+| 64 | 40 | Identification : signature prise au cue / au premier son entendu (fenêtre de 12 s découpée par ffmpeg) et contre-vérification AcoustID systématique (confirmation ou piste supplémentaire) | 🟡 Client (mesure de niveau) + serveur (ffmpeg, AcoustID) | ✅ |
+| 65 | 41 | Fiche info commune à tous les decks et lignes de playlist ; résultats Identify en dessous des métadonnées, lecture des commentaires ID3/Vorbis et export MP3 enrichi sans modifier le cache | 🟡 Interface + parseur ID3 + serveur export/identification | ✅ |
 
 ---
 
@@ -2200,6 +2205,127 @@ bornes ajustées.
   en-tête vide, liste relue après restauration.
 - Aucun changement serveur : `DELETE /api/queue` et `queueStore.clear()` existaient déjà.
 
+### 28.13 Créer une playlist depuis un dossier : sous-dossiers jusqu'à 4 niveaux [x]
+
+**Demande.** « Le create playlist ne lit pas les sous-répertoires du dossier cible : ajouter tous les
+fichiers audio de tous les sous-répertoires, explorer jusqu'à 4 niveaux pas plus. »
+
+**Constat.** Deux défauts, pas un. (1) `FolderLibrary.scan()` descendait sans aucune borne. (2) Surtout,
+`FolderLibrary.resolve()` appelait `handle.getFileHandle('Album/CD/01.mp3')` : l'API File System Access
+n'accepte **qu'un nom par appel**, donc un fichier en sous-dossier était listé mais jamais résolu — la
+ligne restait sur ♪ et le ▶ échouait. Le mock de `tests/test_folder_library.js` acceptait les `/` et
+masquait le bug.
+
+- [x] `js/folder-library.js` : `MAX_DEPTH = 4` (dossier choisi = 0, ses fichiers directs = 1), bornant
+      `scan()` (un sous-arbre de niveau 5 n'est même pas listé) et `adoptFiles()` pour le repli
+      `<input webkitdirectory>` (5 segments de chemin au maximum, fichier compris).
+- [x] `directoryFor(parts)` extrait le parcours segment par segment déjà présent dans
+      `getWritableHandle()` / `resolveParentDirectory()` ; `resolve()` s'en sert et refuse un chemin de
+      plus de 4 niveaux. Un seul parcours pour les trois usages.
+- [x] `tests/test_folder_library.js` : mock fidèle à l'API réelle (`getFileHandle` refuse un nom
+      contenant `/`, `getDirectoryHandle` ajouté), arborescence à 5 niveaux (fichiers 0→4 retenus, le 5e
+      dossier jamais listé), résolution d'un fichier de niveau 4, refus d'un chemin de niveau 5, même
+      borne sur le repli `webkitdirectory`. Vérifié rouge en cassant la borne (3 au lieu de 4) puis en
+      supprimant le parcours : 2 assertions tombent.
+- [x] `npm run check:syntax` 128/128, `node tests/test_folder_library.js` vert.
+- Hors sujet : le serveur ne scanne toujours rien (invariant conservé), aucun `playlist.json` écrit pour
+  les sous-dossiers.
+
+---
+
+### 28.14 Lecture forcée pendant le mix : nouveau morceau en tête, mix jamais désarmé [x]
+
+**Demande.** « Le mode mix est désarmé si on force la lecture d'un autre morceau, il ne faut pas, et il
+faudrait même faire un auto-fading sur le morceau demandé, ajuster la tête de liste à ce nouveau morceau,
+et continuer le mix en suivant à partir de ce nouveau morceau. En gros changer un morceau dans la
+playlist en mode mix démarré change le morceau en tête de liste au suivant de celui sélectionné. »
+
+**Constat.** Trois comportements cassaient l'enchaînement.
+
+1. Le ▶ d'une ligne appelait `PlaylistMix.takeover()`, qui mettait `running = false` : le mix était
+   réellement **arrêté** pendant tout le chargement et le fondu (popup sans ligne d'état, lignes plus
+   surlignées), puis `resumeFrom()` le reconstruisait depuis `QueuePanel.items()`. Un échec de
+   chargement entre les deux laissait le mix coupé.
+2. Un morceau chargé **à la main dans la voie qui joue** (résultat de recherche, fichier local) faisait
+   basculer `interrupted()` à vrai au tick suivant → `stop()`. C'est le « mode mix désarmé » constaté.
+3. Un chargement manuel sur la voie **libre** écrasait le préchargement de l'entrée suivante ; le fondu
+   partait alors vers un morceau étranger, sans que rien ne le signale.
+
+**Comportement visé.** Le mix ne s'arrête plus pour une lecture forcée : le morceau demandé devient la
+**tête de liste**, la voie qui jouait est fondue vers lui, l'entrée suivante est préchargée sur l'autre
+voie, et l'enchaînement reprend au morceau d'après. Un morceau **hors playlist** arrête toujours le mix :
+il n'a pas de suite à suivre.
+
+#### 28.14.1 Cycle de vie — `js/playlist-mix.js`
+
+- [x] `takeover()` remplacé par **`handoff()`** : même rôle (renvoyer la voie à charger, `from`/`to`,
+      `fadeSec`, fondu en cours), mais `running` reste vrai. Il pose `state.manual = true` (le tick est
+      suspendu : aucun enchaînement ne part pendant le chargement), annule les rendez-vous en attente et
+      incrémente `gen` pour invalider un `loadEntry` en vol. Champs retournés : `keepMix: true` (plus de
+      `resumeAutoMix`).
+- [x] **`adopt(entry, deck, { index })`** : re-ancre le mix **en cours** sur le morceau qui vient d'être
+      chargé. Refuse (`null`) si le mix ne tourne pas ou si l'entrée n'est pas dans le snapshot. Sinon :
+      `idx` = position de l'entrée, `deck` = voie qui la joue, `expected`/`ready` reposés sur elle,
+      bornes et mesure de la voie (`fin`, `start`, `measure`) réinitialisées pour la nouvelle piste,
+      `scheduled`/`silentSince` remis à zéro, tick relancé, puis `loadEntry(idx + 1, autre voie)` en
+      préchargement. **Aucun fondu n'est créé ici** : celui de `app.js` est déjà fait, et pour un
+      chargement manuel la voie est déjà en avant.
+- [x] **`release()`** : rend la main au mix après un échec de chargement manuel (`manual = false`), sans
+      l'arrêter — il reprend sur la tête qu'il suivait.
+- [x] `stop()`, `start()` et `resumeFrom()` remettent `manual = false` : aucune prise de main ne survit à
+      un arrêt ou à un démarrage.
+- [x] `interrupted()` scindé : `deckHas(deck, entry)` identifie le morceau réellement porté par une voie
+      (chemin relatif pour un MP3, `id` pour YouTube, URL pour SoundCloud — même identité que
+      `QueuePanel.setNowPlaying`), `entryOnDeck(deck)` retrouve l'entrée de la liste (autre que la tête
+      courante) que cette voie porte, `locateEntry(entry)` la replace dans le snapshot en préférant
+      `entry.index` (deux entrées identiques désignent la ligne cliquée).
+- [x] `tick()` : sur `interrupted()`, il **adopte** si la voie porte une autre entrée de la liste ; sinon
+      (morceau étranger, fichier disparu) il arrête, comme avant. Il oublie aussi un préchargement écrasé :
+      `ready`/`expected` de la voie libre retombent si elle ne porte plus l'entrée `idx + 1`.
+- [x] Le scratch engagé reste une interruption : c'est un geste de jeu, pas un changement de morceau.
+
+#### 28.14.2 Câblage — `js/app.js`
+
+- [x] `chooseQueuePlayHandoff()` appelle `PlaylistMix.handoff()` : plus aucun `stop()`. Sans mix, la
+      détection « voie qui joue / crossfader » est inchangée.
+- [x] Après le fondu de `playQueueItem()`, `PlaylistMix.adopt(item, deck)` garde le mix armé ; le repli
+      `resumeFrom()` ne sert plus qu'au cas où l'entrée a quitté le snapshot (playlist remplacée).
+- [x] Le `catch` de `playQueueItem()` appelle `PlaylistMix.release()` : un chargement raté ne laisse pas
+      le tick suspendu sur une prise de main qui n'aboutira jamais (le mix reprend sur sa tête).
+
+#### 28.14.3 Tests
+
+- [x] `tests/test_playlist_mix.js` : `handoff()` conserve `fadeSec` et laisse `running` vrai ; `adopt()`
+      déplace la tête sur l'entrée choisie et précharge la suivante ; un autre morceau de la liste chargé
+      dans la voie active est adopté **sans arrêt** ; un morceau hors playlist arrête le mix ; le
+      préchargement écrasé sur la voie libre est reprogrammé et la tête ne bouge pas ; prise de main
+      pendant un fondu (la voie entrante est la cible) ; `release()` rend la main.
+- [x] `tests/test_queue_row_play.js` : le mix factice expose `handoff`/`adopt`/`release` ; après le fondu,
+      `adopt` est appelé **sans** `resumeFrom`, et un chargement raté appelle `release` une seule fois
+      sans rien adopter.
+- [x] Non-vacuité : `adopt` neutralisé → 4 assertions rouges ; branche d'adoption du tick retirée → 1 ;
+      appel `adopt` de `app.js` retiré → 1. Restaurés, verts.
+- [x] `npm run check:syntax` (128/128), `npm test` **51/51**.
+
+#### 28.14.4 Écueils
+
+- ⚠️ **Ne pas ré-appliquer un fondu dans `adopt()`** : `app.js` a déjà rampé vers la voie demandée. Un
+  second `rampCrossfade` relancerait la courbe au milieu du morceau.
+- ⚠️ **`gen` doit être incrémenté** dans `handoff()` et `adopt()` : sans ça, le `loadEntry` préchargé
+  avant la prise de main peut se terminer après elle et reposer `ready`/`expected` sur l'ancienne piste.
+- ⚠️ **`manual` est le seul verrou du tick** : si un chemin oublie `adopt()` ou `release()`, le mix reste
+  armé mais figé (plus d'enchaînement). Tout appel de `handoff()` doit avoir un `adopt` **ou** un
+  `release` derrière.
+- ⚠️ **Un morceau de la liste adopté depuis la voie active garde son cue** : `adopt` ne seek pas. Le
+  chargement manuel a déjà positionné la lecture ; re-seeker au `cueAt` casserait un lancement direct.
+- ⚠️ **`resumeFrom()` reste le chemin froid** (mix arrêté, ou snapshot obsolète) : il reconstruit `order`
+  depuis `QueuePanel.items()`, `adopt()` ne le fait jamais (le snapshot du mix ne doit pas changer en
+  cours de route).
+
+**Hors v1.** Fondu vers un morceau étranger à la liste (adoption impossible aujourd'hui) ;
+mémorisation de la nouvelle tête après rechargement de page ; adoption sur les entrées décochées via ▶
+(déjà assurée par `resumeFrom`) ; réordonnancement de la liste pendant le mix.
+
 ---
 
 ## 31. Recherche dans la playlist
@@ -2558,6 +2684,215 @@ une, écrit le MP3 sous le nouveau nom puis supprime l'ancien, et met la playlis
 - [x] `npm test` 47/47, `npm run check:syntax` 122/122, `npm run i18n:check` OK.
 - [x] Non-vacuité vérifiée : sabotage volontaire d'une assertion du cas symlink (`'Jazz'` → `'Rock!'`),
       test rouge puis restauré — la branche s'exécute vraiment et compare le tag réellement écrit.
+
+### 36.6 Fenêtre d'identification : la correspondance est du texte, pas un menu
+
+**Demande.** « Je voudrais que le texte *Identified match* soit sélectionnable comme le reste ; je ne
+vois pas à quoi sert le menu déroulant, il ne sert à rien. »
+
+**Constat.** `#identify-song-candidate` était un `<select>` rempli avec les correspondances retournées
+par `/api/identify`. Or la voie Shazam en renvoie **toujours exactement une** (`music-recognition.js` :
+`return [{…payload.track…}]`), donc le menu n'avait jamais qu'une option, et son texte n'était ni
+sélectionnable ni copiable. Seul le repli **AcoustID** (quand Shazam ne trouve rien *et* qu'une clé
+`ACOUSTID_APP_KEY` est configurée) peut renvoyer jusqu'à 8 correspondances triées par score — cas rare,
+mais qui justifiait de garder un choix.
+
+**Comportement.** La correspondance s'affiche en **texte** sélectionnable. Quand AcoustID en propose
+plusieurs, chaque proposition devient une **ligne cliquable** (texte, pas de menu) qui recharge la fiche
+du candidat ; la ligne retenue est marquée (`aria-pressed`).
+
+- [x] `index.html` : `<label for>` + `<select>` remplacés par un libellé `identify.candidate` (`<p>`) et
+      un conteneur `#identify-song-candidate` (`.identify-candidates`), même identifiant DOM.
+- [x] `js/identify-song.js` : `fillCandidates()` peint `<p class="identify-candidate-value">` pour une
+      correspondance unique et des `<button class="identify-candidate-choice">` au-delà (délégation de
+      clic, `markCandidate()` pour `aria-pressed`) ; `loadCandidate(recordingId)` prend l'identifiant en
+      argument au lieu de lire `select.value` ; `setBusy()` ne désactive plus de contrôle.
+- [x] **`init()` rendue idempotente** (`wired`) : le module s'initialise seul *et* est appelé
+      explicitement au démarrage ; deux câblages posaient deux écouteurs, donc deux chargements de la
+      correspondance cliquée (les deux requêtes identiques dans le test). Le `<select>`/`change`
+      masquait ce défaut.
+- [x] `css/styles.css` : `.identify-candidate-value` et `.identify-candidate-choice` en `user-select:
+      text` (donc copiables), ligne retenue bordée en bleu ; `.identify-dialog-form select` retiré du
+      sélecteur de champ (plus de `<select>` dans cette fenêtre).
+- [x] Aucune clé i18n nouvelle, aucun changement serveur : `identify.candidate` reste le libellé.
+- [x] Tests (`tests/test_identify_song.js`) : plus aucun `<select>` dans la fenêtre ; une correspondance
+      donne un seul `.identify-candidate-value` avec `titre — artiste — fournisseur`, sans ligne
+      cliquable ; deux correspondances donnent deux lignes, la meilleure `aria-pressed="true"`, le clic
+      sur la seconde recharge `/api/identify/recording` **une seule fois** avec son identifiant et
+      inverse le marquage. Non-vacuité : `multiple` figé à `false` → rouge ; garde d'`init()` retirée →
+      rouge.
+- [x] `npm run check:syntax` (128/128), `npm test` (51/51), `npm run i18n:check`.
+
+---
+
+## 40. Identification : signature au bon endroit et contre-vérification AcoustID
+
+**Demande.** « Il y a des cas où la détection peut renvoyer plusieurs résultats selon l'endroit dans
+l'audio : il serait bien de faire un essai d'identification avec une signature probante, car les morceaux
+ne démarrent pas forcément au début, mais plusieurs secondes après. Il faudrait utiliser la détection de
+hauteur du son pour trouver un moment plus probant, avec une signature prise au cue quand on demande
+l'identification d'un audio en cours de lecture dans un deck, et essayer systématiquement AcoustID pour
+contre-vérifier, en ajoutant le résultat. »
+
+**Constat.** Deux angles morts. (1) La signature partait **toujours de l'octet zéro** :
+`recognizeBytes(new Uint8Array(bytes), 0, 8)` sur la tête du fichier. Un morceau précédé de 20 s
+d'introduction muette ou d'un décompte n'était jamais reconnu, et l'identification d'un deck en lecture
+analysait le début du fichier au lieu du passage qu'on écoute. (2) AcoustID ne servait que de **repli**
+(`if (shazamMatches.length) return shazamMatches`) : aucune contre-vérification, aucun moyen de voir si
+un second fournisseur confirme ou contredit Shazam.
+
+**Comportement.** Le client choisit **où** prendre la signature, le serveur y découpe la fenêtre et
+consulte **les deux fournisseurs**.
+
+### 40.1 Position de la signature — `js/identify-song.js`
+
+- [x] `deckCuePosition(deck)` : position de lecture du deck (`player.getCurrentTime()`), à défaut le cue
+      mémorisé (`state.cue[deck]`), à défaut 0. Une identification depuis la playlist part de 0.
+- [x] `probeStartSec(deck, cueAt)` : réutilise **`TrackSilence.measure()`** (§28.12, même analyse de
+      niveau RMS par trame de 64 ms) pour obtenir `headSilence` et démarrer à `cueAt + headSilence`
+      — donc au premier son soutenu, pas avant. Plafond : `durée − 12 s` pour garder de la matière, et
+      repli sur `cueAt` si la mesure est indisponible (aucun nouveau décodeur écrit).
+- [x] La position retenue est **annoncée dans le journal** (`identify.signatureWindow`, « Signature prise
+      à 0:49 : début du son réellement entendu »).
+- [x] `startSec` accompagne la requête (`{ path, startSec }`). Pour un fichier choisi dans le navigateur
+      (pas de chemin côté serveur), `sampleBody()` découpe la tranche MP3 côté client avec
+      `Mp3Slice.sliceMp3Window` (le module du scratch et de la mesure) ; toute erreur renvoie le fichier
+      tel quel.
+
+### 40.2 Fenêtre côté serveur — `server/music-recognition.js`, `server/routes/identify.js`
+
+- [x] `signatureSample(filePath, startSec)` : si `startSec ≥ 0,5 s`, `media.cutAudioSegment` (ffmpeg,
+      `-c copy`) écrit une fenêtre de `SIGNATURE_WINDOW_SEC` (12 s) dans un fichier temporaire, lu puis
+      supprimé ; sinon la tête du fichier (`readSample`, borne 16 Mio inchangée).
+- [x] Découpe impossible (ffmpeg absent, format non sécable) → **repli silencieux sur la tête** :
+      l'identification n'échoue jamais à cause de la fenêtre, et `startSec` revient à 0 dans la réponse.
+- [x] `cutSegment` injectable (`options.cutSegment`) : les tests ne lancent pas ffmpeg.
+
+### 40.3 AcoustID systématique — `server/music-recognition.js`
+
+- [x] Nouvelle méthode `identify(filePath, appKey, userKey, { startSec })` → `{ matches, acoustid,
+      startSec }`. `identifyFile()` reste l'enveloppe qui renvoie `matches` (compatibilité des appels et
+      des tests existants).
+- [x] Après un match Shazam — et pas seulement en cas d'échec — l'empreinte Chromaprint est calculée et
+      AcoustID interrogé dès qu'une clé d'application est disponible.
+- [x] `mergeAcoustIdMatches()` : la **même piste** (clé `titre|artiste` sans accents ni ponctuation,
+      `recordingKey`) ne crée pas de doublon — la correspondance Shazam reçoit `confirmedBy: 'AcoustID'`
+      et `confirmScore` ; une piste **différente** est ajoutée à la suite (maximum 3), avec son
+      `provider: 'AcoustID'`.
+- [x] Toute erreur AcoustID (fpcalc absent, quota, réseau, MusicBrainz 503) est ignorée : `acoustid`
+      revient `{ checked: false }` et le résultat Shazam est renvoyé tel quel.
+- [x] La réponse `/api/identify` expose `startSec` et `acoustid: { checked, confirmed, added }`.
+
+### 40.4 Interface
+
+- [x] `optionLabel()` ajoute « · confirmé par AcoustID » (`identify.confirmedBy`) sur une correspondance
+      recoupée ; les pistes supplémentaires apparaissent comme des lignes cliquables (§36.6).
+- [x] Journal du processus : `signatureWindow`, `acoustidConfirmed` / `acoustidChecked`, `acoustidAdded`
+      ({{count}}). Clés FR/EN ajoutées, registres `file://` régénérés.
+
+### 40.5 Validation
+
+- [x] `tests/test_music_recognition.js` : AcoustID confirmant Shazam → **une** correspondance avec
+      `confirmedBy: 'AcoustID'` et `confirmScore` ; piste différente → 2 correspondances, `added: 1` ;
+      fpcalc absent → Shazam seul, `checked: false` ; `startSec: 49.5` → `cutSegment` appelé avec
+      `(49.5, 61.5)`, signature prise sur les octets de la fenêtre, `startSec` renvoyé ; découpe en échec
+      → repli tête, `startSec: 0`, identification réussie, **aucun fichier temporaire** restant.
+- [x] `tests/test_identify_routes.js` : `{ path, startSec: 49.5 }` → le moteur reçoit 49.5 et la réponse
+      renvoie `startSec` + `acoustid` + `confirmedBy`.
+- [x] `tests/test_identify_song.js` : signature prise à `49.5` (lecture 47 s + 2,5 s de silence de tête)
+      avec la ligne de journal ; deck arrêté mais cue à 30 s → `startSec: 30` ; playlist → `startSec: 0`.
+- [x] Non-vacuité : AcoustID remis en simple repli → rouge ; `startSec` ignoré → rouge ; `confirmedBy`
+      retiré → rouge.
+- [x] `npm run check:syntax` 128/128, `npm test` **51/51**, `npm run i18n:check` OK.
+
+### 40.6 Écueils
+
+- ⚠️ **Un fichier temporaire par identification décalée** : `ytwm-signature-<uuid>.mp3` dans `os.tmpdir()`,
+  supprimé dans le `finally`. Il ne doit jamais grossir : la fenêtre est de 12 s, jamais le fichier.
+- ⚠️ **La fenêtre doit rester ≥ la signature** (`SIGNATURE_SECONDS` 8 s, fenêtre 12 s). Une fenêtre plus
+  courte que 8 s produirait une signature tronquée que Shazam refuse.
+- ⚠️ **Ne pas confondre confirmation et doublon** : la clé de comparaison est normalisée
+  (accents, ponctuation, casse, articles conservés). Deux interprétations différentes du même titre
+  restent deux lignes — c'est voulu, l'utilisateur choisit.
+- ⚠️ **MusicBrainz est limité à ~1 requête/s** : `lookupAcoustId` ne fait que l'appel AcoustID, les
+  métadonnées de la piste choisie arrivent avec `/api/identify/recording`. Ne pas précharger les
+  MusicBrainz des correspondances non choisies.
+- ⚠️ **AcoustID reste facultatif** : sans clé d'application, `acoustid.checked` est faux et l'interface
+  garde le message existant (`noMatchNeedsAcoustidKey`). Aucun échec bloquant.
+- ⚠️ **Le cue d'un deck n'est pas toujours la position courante** : en lecture, c'est `currentTime` qui
+  fait foi (le morceau a avancé) ; le cue mémorisé ne sert que si la voie est à l'arrêt.
+- ⚠️ **Ne pas mesurer le silence pour un fichier choisi dans le navigateur** : `TrackSilence` est indexé
+  par voie et alimenté par le tracé d'onde du lecteur DJ. Pour un fichier hors deck, `probeStartSec` part
+  de 0 (comportement antérieur) et la tranche MP3 n'est pas découpée.
+
+**Vérification réelle (2026-12-18, clé AcoustID enregistrée dans le navigateur, serveur 5400).**
+`tests/samples/awilo-longomba-coupe-bibamba.mp3` (264 s), `fpcalc` présent :
+
+| signature lue à | AcoustID | lignes affichées |
+|---|---|---|
+| 0 s | `{checked:true, confirmed:true, added:3}` | 4 |
+| 30 s | identique | 4 |
+| 45 s | identique | 4 |
+
+Lignes obtenues : 1) `Coupé bibamba — Awilo Longomba [Shazam · confirmé AcoustID]`, 2) `Coupé Bibamba —
+Awilo Longomba, Jocelyne Béroard [AcoustID 98 %]`, 3) `Coupé Bibamba — Awilo Longomba, Jocelyne
+Berouard [AcoustID 98 %]`, 4) `Oupe Bibamba — Awilo Longomba [AcoustID 95 %]`. Les entrées 2 et 3 sont
+deux orthographes réelles du même crédit : elles restent **deux lignes** (l'ambiguïté est réelle, ce
+n'est pas un doublon). Un fichier sans correspondance (`10-piste-10.mp3`) renvoie `checked:true`,
+`confirmed:false`, `added:0`, zéro ligne. Aucun fichier `ytwm-signature-*` ne reste dans `os.tmpdir()`.
+
+**Dédoublonnage.** Deux entrées AcoustID **strictement identiques** après normalisation (même titre,
+mêmes crédits, deux MBID) ne produisent qu'une ligne, la mieux notée ; c'est le seul cas fusionné, et
+c'est testé (`deduped.matches` → Shazam + un seul `mb-…`).
+
+**Clé requise.** La contre-vérification n'a lieu que si une clé d'application AcoustID est disponible :
+en-tête `Acoustid-App-Key` envoyé par le client depuis `localStorage` (Paramètres → Repli AcoustID), ou
+`ACOUSTID_APP_KEY` dans l'environnement du serveur. Sans clé : `acoustid.checked` reste faux et le
+résultat Shazam est renvoyé seul, sans message d'erreur.
+
+**Hors v1.** Plusieurs essais successifs (signature à 0, puis à T, puis à 2T) jusqu'à obtention d'un
+match ; pondération des fournisseurs ; fusion des orthographes voisines d'un crédit (Levenshtein) ;
+détection de tonalité/beat au lieu du niveau pour choisir la fenêtre ; identification d'un flux distant
+non mis en cache ; AcoustID sur les fichiers non MP3 sans Chromaprint.
+
+---
+
+## 41. Fiche d’information unique, métadonnées complètes et identification intégrée
+
+**Demande.** « Il doit toujours y avoir un bouton `! info` au lieu de la loupe Identify, qui affiche les infos connues sur le morceau ouvert, quelle que soit la source. Le bouton Identify se trouve dans la fenêtre d’information, deck ou playlist ; ses résultats s’affichent sous les informations connues, sans masquer commentaires et autres métadonnées sauvegardées ou récupérées. »
+
+**Comportement livré.** Les deux decks et toutes les lignes de playlist ont désormais le même bouton `!`. Il ouvre la fiche partagée `#queue-info-modal`, qui réunit informations de catalogue, données audio locales/en cache, commentaires et métadonnées récupérées. Le bouton **Identifier** n’apparaît qu’à l’intérieur de cette fiche ; le panneau de correspondances s’ouvre sous les données déjà présentes. YouTube/SoundCloud sont identifiés à partir de leur MP3 **déjà en cache** : ouvrir la fiche ou demander l’identification ne lance pas d’extraction. Une piste distante non prête affiche une erreur explicite et peut être réessayée après préparation. Les candidats distants sont consultables en lecture seule ; l’écriture ID3 demeure limitée aux fichiers locaux MP3.
+
+### 41.1 Fiche commune (`js/deck-controls.js`, `js/queue-panel.js`, `index.html`)
+
+- [x] Bouton `!` présent sur chaque source de deck et chaque ligne de playlist ; suppression des actions séparées `🔎 Identify` dans ces vues. Les anciens popups descriptif/technique du deck sont retirés.
+- [x] Le deck ouvre la même fiche que la playlist ; la vignette, le titre et le bouton `!` de chaque ligne ouvrent aussi cette fiche.
+- [x] Identification déplacée dans `#queue-info-modal`; le panneau de résultats et d’édition est intégré sous la liste des informations connues. Annuler replie seulement le panneau, fermer la fiche ferme les deux.
+- [x] Description complète, titre, artiste/uploader, source/URL/ID, date, vues, durée/cue et infos de fichier rendus en texte sûr. YouTube utilise `/api/meta/:id`, SoundCloud `/api/sc/resolve`; une réponse plus récente remplace les champs vides/obsolètes de la playlist.
+- [x] Le deck transmet son `File` ou chemin local à la fiche afin de pouvoir lire l’en-tête même pour un fichier importé du navigateur.
+
+### 41.2 Commentaires et métadonnées (`js/id3.js`, `js/audio-info.js`, `server/media.js`, `server/routes/audio.js`)
+
+- [x] Le parseur ID3 récupère `COMM`, `TXXX` et le JSON du commentaire `YTWM`; le rendu montre le contenu complet des commentaires et champs utilisateur, plus ID YouTube, vues et date du stamp.
+- [x] Les commentaires Vorbis/Opus non image sont aussi rendus ; la grosse valeur `METADATA_BLOCK_PICTURE` n’est pas convertie en texte.
+- [x] `/api/audio-info/:id` joint les tags texte, `COMM`, `TXXX` et stamp YTWM au parse technique côté serveur (le navigateur ne perd donc pas les métadonnées des MP3 en cache).
+- [x] `yt-dlp --embed-metadata` est explicitement activé pour les MP3 SoundCloud ; les frames standard, dont la description, restent accessibles localement.
+- [x] Le stamp YouTube YTWM est versionné et inclut désormais le compteur de vues. Lors d’un export complet, le serveur enrichit une **copie temporaire téléchargée**, attend la fin du tag, conserve les frames ID3 standard et l’audio, puis supprime la copie. Le cache de lecture n’est pas modifié.
+
+### 41.3 Identification de toutes les sources (`js/identify-song.js`, `server/routes/identify.js`)
+
+- [x] Le même moteur accepte un chemin/fichier local ou `{ id, src, startSec }` pour un MP3 distant déjà en cache (`src=yt|sc`). Le cue/point de lecture reste transmis pour la fenêtre de signature.
+- [x] Cache absent → HTTP 404 `audio-not-cached` avec message explicite ; aucune extraction implicite. Cache présent → reconnaissance sur le fichier de cache, sans option d’écriture des tags.
+- [x] La fiche et les résultats restent dans un seul panneau. Une identification distante ne rend pas modifiable ni enregistrable le MP3 partagé du cache ; l’enregistrement demeure possible sur le MP3 local, comme avant.
+
+### 41.4 Validation
+
+- [x] `tests/test_now_playing.js` : bouton `!` sur local, YouTube et SoundCloud ; aucune loupe séparée ; description, vues et date conservées lors du passage à la fiche.
+- [x] `tests/test_queue_panel.js` : `!` sur chaque ligne, ouverture fiche, appel Identify depuis la fiche, infos de vues, description YouTube complète, tags/commentaires ID3 et source locale.
+- [x] `tests/test_identify_song.js` : panneau inline sous les infos, flux local MP3/FLAC conservé, écriture locale existante, identification distante `{ id, src, startSec }` en lecture seule.
+- [x] `tests/test_identify_routes.js` : source distante sans cache → 404 `audio-not-cached`; fichier présent dans le cache → route reconnaît ce chemin avec `startSec` demandé.
+- [x] `tests/test_id3.js` : stamp YTWM, commentaire `COMM` complet et champ `TXXX` vérifiés.
+- [x] `tests/test_loop_export.js` : export YouTube reçu avec stamp v2 et vues; audio après les tags inchangé; cache de lecture intact; découpe de boucle et stamp 512 octets préservés.
 
 ---
 
