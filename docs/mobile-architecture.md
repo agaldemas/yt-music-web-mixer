@@ -144,3 +144,43 @@ Non couvert : `AudioCache` (yt-dlp + ffmpeg, dépend de YouTube et du réseau) e
 - **Téléchargement par yt-dlp, pas par `HttpURLConnection`** : googlevideo bride une requête unique à quelques Ko/s ; yt-dlp découpe les ranges (4,5 Mo en 1,3 s).
 - **Mise à jour de l'extracteur** : remplacer le wheel dans `assets/python/` et la constante `YT_DLP_WHEEL` dans `AudioCache.kt`, puis rebuilder.
 - **Reste à faire** : `/api/scratch/:id` (scratch vinyle), `/api/audio-info/:id` (ffprobe), SoundCloud, playlist/queue persistées, `/api/msg/*` réels.
+
+## 11. Release signée et mesures de performance
+
+### Signature
+
+La clé de release vit **hors du dépôt** : `~/.ytwm-keys/ytwm-release.jks` (RSA 4096, validité 30 ans, alias `ytwm`), avec les quatre propriétés `YTWM_RELEASE_STORE_FILE`, `YTWM_RELEASE_STORE_PASSWORD`, `YTWM_RELEASE_KEY_ALIAS`, `YTWM_RELEASE_KEY_PASSWORD` dans `~/.gradle/gradle.properties` (chmod 600). `app/build.gradle` les lit par `findProperty` et retombe sur la clé debug quand elles sont absentes, donc un arbre fraîchement cloné reste compilable sans secret. Vérification :
+
+```
+apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
+# CN=YT Music Web Mixer, OU=Personal, O=yt-music-web-mixer, C=FR
+```
+
+Une mise à jour de l'app exige la même clé : un APK signé debug doit être désinstallé avant d'installer la release signée.
+
+### Mesures (émulateur Pixel 9, API 37)
+
+Protocole : `adb shell am force-stop` puis `am start -W`, 10 essais, horodatage des requêtes `LocalServer` pour situer la fin du chargement de `app.js`, `/api/health` et `/api/library`. Piste audio de référence : SoundCloud `88335161` (246 s), cache vidé par `pm clear`.
+
+| Métrique | Référence (256 kbps CBR) | Release livrée (VBR q5) |
+|---|---|---|
+| `TotalTime` au lancement (médiane) | 123 ms | 123 ms |
+| `index.html` → `app.js` (médiane) | 271 ms | 269 ms |
+| `index.html` → `/api/health` (médiane) | 381 ms | 385 ms |
+| `index.html` → mixeur alimenté (médiane) | 437 ms | 435 ms |
+| Extraction froide (extract/download/convert) | 1,7 s / 2,9 s / 3,2 s | 3,9 s / 2,8 s / 2,6 s |
+| MP3 produit pour 246 s | 7 886 316 o (~256 kbps) | 4 047 976 o (~131 kbps) |
+| Lecture en cache, premier octet | 23 ms | 22 ms |
+| PSS après chargement | 127 MB | 111 MB |
+| Images saccadées (défilement) | 2,35 % | 1,14 % |
+
+L'extraction `yt-dlp` et le téléchargement sont réseau : leur dispersion (1,7–3,9 s) domine le total froid (8,6–9,5 s), pas la conversion. Seul le réglage LAME est reproductible : sur un WAV de 246 s, `-q:a 5` encode en 0,68 s contre 1,40 s pour `-b:a 256k` (2× plus rapide, 8× plus petit sur un signal simple), et `-q:a 5` est exactement `yt-dlp --audio-quality 5`, donc la qualité MP3 rejointe est celle du serveur desktop.
+
+### Optimisations essayées puis écartées (mesurées)
+
+- **`defer` sur les 31 scripts de `index.html`** : le téléchargement devient bien parallèle, mais les médianes ne bougent pas (mixeur 429 ms contre 437 ms, `/api/health` 379 ms contre 381 ms) : le coût dominant est l'analyse/exécution des ~600 Ko de JS, pas les allers-retours loopback. Reverti.
+- **R8/minification** (`enableProguardInReleaseBuilds = true`) : APK 146,3 → 143,0 Mo, mais aucune amélioration de démarrage (123 → 118 ms `TotalTime`, mixeur 438 ms). Gain de taille seul, risque de réflexion (Chaquopy, NanoHTTPD) non justifié → reverti.
+- **Préchauffage Python au lancement** : `python init` coûte 101–144 ms mais ajoute ~38 Mo de PSS (126 → 164 Mo) pour la durée de vie du processus. Refusé.
+- **`MobileFolderStore.initialize()` par requête** : sortie immédiate une fois le dossier connu ; rendu paresseux sans effet mesurable, reverti.
+
+Piste restante, non implémentée : recouvrir téléchargement et conversion (ffmpeg alimenté en flux pendant que `yt-dlp` écrit), ce qui retirerait jusqu'à ~2,6 s du chemin froid sans changer la qualité.

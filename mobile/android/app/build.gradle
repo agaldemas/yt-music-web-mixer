@@ -65,6 +65,20 @@ react {
 def enableProguardInReleaseBuilds = false
 
 /**
+ * Release signing key, kept outside the repository.
+ *
+ * The four `YTWM_RELEASE_*` properties live in `~/.gradle/gradle.properties`
+ * (chmod 600) and point at `~/.ytwm-keys/ytwm-release.jks`. Without them the
+ * build still works for local experiments and falls back to the debug key, so
+ * a checked-out tree never contains a production secret.
+ */
+def releaseStoreFile = project.findProperty("YTWM_RELEASE_STORE_FILE")
+def releaseStorePassword = project.findProperty("YTWM_RELEASE_STORE_PASSWORD")
+def releaseKeyAlias = project.findProperty("YTWM_RELEASE_KEY_ALIAS")
+def releaseKeyPassword = project.findProperty("YTWM_RELEASE_KEY_PASSWORD")
+def hasReleaseKey = releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
+/**
  * The preferred build flavor of JavaScriptCore (JSC)
  *
  * For example, to use the international variant, you can use:
@@ -99,15 +113,23 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        if (hasReleaseKey) {
+            release {
+                storeFile file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            // The real key lives outside the repository; when it is absent the
+            // debug key keeps throwaway local builds installable.
+            signingConfig hasReleaseKey ? signingConfigs.release : signingConfigs.debug
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }

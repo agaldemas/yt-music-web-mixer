@@ -328,12 +328,20 @@ L'app web est autonome → communication RN↔WebView **minimale**. Prévoir un 
 
 ---
 
-## 13. Optimisations performance Android [ ]
+## 13. Optimisations performance Android [x]
 
+Mesures et décisions détaillées : `docs/mobile-architecture.md` §11 (protocole, médianes, changements écartés).
+
+- [x] **Encodage MP3 aligné sur le desktop** : `-q:a 5` (VBR) au lieu de `-b:a 256k` — 2× plus rapide à encoder, MP3 ~49 % plus petits, même qualité que `yt-dlp --audio-quality 5` du serveur web
+- [x] **Horodatage des étapes audio** : `AudioCache` logue `python init <ms>` et `cold <id> extract/download/convert` (niveau Debug) pour mesurer sans deviner
+- [x] **Préchauffage Python écarté** : 101–144 ms gagnés mais +38 Mo de PSS permanents (126 → 164 Mo)
+- [x] **R8 écarté** : −3,3 Mo d'APK, aucun gain de démarrage, risque de réflexion Chaquopy/NanoHTTPD
+- [x] **`defer` sur les 31 scripts écarté** : téléchargement parallèle réel mais médianes inchangées (le coût est le parse/exécution des ~600 Ko de JS)
+- [ ] **Recouvrir téléchargement et conversion** : alimenter ffmpeg en flux pendant que `yt-dlp` écrit — jusqu'à −2,6 s sur le premier son
 - [ ] **Double lecture YouTube** : la lecture simultanée de 2 vidéos YouTube en WebView peut être lourde sur mobile (RAM/CPU limité). Afficher le warning de l'app web (lourdeur double lecture) de façon visible
-- [ ] **Hardware acceleration** Android : `android:hardwareAccelerated="true"` (déjà par défaut)
-- [ ] **Texture rendering** : `renderToHardwareTextureAndroid={true}` sur la WebView
-- [ ] Vérifier que le scroll est fluide (pas de jank) pendant la lecture des 2 vidéos
+- [x] **Hardware acceleration** Android : `android:hardwareAccelerated="true"` (déjà par défaut)
+- [x] **Texture rendering** : `renderToHardwareTextureAndroid={true}` sur la WebView
+- [x] Vérifier que le scroll est fluide (pas de jank) pendant la lecture des 2 vidéos — 1,14 % d'images saccadées au défilement sur API 37
 - [ ] Si saccades : envisager de réduire la qualité vidéo (non contrôlable par l'API IFrame → indiquer à l'utilisateur de le faire manuellement dans le lecteur)
 - [ ] Tester sur un appareil modeste (ex: 4 Go RAM) pour évaluer la faisabilité
 
@@ -343,9 +351,9 @@ L'app web est autonome → communication RN↔WebView **minimale**. Prévoir un 
 
 ### 14.1 Android (APK / AAB)
 
-- [ ] Configurer `android/app/build.gradle` : `applicationId`, `versionCode`, `versionName`
-- [ ] Générer la keystore de release : `keytool -genkeypair -v -storetype PKCS12 -keystore android/app/release.keystore ...`
-- [ ] Configurer `signingConfigs` dans `build.gradle`
+- [x] Configurer `android/app/build.gradle` : `applicationId`, `versionCode`, `versionName`
+- [x] Générer la keystore de release : `~/.ytwm-keys/ytwm-release.jks` (hors dépôt), propriétés `YTWM_RELEASE_*` dans `~/.gradle/gradle.properties`
+- [x] Configurer `signingConfigs` dans `build.gradle` (repli sur la clé debug si les propriétés sont absentes)
 - [x] Build APK debug : `cd mobile && npx react-native run-android`
 - [~] Build AAB release : `cd android && ./gradlew bundleRelease`
 - [ ] Tester l'APK sur un appareil physique en mode portrait (émulateur API 37 seulement pour l'instant)
