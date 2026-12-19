@@ -2349,9 +2349,11 @@
       btn.addEventListener('click', function () {
         var info = state.videoInfo[deck];
         var isLocal = state.sourceKind[deck] === 'local' && !!state.localFiles[deck];
-        if (modalTitle) modalTitle.textContent = isLocal ? '♫ Ajouter à la playlist' : '📨 Envoyer la piste';
-        confirmBtn.textContent = isLocal ? 'Ajouter à la playlist' : 'Envoyer';
-        if (!isLocal && (!DM || !DM.isEnabled())) {
+        var isMobile = !!window.ReactNativeWebView;
+        var addToPlaylist = isLocal || isMobile;
+        if (modalTitle) modalTitle.textContent = addToPlaylist ? '♫ Ajouter à la playlist' : '📨 Envoyer la piste';
+        confirmBtn.textContent = addToPlaylist ? 'Ajouter à la playlist' : 'Envoyer';
+        if (!isLocal && !isMobile && (!DM || !DM.isEnabled())) {
           showDeckError(deck, 'Messagerie indisponible : serveur local requis.');
           return;
         }
@@ -2424,9 +2426,9 @@
       var cueEndAt = currentCueEnd();
       if (cueEndAt >= cueMax() || cueEndAt <= cueAt) cueEndAt = 0;
       if (state.sourceKind[deck] === 'local') {
-        var path = state.localQueuePaths[deck];
-        var file = state.localFiles[deck];
         var player = state.players[deck];
+        var path = state.localQueuePaths[deck] || (player && player.lastLocalPath) || '';
+        var file = state.localFiles[deck];
         var queue = window.QueuePanel;
         if (!path || !file || !queue || typeof queue.add !== 'function') {
           statusEl.textContent = 'Impossible d’ajouter ce fichier local : référence de playlist indisponible.';
@@ -2469,6 +2471,25 @@
       if (!track.id) {
         statusEl.textContent = 'Piste sans identifiant exploitable.';
         statusEl.hidden = false;
+        return;
+      }
+      if (window.ReactNativeWebView) {
+        var mobileQueueItem = queueItemFromMessage(info, track, cueAt, cueEndAt);
+        var mobileQueue = window.QueuePanel;
+        if (!mobileQueueItem || !mobileQueue || typeof mobileQueue.add !== 'function') {
+          statusEl.textContent = 'Ajout à la playlist impossible.';
+          statusEl.hidden = false;
+          return;
+        }
+        confirmBtn.disabled = true;
+        mobileQueue.add(mobileQueueItem).then(function () {
+          confirmBtn.disabled = false;
+          closeModal();
+        }).catch(function (err) {
+          confirmBtn.disabled = false;
+          statusEl.textContent = (err && err.message) ? err.message : 'Ajout à la playlist impossible.';
+          statusEl.hidden = false;
+        });
         return;
       }
       confirmBtn.disabled = true;

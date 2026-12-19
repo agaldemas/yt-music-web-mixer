@@ -625,6 +625,44 @@ async function waitFor(predicate, label) {
     'playlist locale exportable même si le serveur est indisponible');
   win.QueuePanel.close();
 
+  // Seed exclusions from the previous list; a fresh folder creation must not inherit them.
+  win.QueuePanel.open();
+  await tick();
+  win.document.querySelectorAll('.queue-include').forEach((box) => { if (box.checked) box.click(); });
+  await waitFor(() => win.QueuePanel.items().length === 2
+    && win.QueuePanel.items().every((item) => item.included === false),
+    'la file précédente contient des pistes décochées avant le nouveau scan');
+  win.QueuePanel.close();
+
+  // The Android embedded server intentionally has no queue persistence route.
+  // A SAF playlist remains usable in the WebView and still updates playlist.json.
+  win.LocalAPI = { available: () => true, fetch: win.fetch };
+  win.ReactNativeWebView = { postMessage() {} };
+  const mobilePosts = calls.post.length;
+  const mobileClears = calls.clear || 0;
+  const mobileWrites = folderState.playlistWrites.length;
+  const mobileAlerts = folderState.alerts.length;
+  win.document.getElementById('queue-folder-json').click();
+  await waitFor(() => folderState.playlistWrites.length === mobileWrites + 1
+    && folderState.alerts.length === mobileAlerts + 1,
+    'playlist mobile conservée localement sans route de file serveur');
+  ok(win.QueuePanel.count() === 2 && folderState.playlistWrites[mobileWrites].items.length === 2,
+    'le mode mobile garde les pistes SAF et met à jour playlist.json');
+  ok(win.QueuePanel.items().every((item) => item.included === true)
+    && folderState.playlistWrites[mobileWrites].items.every((item) => item.included === true),
+    'la création mobile recoche toutes les pistes dans la file et playlist.json');
+  win.QueuePanel.open();
+  await tick();
+  ok([...win.document.querySelectorAll('.queue-include')].length === 2
+    && [...win.document.querySelectorAll('.queue-include')].every((box) => box.checked),
+    'toutes les cases sont visibles cochées après le scan SAF');
+  win.QueuePanel.close();
+  ok(calls.post.length === mobilePosts && (calls.clear || 0) === mobileClears
+    && folderState.alerts[mobileAlerts] === 'playlist.folderTracksReplaced',
+    'le mode mobile ne signale plus à tort un échec de synchronisation de file');
+  delete win.ReactNativeWebView;
+  win.QueuePanel.close();
+
   dom.window.close();
 
   // --- Aucun verrou : un nouveau clic remplace la piste en cours ----------
@@ -991,6 +1029,62 @@ async function waitFor(predicate, label) {
     await tick();
     await tick();
     infoDom.dom.window.close();
+  }
+
+  // Android's embedded queue API is a stub: adding a deck track must stay in
+  // WebView state rather than calling /api/queue and surfacing 501.
+  {
+    const mobileQueue = makeDom();
+    const mWin = mobileQueue.win;
+    const requests = [];
+    mWin.ReactNativeWebView = { postMessage() {} };
+    mWin.LocalAPI = {
+      available: () => true,
+      fetch: (url, options) => {
+        requests.push({ url: String(url), method: (options && options.method) || 'GET' });
+        return Promise.resolve({ ok: false, status: 501, json: () => Promise.resolve({ error: 'not_implemented' }) });
+      },
+    };
+    mWin.PlaylistMix = { init() {}, status: () => ({ running: false }) };
+    mWin.QueuePanel.init();
+    await tick();
+    const added = await mWin.QueuePanel.add(makeEntry(0, {
+      id: 'MOBILETRK01', title: 'Mobile deck track', cueAt: 26, cueEndAt: 90, included: false,
+    }));
+    ok(added && mWin.QueuePanel.items().length === 1
+      && mWin.QueuePanel.items()[0].id === 'MOBILETRK01',
+      'ajout depuis un deck reste dans la playlist locale Android');
+    const mobileQueueKey = 'ytwm.mobileQueue.v1';
+    const firstSave = mWin.localStorage.getItem(mobileQueueKey);
+    ok(!!firstSave && JSON.parse(firstSave).items[0].id === 'MOBILETRK01',
+      'les ajouts mobiles sont écrits dans localStorage');
+    const folderEntries = Array.from({ length: 1586 }, (_, index) => ({
+      id: 'Q' + String(index).padStart(10, '0'), src: 'yt', title: 'Folder track ' + index,
+    }));
+    await mWin.QueuePanel.importJson(JSON.stringify({ items: folderEntries }));
+    const savedQueue = mWin.localStorage.getItem(mobileQueueKey);
+    ok(savedQueue && JSON.parse(savedQueue).items.length === 1587,
+      'la playlist mobile de 1586 pistes et son ajout de deck sont persistés ensemble');
+
+    const restarted = makeDom();
+    const rWin = restarted.win;
+    rWin.ReactNativeWebView = { postMessage() {} };
+    rWin.localStorage.setItem(mobileQueueKey, savedQueue || '');
+    rWin.LocalAPI = mWin.LocalAPI;
+    rWin.PlaylistMix = { init() {}, status: () => ({ running: false }) };
+    rWin.QueuePanel.init();
+    await tick();
+    ok(rWin.QueuePanel.items().length === 1587
+      && rWin.QueuePanel.items()[0].id === 'MOBILETRK01'
+      && rWin.QueuePanel.items()[0].cueAt === 26
+      && rWin.QueuePanel.items()[0].included === false
+      && rWin.QueuePanel.items()[1586].id === 'Q0000001585',
+      'la playlist complète et ses cues sont restaurés après redémarrage de la WebView');
+    await rWin.QueuePanel.clearAll();
+    ok(rWin.localStorage.getItem(mobileQueueKey) === null, 'Vider supprime aussi la playlist persistée');
+    restarted.dom.window.close();
+    ok(requests.length === 0, 'la playlist mobile n’appelle pas les routes queue non implémentées');
+    mobileQueue.dom.window.close();
   }
 
   if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }

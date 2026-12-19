@@ -375,8 +375,12 @@
     return Promise.resolve(localFile)
       .then(function (file) {
         if (file) {
-          // loadLocalFile démarre la lecture : on recale en pause au cue.
-          return Promise.resolve(app().loadLocalFile(deck, file)).then(function () {
+          // Android SAF resolves local entries to a same-origin streaming URL;
+          // keep its filename identity so the mix interruption guard can match it.
+          var loadLocal = typeof file === 'string' && typeof app().loadLocalUrl === 'function'
+            ? app().loadLocalUrl(deck, file, baseName)
+            : app().loadLocalFile(deck, file);
+          return Promise.resolve(loadLocal).then(function () {
             if (typeof p.pauseVideo === 'function') p.pauseVideo();
             if (cueAt > 0 && typeof p.seekTo === 'function') p.seekTo(cueAt);
             return true;

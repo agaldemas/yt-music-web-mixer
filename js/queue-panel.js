@@ -12,6 +12,7 @@
   'use strict';
 
   var POLL_MS = 3000;
+  var MOBILE_QUEUE_STORAGE_KEY = 'ytwm.mobileQueue.v1';
   var state = {
     items: [],
     count: 0,
@@ -189,7 +190,27 @@
     if (state.open && signatureOf(items) !== state.signature) render();
   }
 
-  // Playlist créée depuis un dossier : construite localement avant synchronisation serveur.
+  function persistMobileQueue() {
+    if (!window.ReactNativeWebView) return true;
+    try {
+      var storage = window.localStorage;
+      if (!state.items.length) {
+        storage.removeItem(MOBILE_QUEUE_STORAGE_KEY);
+        return true;
+      }
+      storage.setItem(MOBILE_QUEUE_STORAGE_KEY, JSON.stringify(buildDoc(state.items)));
+      return true;
+    } catch (_) { return false; }
+  }
+
+  function restoreMobileQueue() {
+    try {
+      var saved = window.localStorage.getItem(MOBILE_QUEUE_STORAGE_KEY);
+      return saved ? parseImportItems(saved) : null;
+    } catch (_) { return null; }
+  }
+
+  // Playlist créée depuis un dossier ou modifiée dans l'app Android.
   function setLocalItems(items, append) {
     var source = append ? state.items.concat(items || []) : (items || []);
     state.ephemeral = true;
@@ -205,6 +226,7 @@
     state.totals = { durationSec: state.items.reduce(function (sum, item) {
       return sum + (Number(item.duration) || 0);
     }, 0) };
+    persistMobileQueue();
     notify();
     if (state.open) render();
     return { ok: true, count: state.count };
@@ -785,7 +807,10 @@
     paintIncluded(position, next);
     renderMixUi();
     syncIncludeVisible();
-    if (state.ephemeral || !available()) return Promise.resolve(true);
+    if (state.ephemeral || !available()) {
+      if (state.ephemeral) persistMobileQueue();
+      return Promise.resolve(true);
+    }
     return api().fetch('/api/queue/' + encodeURIComponent(Number(item.index)), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -836,7 +861,10 @@
     item.cueEndAt = next.cueEndAt;
     item.cueFit = next.cueFit;
     paintCue(position);
-    if (state.ephemeral || !available()) return Promise.resolve(true);
+    if (state.ephemeral || !available()) {
+      if (state.ephemeral) persistMobileQueue();
+      return Promise.resolve(true);
+    }
     return api().fetch('/api/queue/' + encodeURIComponent(Number(item.index)), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -874,6 +902,7 @@
     });
     renderMixUi();
     if (state.ephemeral || !available()) {
+      if (state.ephemeral) persistMobileQueue();
       syncIncludeVisible();
       return Promise.resolve(true);
     }
@@ -1115,6 +1144,11 @@
   }
 
   function persistFolderItems(items, allowDuplicates) {
+    // The Android shell intentionally has no persisted /api/queue store. Keep
+    // SAF-built entries in the WebView state and only write playlist.json there.
+    if (window.ReactNativeWebView) {
+      return Promise.resolve({ ok: true, count: items.length, localOnly: true });
+    }
     if (!available()) return Promise.resolve(null);
     var batches;
     try { batches = chunkItems(items); } catch (_) { return Promise.resolve(null); }
@@ -1146,6 +1180,11 @@
   }
 
   function commitFolderItems(items, successKey, allowDuplicates, FL) {
+    // A new folder scan starts a fresh playlist; previous exclusions must not
+    // leak into it through any caller or persisted mobile snapshot.
+    items = (items || []).map(function (item) {
+      return Object.assign({}, item, { included: true });
+    });
     setLocalItems(items);
     var folderWrite = FL && typeof FL.writePlaylist === 'function'
       ? Promise.resolve().then(function () { return FL.writePlaylist(JSON.stringify(serialize(), null, 2)); })
@@ -1331,6 +1370,9 @@
   function isOpen() { return state.open; }
 
   function init(options) {
+    // The Android shell intentionally has no persistent /api/queue backend;
+    // keep its playlist in this WebView so deck adds and folder mixes work.
+    if (window.ReactNativeWebView) state.ephemeral = true;
     els.root = document.getElementById('queue-modal');
     els.body = document.getElementById('queue-body');
     els.totals = document.getElementById('queue-totals');
@@ -1348,6 +1390,10 @@
     els.infoSubtitle = document.getElementById('queue-info-subtitle');
     state.listeners = [].concat((options && options.onCountChange) || []);
     state.onPlayItem = options && typeof options.onPlayItem === 'function' ? options.onPlayItem : null;
+    if (window.ReactNativeWebView) {
+      var restoredItems = restoreMobileQueue();
+      if (restoredItems) setLocalItems(restoredItems);
+    }
 
     // Mix automatique : le module ne touche pas au DOM, il publie un statut.
     if (window.PlaylistMix && typeof window.PlaylistMix.init === 'function') {

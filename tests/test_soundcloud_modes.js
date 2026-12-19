@@ -191,5 +191,54 @@ function setup(hasBackend, scPreviewBatch = 0) {
     assert.equal(queued.cueAt, 12, 'cue de départ conservé');
     assert.equal(queued.cueEndAt, 90, 'cue de fin conservé');
   } finally { lq.close(); }
-  console.log('Modes : clavier, délai de recherche, mix YT/SC, sélection explicite, fichier local et Piped vérifiés.');
+
+  const mobileAdd = setup(true);
+  const ma = mobileAdd.w;
+  const mobileAdds = [];
+  let mobileMessageSends = 0;
+  ma.ReactNativeWebView = { postMessage() {} };
+  ma.DeckMessages = {
+    start: () => {},
+    head: () => null,
+    pending: () => 0,
+    isEnabled: () => true,
+    claim: async () => ({ next: null }),
+    send: () => { mobileMessageSends++; return Promise.reject(new Error('HTTP 501 not_implemented')); },
+  };
+  ma.QueuePanel = { init() {}, add: async item => { mobileAdds.push(item); return { ok: true }; } };
+  try {
+    ma.state.resolvedMode = 'piped';
+    ma.state.sourceKind.A = 'youtube';
+    ma.state.videoIds.A = ytA;
+    ma.state.videoInfo.A = { provider: 'youtube', id: ytA, title: 'Deck track', url: 'https://youtu.be/' + ytA };
+    await tick();
+    ma.state.players.A.getDuration = () => 213;
+    ma.state.players.A.getCurrentTime = () => 40;
+    ma.document.querySelector('.deck-msg-send[data-deck=A]').click();
+    assert.equal(ma.document.getElementById('msg-send-title').textContent, '♫ Ajouter à la playlist',
+      'sur mobile, le modal du deck indique un ajout local, pas un envoi inter-fenêtres');
+    ma.document.getElementById('msg-cue-slider').value = '12';
+    ma.document.getElementById('msg-cue-end').value = '90';
+    ma.document.getElementById('msg-send-confirm').click();
+    await tick(); await tick();
+    assert.equal(mobileMessageSends, 0, 'l’ajout mobile ne dépend pas de /api/msg/send');
+    assert.equal(mobileAdds.length, 1, 'la piste du deck est ajoutée directement à QueuePanel');
+    assert.equal(mobileAdds[0].src, 'yt');
+    assert.equal(mobileAdds[0].id, ytA);
+    assert.equal(mobileAdds[0].cueAt, 12);
+    assert.equal(mobileAdds[0].cueEndAt, 90);
+
+    ma.state.sourceKind.A = 'local';
+    ma.state.videoIds.A = '';
+    ma.state.localFiles.A = '/api/mobile-folder/file?path=Album%2FTrack.mp3';
+    ma.state.localQueuePaths.A = '';
+    ma.state.players.A.lastLocalPath = 'Album/Track.mp3';
+    ma.state.players.A.lastLocalTitle = 'SAF Track';
+    ma.document.querySelector('.deck-msg-send[data-deck=A]').click();
+    ma.document.getElementById('msg-send-confirm').click();
+    await tick(); await tick();
+    assert.equal(mobileAdds[1].src, 'local', 'un fichier SAF du deck est ajouté comme entrée locale');
+    assert.equal(mobileAdds[1].path, 'Album/Track.mp3', 'le chemin SAF du lecteur est conservé pour la playlist');
+  } finally { ma.close(); }
+  console.log('Modes : clavier, délai de recherche, mix YT/SC, sélection explicite, fichier local, playlist mobile et Piped vérifiés.');
 })().catch(err => { console.error(err); process.exitCode = 1; });

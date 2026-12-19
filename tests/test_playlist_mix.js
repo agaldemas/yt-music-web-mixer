@@ -53,7 +53,7 @@ function setup(order) {
   };
   const players = { A: makePlayer(), B: makePlayer() };
   const durations = {};
-  const calls = { ramp: [], crossfade: [], applied: 0, cue: [], local: [], paused: [], setCues: [], measure: [] };
+  const calls = { ramp: [], crossfade: [], applied: 0, cue: [], local: [], localUrl: [], paused: [], setCues: [], measure: [] };
 
   win.state = {
     players: players,
@@ -110,6 +110,17 @@ function setup(order) {
       p.dur = 120;
       return Promise.resolve(true);
     },
+    loadLocalUrl(deck, url, name) {
+      calls.localUrl.push({ deck, url, name });
+      win.state.sourceKind[deck] = 'local';
+      win.state.videoIds[deck] = '';
+      win.state.localFiles[deck] = { name };
+      const p = players[deck];
+      p.status = 1;
+      p.cur = 0;
+      p.dur = 120;
+      return Promise.resolve(true);
+    },
   };
 
   win.AudioEngine = {
@@ -123,7 +134,9 @@ function setup(order) {
   };
   win.FolderLibrary = {
     hasFolder: () => !!setup.folder,
-    resolve: (p) => Promise.resolve(setup.folder ? { name: String(p).split('/').pop(), size: 10 } : null),
+    resolve: (p) => Promise.resolve(!setup.folder ? null : setup.folderUrl
+      ? '/api/mobile-folder/file?path=' + encodeURIComponent(p)
+      : { name: String(p).split('/').pop(), size: 10 }),
   };
   win.window = win;
   // Les délais du fondu sont écrasés : 1 s devient ~5 ms dans les tests.
@@ -301,6 +314,29 @@ function ytEntry(id, extra) {
     t.Mix.tick();
     ok(t.Mix.isRunning() === true, 'le mix continue avec un fichier local');
     setup.folder = false;
+  }
+
+  // --- MP3 servis par SAF (URL) : le mix conserve l'identité de piste --------
+  {
+    const order = Array.from({ length: 1586 }, (_, index) => {
+      const name = 'Track-' + String(index).padStart(4, '0') + '.mp3';
+      return { id: name, src: 'local', path: name, title: name, duration: 0, cueAt: 0, cueEndAt: 0 };
+    });
+    setup.folder = true;
+    setup.folderUrl = true;
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    const started = await t.Mix.start();
+    ok(started && started.running && started.total === 1586,
+      'playlist SAF de 1586 pistes s’arme au lieu d’être arrêtée immédiatement');
+    ok(t.calls.localUrl[0] && t.calls.localUrl[0].url === '/api/mobile-folder/file?path=Track-0000.mp3',
+      'un chemin URL SAF passe au chargement local en streaming');
+    t.Mix.tick();
+    ok(t.Mix.isRunning() && t.Mix.status().index === 0,
+      'le tick reconnaît la piste SAF chargée et garde le mix armé');
+    t.Mix.stop();
+    setup.folder = false;
+    setup.folderUrl = false;
   }
 
   // --- Snapshot : la playlist peut changer sans casser le mix -----------
