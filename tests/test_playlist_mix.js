@@ -100,7 +100,7 @@ function setup(order) {
       return Promise.resolve(true);
     },
     loadLocalFile(deck, file) {
-      calls.local.push({ deck, name: file.name });
+      calls.local.push({ deck, name: file && file.name });
       win.state.sourceKind[deck] = 'local';
       win.state.videoIds[deck] = '';
       win.state.localFiles[deck] = file;

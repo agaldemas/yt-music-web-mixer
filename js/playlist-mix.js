@@ -50,6 +50,9 @@
     written: Object.create(null),
     retrying: false,
     lastRetryAt: 0,
+    // Lecture forcée en cours (§28.14) : le mix reste armé mais le tick est
+    // suspendu le temps que le morceau demandé soit chargé puis adopté.
+    manual: false,
     timer: null,
     gen: 0,
     hint: '',
