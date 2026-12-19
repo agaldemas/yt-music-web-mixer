@@ -167,12 +167,19 @@ body.mode-soundcloud .player-placeholder { position: absolute; pointer-events: n
   display: flex;
   flex-direction: column;
 }
+/* L'en-tête (titre + ✕) reste collé en haut : seul le contenu défile.
+   Un long bloc de métadonnées ne doit jamais emporter le bouton de fermeture. */
 .modal-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 14px 18px;
   border-bottom: 1px solid #232733;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #15181f;
+  flex: 0 0 auto;
 }
 .modal-header h2 { margin: 0; font-size: 1.05rem; font-weight: 600; }
 .modal-close {
