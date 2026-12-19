@@ -47,16 +47,22 @@ function dirHandle(name, children) {
       handle.listCalls += 1;
       for (const key of Object.keys(children)) yield [key, children[key]];
     },
+    // L'API réelle n'accepte QU'UN nom par appel : un nom contenant « / » est
+    // refusé (c'est ce qui cassait la résolution d'un fichier en sous-dossier
+    // alors qu'un mock permissif la laissait passer). Les chemins se parcourent
+    // donc segment par segment via getDirectoryHandle.
     getFileHandle: function (file) {
-      const parts = String(file).split('/');
-      let node = handle;
-      for (let i = 0; i < parts.length - 1; i += 1) {
-        const next = node.children && node.children[parts[i]];
-        if (!next) return Promise.reject(Object.assign(new Error('introuvable'), { name: 'NotFoundError' }));
-        node = next;
+      const target = handle.children && handle.children[String(file)];
+      if (!target || target.kind !== 'file') {
+        return Promise.reject(Object.assign(new Error('introuvable'), { name: 'NotFoundError' }));
       }
-      const target = node.children && node.children[parts[parts.length - 1]];
-      if (!target) return Promise.reject(Object.assign(new Error('introuvable'), { name: 'NotFoundError' }));
+      return Promise.resolve(target);
+    },
+    getDirectoryHandle: function (dir) {
+      const target = handle.children && handle.children[String(dir)];
+      if (!target || target.kind !== 'directory') {
+        return Promise.reject(Object.assign(new Error('introuvable'), { name: 'NotFoundError' }));
+      }
       return Promise.resolve(target);
     },
     children: children,
@@ -144,7 +150,7 @@ function fakeIndexedDb(store) {
 
 function loadLibrary(win) {
   const code = fs.readFileSync(path.join(ROOT, 'js/folder-library.js'), 'utf8');
-  const sandbox = { window: win, document: win.document, console: console, Map: Map, Promise: Promise, Array: Array, String: String };
+  const sandbox = { window: win, document: win.document, console: console, Map: Map, Promise: Promise, Array: Array, String: String, fetch: win.fetch };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox);
   return win.FolderLibrary;
@@ -183,17 +189,31 @@ function loadLibrary(win) {
 
   const rows = await FL.scan();
   ok(root.listCalls === 1 && sub.listCalls === 1, 'chaque répertoire listé une fois par scan');
-  ok(rows.length === 3, 'trois morceaux audio trouvés');
-  ok(rows.map((r) => r.path).join('|') === '02 - Intro.mp3|10 - Outro.mp3|Sub/02 - Fade.mp3',
-    'chemins relatifs triés naturellement');
+  ok(rows.length === 4, 'tous les morceaux audio trouvés, y compris le fichier masqué');
+  ok(rows.filter((r) => !r.path.startsWith('.')).map((r) => r.path).join('|') === '02 - Intro.mp3|10 - Outro.mp3|Sub/02 - Fade.mp3',
+    'chemins relatifs normaux triés naturellement');
   ok(rows.every((r) => r.size === 0 && r.file === null), 'scan handle ne lit aucun fichier');
-  ok(!rows.some((r) => /playlist\.json|notes\.txt|cover\.jpg|\.hidden/.test(r.path)),
-    'playlist.json, fichiers non audio et cachés ignorés');
+  ok(rows.some((r) => r.path === '.hidden.mp3')
+    && !rows.some((r) => ['playlist.json', 'notes.txt', 'cover.jpg'].includes(r.path)),
+    'playlist.json et fichiers non audio ignorés, audio caché inclus');
 
   const rowsAgain = await FL.scan();
   ok(rowsAgain.map((r) => r.path).join('|') === rows.map((r) => r.path).join('|'),
     'même dossier rescanné sans perdre les entrées');
   ok(root.listCalls === 2 && sub.listCalls === 2, 'chaque répertoire relisté exactement une fois');
+
+  // The existing playlist.json is overwritten with the fresh folder listing.
+  let playlistBlob = null;
+  root.children['playlist.json'].createWritable = function () {
+    return Promise.resolve({
+      write: function (blob) { playlistBlob = blob; return Promise.resolve(); },
+      close: function () { return Promise.resolve(); },
+    });
+  };
+  win.Blob = Blob;
+  const rebuiltPlaylist = JSON.stringify({ format: 'ytwm-playlist', items: rows.map((row) => row.path) });
+  ok(await FL.writePlaylist(rebuiltPlaylist), 'playlist.json existant peut être remplacé');
+  ok(await playlistBlob.text() === rebuiltPlaylist, 'le nouveau JSON contient le scan du dossier');
 
   // --- Résolution d'un chemin -------------------------------------------
   const file = await FL.resolve('Sub/02 - Fade.mp3');
@@ -287,6 +307,128 @@ function loadLibrary(win) {
     'dossier sans audio refusé');
   ok(FL2.folderLabel() === 'Album' && (await FL2.scan()).length === 2,
     'sélection sans audio ne remplace pas le dossier utilisable');
+
+  // --- Tous les niveaux de sous-dossiers sont parcourus -------------------
+  {
+    const d6 = dirHandle('L6', { 'n6.mp3': fileHandle('n6.mp3', 6) });
+    const d5 = dirHandle('L5', { 'n5.mp3': fileHandle('n5.mp3', 5), L6: d6 });
+    const d4 = dirHandle('L4', { 'n4.mp3': fileHandle('n4.mp3', 4), L5: d5 });
+    const d3 = dirHandle('L3', { 'n3.mp3': fileHandle('n3.mp3', 3), L4: d4 });
+    const d2 = dirHandle('L2', { 'n2.mp3': fileHandle('n2.mp3', 2), L3: d3 });
+    const d1 = dirHandle('L1', { 'n1.mp3': fileHandle('n1.mp3', 1), L2: d2 });
+    const deepRoot = dirHandle('Deep', { 'n0.mp3': fileHandle('n0.mp3', 0), L1: d1 });
+
+    const deepWin = makeWindow();
+    const deepStore = { current: null };
+    deepWin.indexedDB = fakeIndexedDb(deepStore);
+    const FLDeep = loadLibrary(deepWin);
+    let directoryPickerCalls = 0;
+    deepWin.showDirectoryPicker = function () {
+      directoryPickerCalls++;
+      return Promise.resolve(deepRoot);
+    };
+    await FLDeep.pick();
+    await FLDeep.pick();
+    ok(directoryPickerCalls === 2, 'le picker web s’ouvre à chaque nouvel appel même avec un handle');
+    const deepPaths = (await FLDeep.scan()).map((r) => r.path);
+    ok(deepPaths.length === 7 && deepPaths.includes('L1/L2/L3/L4/L5/L6/n6.mp3'),
+      'tous les fichiers des sous-dossiers profonds sont inclus (' + deepPaths.length + ')');
+    ok(d6.listCalls === 1, 'le sixième niveau est également parcouru');
+    ok((await FLDeep.resolve('L1/L2/L3/L4/L5/L6/n6.mp3')).name === 'n6.mp3',
+      'un fichier profondément imbriqué est résolvable');
+
+    // Le repli webkitdirectory conserve aussi les chemins à grande profondeur.
+    const deepFallback = makeWindow([
+      { name: 'a.mp3', webkitRelativePath: 'Root/a.mp3', size: 1, type: 'audio/mpeg' },
+      { name: 'g.mp3', webkitRelativePath: 'Root/1/2/3/4/5/6/g.mp3', size: 1, type: 'audio/mpeg' },
+    ]);
+    const FLFallbackDeep = loadLibrary(deepFallback);
+    await FLFallbackDeep.pick();
+    const fallbackDeepPaths = (await FLFallbackDeep.scan()).map((r) => r.path);
+    ok(fallbackDeepPaths.includes('1/2/3/4/5/6/g.mp3'),
+      'le repli dossier conserve les pistes au-delà de quatre sous-dossiers');
+  }
+
+  // No arbitrary count cap: include every audio file found.
+  const manyChildren = Object.fromEntries(Array.from({ length: 2005 }, (_, index) => {
+    const name = 'Track-' + String(index).padStart(4, '0') + '.mp3';
+    return [name, fileHandle(name, 1)];
+  }));
+  const manyRoot = dirHandle('Many', manyChildren);
+  const manyWin = makeWindow();
+  const FLMany = loadLibrary(manyWin);
+  manyWin.showDirectoryPicker = function () { return Promise.resolve(manyRoot); };
+  await FLMany.pick();
+  ok((await FLMany.scan()).length === 2005, 'tous les fichiers audio sont inclus sans plafond de 2000');
+
+  // SAF must win over any WebView-exposed browser directory API.
+  const hybridWin = makeWindow();
+  let nativePickerCalls = 0;
+  let webPickerCalls = 0;
+  hybridWin.ReactNativeWebView = { postMessage: function () { nativePickerCalls++; } };
+  hybridWin.showDirectoryPicker = function () {
+    webPickerCalls++;
+    return Promise.resolve(dirHandle('WebChooser', { 'wrong.mp3': fileHandle('wrong.mp3', 1) }));
+  };
+  hybridWin.fetch = function () {
+    return Promise.resolve({ ok: true, json: function () {
+      return Promise.resolve({ configured: true, name: 'NativeChooser', files: [] });
+    } });
+  };
+  const FLHybrid = loadLibrary(hybridWin);
+  const hybridPick = FLHybrid.pick();
+  ok(nativePickerCalls === 1 && webPickerCalls === 0,
+    'React Native always opens SAF instead of a WebView file/directory picker');
+  await FLHybrid.acceptMobileFolder(true);
+  ok((await hybridPick).native, 'native folder chooser response adopted in hybrid WebView');
+
+  // --- Picker de dossier SAF Android via le shell React Native --------------
+  const mobileWin = makeWindow();
+  let postedMessage = '';
+  let nativePickRequests = 0;
+  mobileWin.ReactNativeWebView = { postMessage: function (value) {
+    postedMessage = value;
+    nativePickRequests++;
+  } };
+  let nativeRows = [{ path: 'CD1/01 - Intro.mp3', name: '01 - Intro.mp3', size: 1234 }];
+  const mobileFetches = [];
+  mobileWin.fetch = function (url, options) {
+    mobileFetches.push({ url, options });
+    return Promise.resolve({ ok: true, json: function () {
+      return Promise.resolve({
+        configured: true,
+        name: 'Audio',
+        files: nativeRows,
+      });
+    } });
+  };
+  const FLMobile = loadLibrary(mobileWin);
+  const mobilePick = FLMobile.pick();
+  ok(JSON.parse(postedMessage).type === 'pick-folder', 'Android demande le sélecteur natif de dossier');
+  await FLMobile.acceptMobileFolder(true);
+  const mobileResult = await mobilePick;
+  ok(mobileResult && mobileResult.native && mobileResult.name === 'Audio', 'sélection SAF adoptée');
+  ok(FLMobile.hasDirectory(), 'dossier SAF reste associé après le premier choix');
+  ok((await FLMobile.scan()).length === 1 && mobileFetches[1].url === '/api/mobile-folder?refresh=1',
+    'le scan Android relit le dossier, pas la liste mise en cache');
+  nativeRows = nativeRows.concat([{ path: 'CD1/02.mp3', name: '02.mp3', size: 99 }]);
+  const refreshedRows = await FLMobile.scan();
+  ok(refreshedRows.length === 2 && refreshedRows.some((row) => row.path === 'CD1/02.mp3'),
+    'les nouveaux morceaux apparus dans le dossier entrent au prochain scan');
+  const secondMobilePick = FLMobile.pick();
+  ok(nativePickRequests === 2 && JSON.parse(postedMessage).type === 'pick-folder',
+    'un second appel rouvre le sélecteur SAF même avec un dossier déjà associé');
+  await FLMobile.acceptMobileFolder(true);
+  ok((await secondMobilePick).native, 'le second choix SAF est correctement adopté');
+  ok((await FLMobile.readPlaylist()) === null, 'playlist.json ne remplace jamais le scan Android');
+  ok((await FLMobile.resolve('CD1/01 - Intro.mp3')) === '/api/mobile-folder/file?path=CD1%2F01%20-%20Intro.mp3',
+    'fichier SAF résolu par l’URL de streaming locale');
+  const savedNativePlaylist = JSON.stringify({ format: 'ytwm-playlist', version: 2, items: refreshedRows });
+  ok(await FLMobile.writePlaylist(savedNativePlaylist)
+    && mobileFetches[mobileFetches.length - 1].url === '/api/mobile-folder/playlist'
+    && mobileFetches[mobileFetches.length - 1].options.method === 'POST'
+    && JSON.parse(mobileFetches[mobileFetches.length - 1].options.body).text === savedNativePlaylist,
+    'playlist reconstruite écrite dans le dossier SAF');
 
   if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }
   console.log('Dossier local : toutes les assertions passent.');

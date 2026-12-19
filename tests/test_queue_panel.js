@@ -442,17 +442,21 @@ async function waitFor(predicate, label) {
   ok((calls.clear || 0) === serverClearsBefore + 1, 'clearAll serveur envoie DELETE');
   ok(serverCountBefore > 0 && entries.length === 0, 'playlist serveur vidée');
 
-  // --- Create playlist : préfère playlist.json, sinon scanne tout le dossier ---
-  const folderState = { picks: 0, scans: 0, metadataReads: 0, alerts: [] };
+  // --- Create playlist : reprompt à chaque clic puis reconstruit depuis le dossier ---
+  const folderState = { picks: 0, scans: 0, metadataReads: 0, playlistReads: 0, playlistWrites: [], alerts: [] };
   const fakeAudioFile = (name) => ({ name, slice() { folderState.metadataReads++; throw new Error('unexpected tag read'); } });
   const folderLib = {
     hasDirectory: () => true,
     folderLabel: () => 'Set',
     pick: () => { folderState.picks += 1; return Promise.resolve({ name: 'Set' }); },
-    readPlaylist: () => Promise.resolve(JSON.stringify({
-      format: 'ytwm-playlist', version: 2,
-      items: [{ id: 'Saved/01.mp3', src: 'local', path: 'Saved/01.mp3', title: 'Saved playlist entry' }],
-    })),
+    readPlaylist: () => {
+      folderState.playlistReads += 1;
+      return Promise.resolve(JSON.stringify({
+        format: 'ytwm-playlist', version: 2,
+        items: [{ id: 'Saved/01.mp3', src: 'local', path: 'Saved/01.mp3', title: 'Stale playlist entry' }],
+      }));
+    },
+    writePlaylist: (text) => { folderState.playlistWrites.push(JSON.parse(text)); return Promise.resolve(true); },
     scan: () => {
       folderState.scans += 1;
       return Promise.resolve([
@@ -464,41 +468,45 @@ async function waitFor(predicate, label) {
   win.FolderLibrary = folderLib;
   win.alert = (message) => folderState.alerts.push(message);
   const folderPosts = calls.post.length;
-  const clearsBeforeJson = calls.clear || 0;
-  win.QueuePanel.open();
-  win.document.getElementById('queue-folder-json').click();
-  await waitFor(() => calls.post.length === folderPosts + 1, 'playlist.json chargée localement puis synchronisée');
-  const savedFolderItems = win.QueuePanel.items();
-  const savedFolderPost = calls.post[calls.post.length - 1];
-  ok(savedFolderItems[0].path === 'Saved/01.mp3' && savedFolderPost.body.items[0].path === 'Saved/01.mp3',
-    'les entrées du playlist.json remplacent la playlist');
-  ok((calls.clear || 0) === clearsBeforeJson + 1 && entries.length === 1 && entries[0].path === 'Saved/01.mp3',
-    'playlist serveur remplacée après chargement local du JSON');
-  ok(calls.itemsAtClear[calls.itemsAtClear.length - 1][0] === 'Saved/01.mp3',
-    'DELETE serveur envoyé seulement après construction locale');
-  ok(folderState.picks === 0 && folderState.scans === 0, 'dossier déjà sélectionné réutilisé, scan évité si JSON présent');
-  ok(folderState.alerts[0] === 'playlist.folderJsonLoaded', 'chargement de playlist.json indiqué à l’utilisateur');
-
-  folderLib.readPlaylist = () => Promise.resolve(null);
-  const scanPosts = calls.post.length;
   const clearsBeforeScan = calls.clear || 0;
-  win.document.getElementById('queue-folder-json').click();
-  await waitFor(() => calls.post.length === scanPosts + 1, 'morceaux scannés localement puis synchronisés');
+  win.QueuePanel.open();
+  const createFolderButton = win.document.getElementById('queue-folder-json');
+  createFolderButton.click();
+  ok(createFolderButton.disabled && createFolderButton.getAttribute('aria-busy') === 'true',
+    'bouton protégé contre un double lancement pendant le scan');
+  await waitFor(() => calls.post.length === folderPosts + 1
+    && folderState.playlistWrites.length === 1 && !createFolderButton.disabled,
+    'dossier scanné, playlist.json réécrit puis synchronisé');
+  ok(!createFolderButton.disabled && !createFolderButton.hasAttribute('aria-busy'),
+    'bouton réactivé pour la demande suivante');
   const scannedFolderItems = win.QueuePanel.items();
-  ok(scannedFolderItems.length === 2 && scannedFolderItems.every((item) => item.src === 'local'),
-    'tous les MP3 scannés remplacent la playlist');
-  ok((calls.clear || 0) === clearsBeforeScan + 1 && entries.length === 2 && entries.every((item) => item.src === 'local'),
-    'playlist serveur remplacée après le scan local');
+  const scannedFolderPost = calls.post[calls.post.length - 1];
+  ok(scannedFolderItems.map((item) => item.path).join('|') === '01.mp3|CD2/02.mp3'
+    && scannedFolderPost.body.items.map((item) => item.path).join('|') === '01.mp3|CD2/02.mp3',
+    'le scan réel remplace le contenu obsolète du playlist.json');
+  ok((calls.clear || 0) === clearsBeforeScan + 1 && entries.length === 2
+    && entries.every((item) => item.src === 'local'), 'playlist serveur remplacée depuis le scan');
   ok(calls.itemsAtClear[calls.itemsAtClear.length - 1].join('|') === '01.mp3|CD2/02.mp3',
-    'DELETE serveur envoyé après construction des chemins locaux');
-  ok(scannedFolderItems.map((item) => item.path).join('|') === '01.mp3|CD2/02.mp3',
-    'chemins relatifs de tous les morceaux conservés');
+    'DELETE serveur envoyé seulement après construction locale');
+  ok(folderState.playlistReads === 0
+    && folderState.playlistWrites[0].items.map((item) => item.path).join('|') === '01.mp3|CD2/02.mp3',
+    'playlist.json existant jamais relu et réécrit depuis le contenu audio');
+  ok(folderState.scans === 1 && folderState.picks === 1, 'premier appui ouvre le picker puis scanne');
+  ok(folderState.metadataReads === 0, 'scan ne lit pas les tags ID3 avant affichage');
+  ok(folderState.alerts[0] === 'playlist.folderTracksReplaced', 'remplacement par scan indiqué à l’utilisateur');
+
+  const scanPosts = calls.post.length;
+  const clearsBeforeSecondScan = calls.clear || 0;
+  win.document.getElementById('queue-folder-json').click();
+  await waitFor(() => calls.post.length === scanPosts + 1 && folderState.playlistWrites.length === 2,
+    'le dossier rescanné est resynchronisé');
+  ok(folderState.scans === 2 && folderState.picks === 2 && folderState.playlistReads === 0,
+    'le deuxième appui rouvre le picker et relit le dossier malgré playlist.json');
+  ok((calls.clear || 0) === clearsBeforeSecondScan + 1,
+    'le second scan remplace aussi le contenu serveur');
   const localDoc = win.QueuePanel.serialize();
   ok(localDoc.items.map((item) => item.path).join('|') === '01.mp3|CD2/02.mp3',
-    'Save JSON sérialise la playlist du dossier');
-  ok(folderState.scans === 1 && folderState.picks === 0, 'dossier déjà sélectionné réutilisé pour le scan');
-  ok(folderState.metadataReads === 0, 'scan 1278+ pistes ne lit pas les tags ID3 avant affichage');
-  ok(folderState.alerts[1] === 'playlist.folderTracksReplaced', 'remplacement par scan indiqué à l’utilisateur');
+    'Save JSON sérialise le contenu courant du dossier');
 
   folderLib.scan = () => {
     folderState.scans++;
@@ -518,27 +526,30 @@ async function waitFor(predicate, label) {
     'lots sous la limite HTTP');
   ok(largeRows.length === 1800 && largeRows[0].path === 'Album/Track-0000.mp3'
     && largeRows[1799].path === 'Album/Track-1799.mp3', 'tous les morceaux du grand dossier gardent leur ordre');
-  ok((calls.clear || 0) === largeClearsStart + 1 && folderState.alerts[2] === 'playlist.folderTracksReplaced',
+  ok((calls.clear || 0) === largeClearsStart + 1 && folderState.picks === 3
+    && folderState.alerts[2] === 'playlist.folderTracksReplaced',
     'playlist du grand dossier remplacée et confirmée');
   ok(folderState.metadataReads === 0, 'même grand dossier synchronisé sans lecture ID3 lente');
 
-  folderLib.readPlaylist = () => Promise.resolve('{bad json');
-  const invalidClears = calls.clear || 0;
-  const invalidPosts = calls.post.length;
-  const invalidRows = win.QueuePanel.count();
-  win.document.getElementById('queue-folder-json').click();
-  await waitFor(() => folderState.alerts.length === 4, 'playlist.json invalide indiqué');
-  ok(folderState.alerts[3] === 'playlist.folderJsonFailed', 'JSON invalide signalé sans remplacement');
-  ok((calls.clear || 0) === invalidClears && calls.post.length === invalidPosts && win.QueuePanel.count() === invalidRows,
-    'JSON invalide ne détruit pas la playlist courante');
-
-  folderLib.readPlaylist = () => Promise.resolve(JSON.stringify({ format: 'ytwm-playlist', version: 2, items: [] }));
+  // A folder emptied since the previous scan clears both playlists, even when
+  // an old playlist.json would still list tracks.
+  folderLib.readPlaylist = () => Promise.resolve(JSON.stringify({
+    format: 'ytwm-playlist', version: 2,
+    items: [{ id: 'Stale.mp3', src: 'local', path: 'Stale.mp3' }],
+  }));
+  folderLib.scan = () => Promise.resolve([]);
   const emptyClears = calls.clear || 0;
-  const emptyPosts = calls.post.length;
+  const emptyWrites = folderState.playlistWrites.length;
+  const emptyAlerts = folderState.alerts.length;
   win.document.getElementById('queue-folder-json').click();
-  await waitFor(() => (calls.clear || 0) === emptyClears + 1, 'playlist.json vide remplace la playlist');
-  ok(win.QueuePanel.count() === 0 && entries.length === 0 && calls.post.length === emptyPosts,
-    'playlist JSON vide vide aussi la playlist serveur');
+  await waitFor(() => (calls.clear || 0) === emptyClears + 1
+    && folderState.playlistWrites.length === emptyWrites + 1,
+    'dossier vide efface la playlist.json et la playlist active');
+  ok(win.QueuePanel.count() === 0 && entries.length === 0
+    && folderState.playlistWrites[emptyWrites].items.length === 0,
+    'le contenu actuel vide remplace aussi playlist.json obsolète');
+  ok(folderState.picks === 4 && folderState.alerts[emptyAlerts] === 'playlist.folderNoAudio',
+    'le picker se rouvre encore pour un dossier désormais vide');
 
   // --- Lecture serveur indisponible après POST : garder la liste locale ----
   win.QueuePanel.close();

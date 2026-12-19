@@ -1145,10 +1145,17 @@
       });
   }
 
-  function commitFolderItems(items, successKey, allowDuplicates) {
+  function commitFolderItems(items, successKey, allowDuplicates, FL) {
     setLocalItems(items);
-    return persistFolderItems(items, allowDuplicates).then(function (data) {
-      folderNotice(data ? successKey : 'playlist.folderServerFailed', { count: items.length });
+    var folderWrite = FL && typeof FL.writePlaylist === 'function'
+      ? Promise.resolve().then(function () { return FL.writePlaylist(JSON.stringify(serialize(), null, 2)); })
+        .catch(function () { return false; })
+      : Promise.resolve(null);
+    return Promise.all([persistFolderItems(items, allowDuplicates), folderWrite]).then(function (results) {
+      var data = results[0];
+      var written = results[1];
+      if (written === false) folderNotice('playlist.folderWriteFailed');
+      else folderNotice(data ? successKey : 'playlist.folderServerFailed', { count: items.length });
       return data;
     });
   }
@@ -1160,15 +1167,6 @@
     if (state.ephemeral) return Promise.resolve(setLocalItems(items, true));
     if (!available()) return Promise.resolve(null);
     return postItems(items, true);
-  }
-
-  function replaceJson(text) {
-    var items = parseImportItems(text);
-    if (!items) {
-      folderNotice('playlist.folderJsonFailed');
-      return Promise.resolve(null);
-    }
-    return commitFolderItems(items, 'playlist.folderJsonLoaded', true);
   }
 
   // ===== Playlist créée depuis un dossier de MP3 =====
@@ -1193,11 +1191,10 @@
 
   function folderNotice(key, params) {
     var messages = {
-      'playlist.folderJsonLoaded': 'Playlist remplacée par le contenu de playlist.json.',
-      'playlist.folderJsonFailed': 'playlist.json présent, mais impossible de le charger.',
-      'playlist.folderTracksReplaced': 'Playlist remplacée : {{count}} morceaux du dossier.',
-      'playlist.folderNoAudio': 'Aucun morceau audio trouvé dans ce dossier.',
-      'playlist.folderServerFailed': 'Playlist créée dans le navigateur, mais impossible de mettre à jour le serveur.',
+      'playlist.folderTracksReplaced': 'Playlist reconstruite depuis le dossier : {{count}} pistes, playlist.json mis à jour.',
+      'playlist.folderNoAudio': 'Aucun morceau audio : playlist et playlist.json mis à jour, avec 0 piste.',
+      'playlist.folderWriteFailed': 'Playlist créée depuis le dossier, mais impossible de mettre à jour playlist.json.',
+      'playlist.folderServerFailed': 'Playlist et playlist.json mises à jour localement, mais la synchronisation du serveur n’a pas pu être confirmée.',
       'playlist.folderOperationFailed': 'Impossible de lire le dossier sélectionné.',
     };
     var message = window.I18n && typeof window.I18n.t === 'function'
@@ -1209,22 +1206,31 @@
 
   function addFolderRows(FL) {
     return FL.scan().then(function (scanned) {
-      if (!scanned.length) {
-        folderNotice('playlist.folderNoAudio');
-        return null;
-      }
-      return commitFolderItems(scanned.map(localRow), 'playlist.folderTracksReplaced');
+      var items = scanned.map(localRow);
+      return commitFolderItems(items,
+        items.length ? 'playlist.folderTracksReplaced' : 'playlist.folderNoAudio', true, FL);
     });
   }
 
-  // Le scan et la construction restent en mémoire dans le navigateur, puis la
-  // playlist complète remplace le store serveur. Le dossier choisi est réutilisé.
+  // Re-scan the selected folder every time, then rebuild playlist.json from the
+  // folder's actual audio files. An existing playlist.json is output, not input.
   function createFromFolder() {
     if (state.folderOperation) return state.folderOperation;
+    var folderButton = document.getElementById('queue-folder-json');
+    var wasDisabled = !!(folderButton && folderButton.disabled);
+    if (folderButton) {
+      folderButton.disabled = true;
+      folderButton.setAttribute('aria-busy', 'true');
+    }
     var operation = createFromFolderOnce();
     state.folderOperation = operation;
     operation.finally(function () {
-      if (state.folderOperation === operation) state.folderOperation = null;
+      if (state.folderOperation !== operation) return;
+      state.folderOperation = null;
+      if (folderButton) {
+        folderButton.disabled = wasDisabled;
+        folderButton.removeAttribute('aria-busy');
+      }
     });
     return operation;
   }
@@ -1232,17 +1238,12 @@
   function createFromFolderOnce() {
     var FL = window.FolderLibrary;
     if (!FL) return Promise.resolve(null);
-    var alreadySelected = typeof FL.hasDirectory === 'function' && FL.hasDirectory();
-    var selection = alreadySelected ? Promise.resolve(true) : FL.pick();
-    return selection.then(function (folder) {
+    // The button always opens a fresh directory picker; a cached handle is not a selection.
+    var selection;
+    try { selection = FL.pick(); } catch (err) { selection = Promise.reject(err); }
+    return Promise.resolve(selection).then(function (folder) {
       if (!folder) return null;
-      var read = typeof FL.readPlaylist === 'function'
-        ? FL.readPlaylist(alreadySelected ? undefined : folder)
-        : Promise.resolve(null);
-      return read.then(function (text) {
-        if (text !== null) return replaceJson(text);
-        return addFolderRows(FL);
-      });
+      return addFolderRows(FL);
     }).catch(function (err) {
       if (window.console) console.warn('queue-panel: dossier ignoré — ' + (err && err.message ? err.message : err));
       folderNotice('playlist.folderOperationFailed');

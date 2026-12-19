@@ -1,6 +1,9 @@
 package com.ytmusicmixer.app
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
@@ -54,10 +57,15 @@ class LocalServerTest {
         path: String,
         method: String = "GET",
         headers: Map<String, String> = emptyMap(),
+        body: String? = null,
     ): Reply {
         val connection = URL("http://127.0.0.1:$port$path").openConnection() as HttpURLConnection
         connection.requestMethod = method
         headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
+        if (body != null) {
+            connection.doOutput = true
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        }
         connection.connectTimeout = 5000
         connection.readTimeout = 5000
         val code = connection.responseCode
@@ -103,6 +111,26 @@ class LocalServerTest {
         assertTrue("token missing in ${first.body}", token != null)
         assertEquals(token, Regex("\"token\":\"([0-9a-f]{48})\"").find(second.body)
             ?.groupValues?.get(1))
+    }
+
+    @Test
+    fun mobileFolderRouteIsEmptyUntilTheUserSelectsADirectory() {
+        MobileFolderStore.clear()
+        context.getSharedPreferences("mobile-folder", Context.MODE_PRIVATE).edit().clear().commit()
+        val folder = request("/api/mobile-folder")
+        assertEquals(200, folder.code)
+        assertTrue(folder.body.contains("\"configured\":false"))
+        assertTrue(folder.body.contains("\"files\":[]"))
+        val file = request("/api/mobile-folder/file?path=not-found.mp3")
+        assertEquals(404, file.code)
+        val write = request(
+            "/api/mobile-folder/playlist",
+            method = "POST",
+            headers = mapOf("Content-Type" to "application/json"),
+            body = """{"text":"{}"}""",
+        )
+        assertEquals(403, write.code)
+        assertTrue(write.body.contains("folder_not_writable"))
     }
 
     @Test
@@ -230,5 +258,23 @@ class LocalServerTest {
     fun assetsAreNeverListedFromOutsideTheBundle() {
         // The allowlist is the asset dir itself: /web/index.html is not a route.
         assertEquals(404, request("/web/index.html").code)
+    }
+
+    @Test
+    fun folderPickerStartsAtThePreviouslySelectedTree() {
+        MobileFolderStore.clear()
+        val preferences = context.getSharedPreferences("mobile-folder", Context.MODE_PRIVATE)
+        val selected = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AMusic")
+        try {
+            preferences.edit().putString("tree-uri", selected.toString()).commit()
+            assertEquals(selected, MobileFolderStore.selectedUri(context))
+
+            val intent = MobileFolderModule.createPickerIntent(MobileFolderStore.selectedUri(context))
+            assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, intent.action)
+            assertEquals(selected, intent.getParcelableExtra<Uri>(DocumentsContract.EXTRA_INITIAL_URI))
+        } finally {
+            preferences.edit().remove("tree-uri").commit()
+            MobileFolderStore.clear()
+        }
     }
 }

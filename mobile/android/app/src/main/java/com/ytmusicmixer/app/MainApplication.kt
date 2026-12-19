@@ -14,7 +14,7 @@ class MainApplication : Application(), ReactApplication {
       context = applicationContext,
       packageList =
         PackageList(this).packages.apply {
-          // Native bridge for background playback (no autolinking involved).
+          // Native bridges for background playback and SAF folder selection.
           add(PlaybackPackage())
         },
       // The JS bundle is always embedded (see `debuggableVariants = []` in app/build.gradle):

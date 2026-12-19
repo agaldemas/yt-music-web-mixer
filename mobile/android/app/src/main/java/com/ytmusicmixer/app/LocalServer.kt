@@ -2,6 +2,7 @@ package com.ytmusicmixer.app
 
 import android.content.Context
 import android.content.res.AssetManager
+import org.json.JSONObject
 import fi.iki.elonen.NanoHTTPD
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -73,6 +74,7 @@ class LocalServer(
     override fun serve(session: IHTTPSession): Response {
         val rawPath = session.uri.substringBefore('?')
         android.util.Log.d("LocalServer", "${session.method} $rawPath")
+        MobileFolderStore.initialize(context)
         return try {
             when {
                 rawPath == "/api/session" -> json(Response.Status.OK, """{"token":"$token"}""")
@@ -91,6 +93,9 @@ class LocalServer(
                 )
                 rawPath == "/api/msg/list" -> json(Response.Status.OK, """{"ok":true,"head":null,"pending":0}""")
                 rawPath == "/api/library" -> json(Response.Status.OK, """{"configured":false,"name":"","audio":true}""")
+                rawPath == "/api/mobile-folder" -> mobileFolder(session)
+                rawPath == "/api/mobile-folder/file" -> mobileFolderFile(session)
+                rawPath == "/api/mobile-folder/playlist" -> mobileFolderWritePlaylist(session)
                 rawPath == "/api/msg/events" -> newFixedLengthResponse(Response.Status.NO_CONTENT, "text/plain", "")
                 rawPath == "/api/sc/prefetch-flags" -> json(Response.Status.OK, """{"previewOnly":[]}""")
                 rawPath == "/api/sc/search" -> scSearch(session)
@@ -317,6 +322,83 @@ class LocalServer(
 
     private fun invalidId(): Response =
         json(Response.Status.BAD_REQUEST, """{"error":"videoId invalide."}""")
+
+    private fun mobileFolder(session: IHTTPSession): Response {
+        if (!MobileFolderStore.isSelected()) {
+            return json(Response.Status.OK, """{"configured":false,"name":"","files":[]}""")
+        }
+        if (session.parms["refresh"] == "1") MobileFolderStore.refresh(context)
+        val files = MobileFolderStore.entries()
+        val body = buildString {
+            append("{\"configured\":true,\"name\":${quote(MobileFolderStore.name())},\"files\":[")
+            files.forEachIndexed { index, entry ->
+                if (index > 0) append(',')
+                append("{\"path\":${quote(entry.path)},\"name\":${quote(entry.name)},\"size\":${entry.size}}")
+            }
+            append("]}")
+        }
+        return json(Response.Status.OK, body)
+    }
+
+    private fun mobileFolderWritePlaylist(session: IHTTPSession): Response {
+        if (session.method != Method.POST) {
+            return json(Response.Status.METHOD_NOT_ALLOWED, """{"error":"method_not_allowed"}""")
+        }
+        val body = mutableMapOf<String, String>()
+        try { session.parseBody(body) } catch (e: Exception) {
+            return json(Response.Status.BAD_REQUEST, """{"error":"invalid_body"}""")
+        }
+        val raw = body["postData"] ?: return json(Response.Status.BAD_REQUEST, """{"error":"missing_body"}""")
+        val text = try { JSONObject(raw).getString("text") } catch (_: Exception) {
+            return json(Response.Status.BAD_REQUEST, """{"error":"invalid_playlist"}""")
+        }
+        return try {
+            if (!MobileFolderStore.writePlaylist(context, text)) {
+                json(Response.Status.FORBIDDEN, """{"error":"folder_not_writable"}""")
+            } else {
+                json(Response.Status.OK, """{"ok":true}""")
+            }
+        } catch (e: Exception) {
+            json(Response.Status.INTERNAL_ERROR, """{"error":"playlist_write_failed"}""")
+        }
+    }
+
+    /** Streams a selected SAF audio file without copying it into app storage. */
+    private fun mobileFolderFile(session: IHTTPSession): Response {
+        val path = session.parms["path"] ?: return json(Response.Status.BAD_REQUEST, """{"error":"missing_path"}""")
+        val uri = MobileFolderStore.file(path) ?: return json(Response.Status.NOT_FOUND, """{"error":"not_found"}""")
+        val length = MobileFolderStore.size(path).takeIf { it >= 0 } ?: try {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
+        } catch (_: Exception) { -1L }
+        val mime = MobileFolderStore.mimeType(path)
+        if (length > 0) {
+            val range = session.headers["range"]
+            val parsed = range?.let { parseRange(it, length) }
+            if (parsed != null) {
+                val (start, end) = parsed
+                val stream = context.contentResolver.openInputStream(uri)
+                    ?: return json(Response.Status.NOT_FOUND, """{"error":"not_found"}""")
+                stream.skipFully(start)
+                return newFixedLengthResponse(Response.Status.PARTIAL_CONTENT, mime, stream, end - start + 1).apply {
+                    addHeader("Accept-Ranges", "bytes")
+                    addHeader("Content-Range", "bytes $start-$end/$length")
+                    addHeader("Cache-Control", "no-store")
+                }
+            }
+            val stream = context.contentResolver.openInputStream(uri)
+                ?: return json(Response.Status.NOT_FOUND, """{"error":"not_found"}""")
+            return newFixedLengthResponse(Response.Status.OK, mime, stream, length).apply {
+                addHeader("Accept-Ranges", "bytes")
+                addHeader("Cache-Control", "no-store")
+            }
+        }
+        val stream = context.contentResolver.openInputStream(uri)
+            ?: return json(Response.Status.NOT_FOUND, """{"error":"not_found"}""")
+        return newChunkedResponse(Response.Status.OK, mime, stream).apply {
+            addHeader("Accept-Ranges", "bytes")
+            addHeader("Cache-Control", "no-store")
+        }
+    }
 
     // --- SoundCloud routes ------------------------------------------------
 

@@ -254,12 +254,38 @@ function MixerScreen() {
   const handleLoadEnd = useCallback(() => setLoading(false), []);
   const handleMessage = useCallback((event: WebViewMessageEvent) => {
     try {
-      const message = JSON.parse(event.nativeEvent.data) as {
+      let message: {
         type?: string;
         path?: string;
         playing?: boolean;
         title?: string;
       };
+      message = JSON.parse(event.nativeEvent.data);
+      if (message.type === 'pick-folder') {
+        const folderPicker = NativeModules.MobileFolder as
+          | { pickDirectory: () => Promise<string | false> }
+          | undefined;
+        if (!folderPicker) {
+          webRef.current?.injectJavaScript(
+            'window.FolderLibrary&&window.FolderLibrary.acceptMobileFolder(false); true;',
+          );
+          return;
+        }
+        folderPicker.pickDirectory().then(
+          folderName => {
+            const selected = typeof folderName === 'string' && folderName.length > 0;
+            webRef.current?.injectJavaScript(
+              `window.FolderLibrary&&window.FolderLibrary.acceptMobileFolder(${selected}); true;`,
+            );
+          },
+          () => {
+            webRef.current?.injectJavaScript(
+              'window.FolderLibrary&&window.FolderLibrary.acceptMobileFolder(false); true;',
+            );
+          },
+        );
+        return;
+      }
       if (message.type === 'page' && typeof message.path === 'string') {
         pathRef.current = message.path;
         return;

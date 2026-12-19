@@ -7,18 +7,19 @@
  * résolveur `chemin relatif → File` au reste de l'app (playlist, mix).
  *
  * Repli sans File System Access (Safari/Firefox) : `<input webkitdirectory>`
- * donne une liste de File avec `webkitRelativePath`. Lecture seule — aucune
- * écriture de playlist.json dans ce mode, le JSON est téléchargé.
+ * donne une liste de File avec `webkitRelativePath`. Ce repli reste en lecture seule.
+ * Dans l'application Android, le shell natif ouvre le sélecteur SAF de dossiers et
+ * le serveur local scanne/sert les chemins relatifs et met à jour playlist.json.
  *
- * Le handle vit en mémoire pour la session : après un rechargement de page, le
- * dossier doit être réassocié (un bouton, pas une migration).
+ * Le handle navigateur vit en mémoire pour la session : après un rechargement,
+ * le dossier doit être réassocié. Android conserve le droit SAF dans
+ * SharedPreferences et peut le réutiliser.
  */
 (function () {
   'use strict';
 
   var AUDIO_RE = /\.(mp3|m4a|wav|ogg|flac|aac|opus)$/i;
   var PLAYLIST_FILE = 'playlist.json';
-  var MAX_FILES = 2000;
   var DB_NAME = 'ytwm-folder';
   var DB_STORE = 'handles';
   var DB_KEY = 'current';
@@ -29,10 +30,14 @@
   var pickedFiles = new Map(); // path → File choisi seul, disponible dans cette page
   var fileHandles = new Map(); // path → FileSystemFileHandle (fichiers choisis un à un)
   var playlistFile = null; // playlist.json issu du sélecteur webkitdirectory
+  var mobileFolder = false; // dossier SAF sélectionné par le shell Android
+  var mobileRows = [];
+
+  var pendingMobilePick = null;
 
   function supported() { return typeof window.showDirectoryPicker === 'function'; }
-  function hasFolder() { return !!handle || files.size > 0 || pickedFiles.size > 0 || !!playlistFile; }
-  function hasDirectory() { return !!handle || (!!label && (files.size > 0 || !!playlistFile)); }
+  function hasFolder() { return mobileFolder || !!handle || files.size > 0 || pickedFiles.size > 0 || !!playlistFile; }
+  function hasDirectory() { return mobileFolder || !!handle || (!!label && (files.size > 0 || !!playlistFile)); }
   function folderLabel() { return label; }
 
   // ===== Persistance du handle (IndexedDB) =====
@@ -193,6 +198,8 @@
   // Associe un handle (choix utilisateur, réassociation ou restauration).
   function adopt(h) {
     handle = h || null;
+    mobileFolder = false;
+    mobileRows = [];
     label = h && h.name ? h.name : '';
     files.clear();
     playlistFile = null;
@@ -225,11 +232,60 @@
     });
   }
 
+  function requestMobileFolder() {
+    if (!window.ReactNativeWebView || pendingMobilePick) return Promise.resolve(null);
+    return new Promise(function (resolve) {
+      pendingMobilePick = resolve;
+      try {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'pick-folder' }));
+      } catch (_) {
+        pendingMobilePick = null;
+        resolve(null);
+      }
+    });
+  }
+
+  // Called by the React Native shell after ACTION_OPEN_DOCUMENT_TREE completes.
+  function acceptMobileFolder(selected) {
+    var finish = pendingMobilePick;
+    if (!finish) return Promise.resolve(null);
+    if (!selected) {
+      pendingMobilePick = null;
+      finish(null);
+      return Promise.resolve(null);
+    }
+    return fetch('/api/mobile-folder', { cache: 'no-store' }).then(function (res) {
+      if (!res.ok) throw new Error('Dossier Android indisponible');
+      return res.json();
+    }).then(function (data) {
+      if (!data || !data.configured) throw new Error('Dossier Android non associé');
+      mobileFolder = true;
+      mobileRows = Array.isArray(data.files) ? data.files : [];
+      handle = null;
+      files.clear();
+      playlistFile = null;
+      label = String(data.name || 'Dossier');
+      var result = { name: label, native: true };
+      pendingMobilePick = null;
+      finish(result);
+      return result;
+    }).catch(function () {
+      pendingMobilePick = null;
+      finish(null);
+      return null;
+    });
+  }
+
   function pick() {
-    if (!supported()) return pickFiles();
-    return window.showDirectoryPicker({ mode: 'read' })
-      .then(function (h) { adopt(h); return h; })
-      .catch(function () { return null; }); // annulation : rien ne change
+    // In the React Native WebView, always use Android's SAF picker. Some WebView
+    // versions expose showDirectoryPicker but implement it as a file chooser.
+    if (window.ReactNativeWebView) return requestMobileFolder();
+    if (supported()) {
+      return window.showDirectoryPicker({ mode: 'read' })
+        .then(function (h) { adopt(h); return h; })
+        .catch(function () { return null; }); // annulation : rien ne change
+    }
+    return pickFiles();
   }
 
   // Repli lecture seule : FileList d'un input webkitdirectory, ou drop.
@@ -256,6 +312,8 @@
     files.clear();
     nextFiles.forEach(function (file, p) { files.set(p, file); });
     handle = null;
+    mobileFolder = false;
+    mobileRows = [];
     label = nextLabel;
     playlistFile = nextPlaylistFile;
     return true;
@@ -269,8 +327,21 @@
     });
   }
 
-  // Parcours récursif borné. Ne lit pas le contenu des fichiers.
+  // Parcours récursif complet du dossier sélectionné. Ne lit pas le contenu
+  // des fichiers audio.
   function scan(dirHandle) {
+    if (mobileFolder) {
+      return fetch('/api/mobile-folder?refresh=1', { cache: 'no-store' }).then(function (res) {
+        if (!res.ok) throw new Error('Dossier Android indisponible');
+        return res.json();
+      }).then(function (data) {
+        if (!data || !data.configured) throw new Error('Dossier Android non associé');
+        mobileRows = Array.isArray(data.files) ? data.files : [];
+        return sortRows(mobileRows.map(function (row) {
+          return { path: row.path, name: row.name, size: Number(row.size) || 0, file: null };
+        }));
+      });
+    }
     var root = dirHandle || handle;
     var out = [];
 
@@ -292,10 +363,9 @@
       const entries = await listEntries(dir);
       const subdirectories = [];
       for (const entry of entries) {
-        if (out.length >= MAX_FILES) break;
         const name = entry[0];
         const ent = entry[1];
-        if (name === PLAYLIST_FILE || name.charAt(0) === '.') continue;
+        if (name === PLAYLIST_FILE) continue;
         const p = prefix ? prefix + '/' + name : name;
         if (ent.kind === 'directory') {
           subdirectories.push({ handle: ent, path: p });
@@ -308,7 +378,7 @@
       }));
     }
 
-    return walk(root, '').then(function () { return sortRows(out); });
+    return walk(root, '', 0).then(function () { return sortRows(out); });
   }
 
   function fileText(file) {
@@ -324,6 +394,7 @@
 
   // Texte de playlist.json à la racine, ou null si le fichier n'existe pas.
   function readPlaylist(dirHandle) {
+    if (mobileFolder) return Promise.resolve(null);
     var root = dirHandle || handle;
     if (root && typeof root.getFileHandle === 'function') {
       return root.getFileHandle(PLAYLIST_FILE)
@@ -337,11 +408,28 @@
     return playlistFile ? fileText(playlistFile) : Promise.resolve(null);
   }
 
-  // chemin relatif → File, mémorisé. null si le dossier n'est pas associé ou
-  // si le fichier a disparu (dossier déplacé, fichier renommé).
+  // Handle du sous-répertoire qui contient `parts` (dernier segment = nom du
+  // fichier). L'API de fichiers n'accepte qu'UN nom par appel : un chemin
+  // `Album/CD/01.mp3` se parcourt donc segment par segment. `null` si un
+  // segment n'existe pas.
+  function directoryFor(parts) {
+    if (!handle || typeof handle.getDirectoryHandle !== 'function') return Promise.resolve(null);
+    var current = Promise.resolve(handle);
+    parts.slice(0, -1).forEach(function (part) {
+      current = current.then(function (directory) { return directory.getDirectoryHandle(part); });
+    });
+    return current.catch(function () { return null; });
+  }
+
+  // chemin relatif → File/URL de flux. null si le dossier n'est pas associé,
+  // si le fichier a disparu ou si le chemin est mal formé.
   function resolve(path) {
     var p = String(path || '');
     if (!p) return Promise.resolve(null);
+    if (mobileFolder) {
+      if (!mobileRows.some(function (row) { return row.path === p; })) return Promise.resolve(null);
+      return Promise.resolve('/api/mobile-folder/file?path=' + encodeURIComponent(p));
+    }
     if (pickedFiles.has(p)) return Promise.resolve(pickedFiles.get(p));
     if (files.has(p)) return Promise.resolve(files.get(p));
     if (fileHandles.has(p)) {
@@ -351,8 +439,14 @@
       }).catch(function () { return null; });
     }
     if (!handle || typeof handle.getFileHandle !== 'function') return Promise.resolve(null);
-    return handle.getFileHandle(p)
-      .then(function (fh) { return fh.getFile(); })
+    var parts = p.split('/');
+    if (parts.some(function (part) { return !part || part === '.' || part === '..'; })) {
+      return Promise.resolve(null);
+    }
+    return directoryFor(parts).then(function (directory) {
+      if (!directory || typeof directory.getFileHandle !== 'function') return null;
+      return directory.getFileHandle(parts[parts.length - 1]).then(function (fh) { return fh.getFile(); });
+    })
       .then(function (file) {
         if (file.size > 0 && files.get(p) === undefined) files.set(p, file);
         return file;
@@ -376,14 +470,11 @@
     var p = String(path || '');
     if (!safeWritePath(p)) return Promise.resolve(null);
     if (fileHandles.has(p)) return Promise.resolve(fileHandles.get(p));
-    if (!handle || typeof handle.getDirectoryHandle !== 'function' || typeof handle.getFileHandle !== 'function') return Promise.resolve(null);
     var parts = p.split('/');
-    var current = Promise.resolve(handle);
-    parts.slice(0, -1).forEach(function (part) {
-      current = current.then(function (directory) { return directory.getDirectoryHandle(part); });
-    });
-    return current.then(function (directory) { return directory.getFileHandle(parts[parts.length - 1], { create: false }); })
-      .catch(function () { return null; });
+    return directoryFor(parts).then(function (directory) {
+      if (!directory || typeof directory.getFileHandle !== 'function') return null;
+      return directory.getFileHandle(parts[parts.length - 1], { create: false });
+    }).catch(function () { return null; });
   }
 
   function writePermission(fileHandle, request) {
@@ -436,11 +527,7 @@
     if (!handle || typeof handle.getDirectoryHandle !== 'function') return Promise.resolve(null);
     var parts = String(path).split('/');
     if (parts[0] === '__picked__') return Promise.resolve(null);
-    var current = Promise.resolve(handle);
-    parts.slice(0, -1).forEach(function (part) {
-      current = current.then(function (directory) { return directory.getDirectoryHandle(part); });
-    });
-    return current.catch(function () { return null; });
+    return directoryFor(parts);
   }
 
   function updateRenamedMaps(oldPath, newPath, fileHandle, file) {
@@ -510,6 +597,28 @@
     }).catch(function () { return null; });
   }
 
+  function writePlaylist(text) {
+    var content = String(text || '');
+    if (mobileFolder) {
+      return fetch('/api/mobile-folder/playlist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: content }),
+      }).then(function (res) { return res.ok; }).catch(function () { return false; });
+    }
+    if (!handle || typeof handle.getFileHandle !== 'function') return Promise.resolve(false);
+    return requestDirectoryWriteAccess(handle).then(function (allowed) {
+      if (!allowed) return false;
+      return handle.getFileHandle(PLAYLIST_FILE, { create: true }).then(function (fileHandle) {
+        return writeHandle(fileHandle, new window.Blob([content], { type: 'application/json' }))
+          .then(function (file) {
+            if (file) playlistFile = file;
+            return !!file;
+          });
+      });
+    }).catch(function () { return false; });
+  }
+
   function writeFile(path, blob) {
     return getWritableHandle(path).then(function (fileHandle) {
       return writePermission(fileHandle, false).then(function (allowed) {
@@ -530,16 +639,17 @@
     folderLabel: folderLabel,
     ensureAccess: ensureAccess,
     pick: pick,
+    acceptMobileFolder: acceptMobileFolder,
     adopt: adopt,
     adoptFiles: adoptFiles,
     scan: scan,
     readPlaylist: readPlaylist,
     resolve: resolve,
     writeFile: writeFile,
+    writePlaylist: writePlaylist,
     renameFile: renameFile,
     requestWriteAccess: requestWriteAccess,
     registerPickedFile: registerPickedFile,
     PLAYLIST_FILE: PLAYLIST_FILE,
-    MAX_FILES: MAX_FILES,
   };
 })();

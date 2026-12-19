@@ -13,6 +13,7 @@ import App from '../App';
 const mockInjectJavaScript = jest.fn();
 const mockPlaybackStart = jest.fn();
 const mockPlaybackStop = jest.fn();
+const mockPickDirectory = jest.fn();
 
 jest.mock('react-native-safe-area-context', () => {
   const react = require('react');
@@ -49,6 +50,8 @@ beforeEach(() => {
     start: mockPlaybackStart,
     stop: mockPlaybackStop,
   };
+  mockPickDirectory.mockReset();
+  (NativeModules as Record<string, unknown>).MobileFolder = { pickDirectory: mockPickDirectory };
   hardwareBack = null;
   jest.spyOn(BackHandler, 'addEventListener').mockImplementation(((
     _event: string,
@@ -131,6 +134,18 @@ describe('MixerScreen', () => {
     const hook: string = webView(tree).props.injectedJavaScript;
     expect(hook).toContain('__ytMixerPlaybackHooked');
     expect(hook).toContain("type: 'playback'");
+  });
+
+  it('opens the native directory picker requested by the playlist button', async () => {
+    mockPickDirectory.mockResolvedValue('Music');
+    const tree = await renderApp();
+    await sendPage(tree, JSON.stringify({ type: 'pick-folder' }));
+    await act(async () => { await Promise.resolve(); });
+
+    expect(mockPickDirectory).toHaveBeenCalledTimes(1);
+    expect(mockInjectJavaScript).toHaveBeenCalledWith(
+      'window.FolderLibrary&&window.FolderLibrary.acceptMobileFolder(true); true;',
+    );
   });
 
   it('starts the background service when the page reports playback', async () => {
