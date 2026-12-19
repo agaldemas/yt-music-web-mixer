@@ -97,8 +97,6 @@ window.YT_CONFIG = {
   GAIN_DEFAULT_DB: 0,
   // Scratch PCM complet uniquement pour les pistes de 10 minutes maximum.
   SCRATCH_MAX_DURATION_SEC: 10 * 60,
-  // Limite produit du mode DJ local.
-  MAX_TRACK_DURATION_SEC: 30 * 60,
   // playerVars minimum vital. `origin` est ajouté au runtime par youtube.js
   // uniquement quand on est en http(s) ; en file:// il déclenche l'erreur 153.
   PLAYER_VARS: {

@@ -876,15 +876,10 @@
         var withBytes = !isBlob || file.size <= traceMaxBytes();
         state.localFile = isBlob ? file : null;
         state.localArrayBuffer = null;
-        audio.addEventListener('loadedmetadata', function validateDuration() {
-          audio.removeEventListener('loadedmetadata', validateDuration);
-          var max = (window.YT_CONFIG && window.YT_CONFIG.MAX_TRACK_DURATION_SEC) || 14400;
-          if (Number(audio.duration) > max && isCurrent(operation.generation)) {
-            state.loadGeneration += 1;
-            resetSource({ abort: true, clearBuffer: true, detachMedia: true });
-            reportLoadError(new Error('Cette piste dépasse la limite de ' + Math.round(max / 60) + ' minutes.'));
-          }
-        });
+        // Aucune limite de durée sur un fichier local : un album complet ou un
+        // live de plusieurs heures se charge comme une piste de 3 minutes. La
+        // mémoire est bornée par `withBytes` ci-dessus (tracé d'onde sauté au-delà
+        // du budget) et le scratch reste gaté par `SCRATCH_MAX_DURATION_SEC`.
         if (isBlob) {
           state.blobUrl = URL.createObjectURL(file);
           audio.src = state.blobUrl;

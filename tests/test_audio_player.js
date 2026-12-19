@@ -94,6 +94,25 @@ const AP=window.AudioPlayer;
  assert('les pics décodés du fichier choisi sont transmis au transport B',
    waveforms.B instanceof Float32Array && waveforms.B.length === 600 && waveforms.A === null);
 
+// Aucune limite de durée sur un MP3 local : un album complet (46 min) se
+// charge et reste chargé, comme une piste de trois minutes.
+const longErrors = [];
+const pLong = AP.createAudioPlayer('D', { onError: (e) => longErrors.push(e) });
+const longFile = {
+  name: 'Kokoroko - Could We Be More (Full Album).mp3',
+  type: 'audio/mpeg',
+  size: 90 * 1024 * 1024,
+  slice: () => ({ arrayBuffer: () => Promise.resolve(new Uint8Array([1]).buffer) }),
+  arrayBuffer: () => Promise.resolve(new Uint8Array([1]).buffer),
+};
+await pLong.loadLocalFile(longFile);
+const longAudio = pLong._getAudioElement();
+longAudio.duration = 46 * 60 + 12;
+longAudio._emit('loadedmetadata');
+await new Promise((r) => setTimeout(r, 10));
+assert('un MP3 local de plus de 30 minutes se charge sans erreur de durée',
+  longAudio.src.startsWith('blob:') && !longErrors.some((e) => /limite de/.test(e.message)));
+
  const pUrlLocal = AP.createAudioPlayer('C', { onError: (err) => errors.push(err) });
  await pUrlLocal.loadLocalFile('/api/library/file?path=missing');
  pUrlLocal._getAudioElement()._triggerError(4);

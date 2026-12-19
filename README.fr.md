@@ -537,7 +537,7 @@ Merci à **[RouterLab.ch](https://routerlab.ch/)** pour l'accès aux différents
 - Les cookies navigateur sont désactivés par défaut. Pour un usage volontaire : `YTDLP_COOKIES_BROWSER=chrome` (ou autre navigateur supporté).
 - Le cache audio est limité par défaut à **2 Go ou 100 pistes**, avec éviction LRU.
 - Deux extractions maximum sont exécutées en parallèle et la file d’attente est bornée.
-- Les lives, durées inconnues et pistes de plus de **30 minutes** sont refusés en mode DJ local.
+- Les fichiers locaux n'ont **aucune limite de durée** : un album de 40 minutes ou un live de plusieurs heures se chargent comme une piste de 3 minutes. Le backend DJ local ne refuse que les flux distants (live, durée inconnue) au-delà de sa limite d'extraction, réglable dans Paramètres → Serveur (4 heures par défaut).
 - Le scratch PCM complet est réservé aux pistes de **10 minutes maximum**.
 - Le premier lancement utilise des decks vides. La démo est disponible avec `?demo=1`.
 

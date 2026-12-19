@@ -153,5 +153,5 @@ A React Native 0.89.1 shell (`mobile/App.tsx`) hosts the same web UI in a `WebVi
 - Use explicit static allowlist; never use `express.static(ROOT)`.
 - No wildcard CORS on `/api`; keep `X-Local-Token` in memory only.
 - `createApp()` must remain importable without starting the server; `startServer()` handles startup.
-- Browser cookies are opt-in, cache is bounded, DJ tracks limited to 30 min, scratch slices to 10 min.
+- Browser cookies are opt-in, cache is bounded, scratch slices to 10 min. Local files have no duration limit.
 - See [`SECURITY.md`](SECURITY.md) for the full Content Security Policy rationale, the worker-src / blob: justification (Tone.js clock), local-host enforcement, and the token model.

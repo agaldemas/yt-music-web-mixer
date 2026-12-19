@@ -529,7 +529,7 @@ Thanks to **[RouterLab.ch](https://routerlab.ch/)** for providing access to the 
 - Browser-cookie access is disabled by default. Opt in explicitly with `YTDLP_COOKIES_BROWSER=chrome` (or another supported browser).
 - The audio cache defaults to **2 GB or 100 tracks**, with LRU eviction.
 - At most two extractions run concurrently and the waiting queue is bounded.
-- Lives, unknown durations, and tracks over **30 minutes** are rejected by the local DJ backend.
+- Local files have **no duration limit**: a 40-minute album or a multi-hour live loads like a 3-minute track. The local DJ backend only rejects remote streams (live, unknown duration) above its extraction limit, configurable in Settings → Server (default 4 hours).
 - Full PCM scratch is limited to tracks up to **10 minutes**.
 - First launch uses empty decks. The explicit demo is available with `?demo=1`.
 
