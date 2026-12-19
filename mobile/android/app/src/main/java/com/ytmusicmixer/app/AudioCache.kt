@@ -37,7 +37,13 @@ object AudioCache {
     /** Stage + percentage reported by `/api/progress/:id`. */
     data class Stage(val name: String, val percent: Int)
 
-    private const val MP3_BITRATE = "256k"
+    /**
+     * LAME VBR quality, identical to the desktop server's
+     * `yt-dlp --audio-quality 5` (~130 kbps): the source is already a lossy
+     * bestaudio stream, so a 256 kbps CBR re-encode only burned CPU, disk and
+     * cold-start time (~3.2 s per track on an emulator).
+     */
+    private const val MP3_QUALITY = "5"
     private const val MIN_VALID_BYTES = 2048L
 
     /** Pinned yt-dlp wheel shipped in `assets/python`; refresh when YouTube breaks it. */
@@ -101,26 +107,36 @@ object AudioCache {
             if (isReady(context, id, source)) return file
 
             stages[cacheKey] = Stage("extract", 2)
+            var mark = android.os.SystemClock.elapsedRealtime()
             val extracted = extract(context, id, source)
+            val extractMs = android.os.SystemClock.elapsedRealtime() - mark
             metas[cacheKey] = extracted.meta
 
             // yt-dlp downloads far faster than a plain HttpURLConnection (which
             // googlevideo throttles to a crawl): it chunks the ranges itself.
             stages[cacheKey] = Stage("download", 8)
+            mark = android.os.SystemClock.elapsedRealtime()
             val downloaded = downloadWithYtDlp(context, id, source, extracted) { percent ->
                 stages[cacheKey] = Stage("download", 8 + percent * 62 / 100)
             }
+            val downloadMs = android.os.SystemClock.elapsedRealtime() - mark
 
             stages[cacheKey] = Stage("convert", 72)
+            mark = android.os.SystemClock.elapsedRealtime()
             val target = File(audioDir(context), fileName(source, id).removeSuffix(".mp3") + ".tmp.mp3")
             if (target.exists()) target.delete()
             transcode(downloaded, target)
+            val convertMs = android.os.SystemClock.elapsedRealtime() - mark
             downloaded.delete()
 
             if (!target.exists() || target.length() <= MIN_VALID_BYTES) {
                 target.delete()
                 throw IllegalStateException("ffmpeg n'a produit aucun MP3 exploitable.")
             }
+            android.util.Log.d(
+                "AudioCache",
+                "cold $cacheKey extract=${extractMs}ms download=${downloadMs}ms convert=${convertMs}ms",
+            )
             if (file.exists()) file.delete()
             if (!target.renameTo(file)) {
                 target.copyTo(file, overwrite = true)
@@ -155,9 +171,14 @@ object AudioCache {
         if (pythonReady) return
         synchronized(this) {
             if (pythonReady) return
+            val startedAt = android.os.SystemClock.elapsedRealtime()
             YtDlp.init(context)
             installBundledYtDlp(context)
             pythonReady = true
+            android.util.Log.d(
+                "AudioCache",
+                "python init ${android.os.SystemClock.elapsedRealtime() - startedAt}ms",
+            )
         }
     }
 
@@ -325,8 +346,8 @@ object AudioCache {
         val command = buildString {
             append("-hide_banner -nostdin -y -i ")
             append(quoteArg(source.absolutePath))
-            append(" -vn -acodec libmp3lame -b:a ")
-            append(MP3_BITRATE)
+            append(" -vn -codec:a libmp3lame -q:a ")
+            append(MP3_QUALITY)
             append(" -id3v2_version 3 ")
             append(quoteArg(target.absolutePath))
         }
