@@ -331,6 +331,40 @@ function decodeId3Text(body) {
   return '';
 }
 
+function decodeId3SubText(body, start) {
+  const encoding = body[0];
+  const wide = encoding === 1 || encoding === 2;
+  const step = wide ? 2 : 1;
+  let end = start;
+  while (end + step <= body.length && (wide
+    ? (body[end] !== 0 || body[end + 1] !== 0)
+    : body[end] !== 0)) end += step;
+  const description = decodeId3Text(Buffer.concat([Buffer.from([encoding]), body.subarray(start, end)]));
+  return { description, next: Math.min(body.length, end + step) };
+}
+
+function readId3Comments(input) {
+  const b = Buffer.isBuffer(input) ? input : Buffer.from(input || []);
+  const parsed = parseId3v2(b);
+  const rows = [];
+  if (!parsed) return rows;
+  for (const frame of parsed.frames) {
+    if (frame.id !== 'COMM' && frame.id !== 'TXXX') continue;
+    const body = frame.body;
+    const start = frame.id === 'COMM' ? 4 : 1;
+    if (body.length <= start) continue;
+    const split = decodeId3SubText(body, start);
+    const text = decodeId3Text(Buffer.concat([Buffer.from([body[0]]), body.subarray(split.next)]));
+    if (!text) continue;
+    const row = { frame: frame.id, description: split.description, text };
+    if (frame.id === 'COMM' && split.description === 'YTWM' && text.startsWith('YTWM:')) {
+      try { row.ytwm = JSON.parse(text.slice(5)); } catch (_) { /* legacy comment */ }
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
 const ID3V1_GENRES = [
   'Blues', 'Classic Rock', 'Country', 'Dance', 'Disco', 'Funk', 'Grunge', 'Hip-Hop', 'Jazz', 'Metal',
   'New Age', 'Oldies', 'Other', 'Pop', 'R&B', 'Rap', 'Reggae', 'Rock', 'Techno', 'Industrial',
@@ -541,7 +575,7 @@ function buildLoopStamp(info) {
 module.exports = {
   fmtBytes, mimeForExt, extOf,
   runFfmpeg, embedThumbnail, cutAudioSegment,
-  parseId3v2, readId3TextTags, hasMetaStamp, setCommentJson,
+  parseId3v2, readId3TextTags, readId3Comments, hasMetaStamp, setCommentJson,
   rewriteId3Tags, rewriteMissingId3Tags, writeAtomicMp3, writeId3Tags, writeMissingId3Tags, buildLoopStamp,
   MAX_ARTWORK_BYTES,
 };

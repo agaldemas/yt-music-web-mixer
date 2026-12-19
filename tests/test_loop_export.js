@@ -9,6 +9,8 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { createApp } = require('../server/server');
+const { hasCached, extracting } = require('../server/extract');
+const { parseId3v2, readId3Comments } = require('../server/media');
 
 const ROOT = path.join(__dirname, '..');
 const ID = 'LOOPTEST01';
@@ -81,13 +83,23 @@ function makeMeta() {
   const base = 'http://127.0.0.1:' + server.address().port;
   const { token } = await (await fetch(base + '/api/session')).json();
   const H = { 'X-Local-Token': token };
+  assert.ok(hasCached(ID), 'fixture accessible au cache partagé du serveur');
+  assert.ok(!extracting.has(ID), 'fixture non verrouillé par une extraction concurrente');
 
   try {
-    // --- 1. Copie intégrale : octet pour octet ---
+    // --- 1. Copie intégrale : tag enrichi, audio inchangé ---
     const full = await fetch(base + '/api/download/' + ID, { headers: H });
     assert.equal(full.status, 200, 'copie intégrale doit répondre 200');
     const fullBuf = Buffer.from(await full.arrayBuffer());
-    assert.ok(fullBuf.equals(originalBytes), 'copie intégrale doit être identique au cache');
+    const fullTag = parseId3v2(fullBuf);
+    assert.ok(fullTag, 'la copie téléchargée porte un tag ID3 avec les métadonnées YouTube');
+    const fullMeta = readId3Comments(fullBuf).find((row) => row.ytwm && row.ytwm.version === 2);
+    assert.ok(fullMeta, 'le stamp YTWM versionné est présent dans le fichier sauvé');
+    assert.equal(fullMeta.ytwm.id, ID);
+    assert.equal(fullMeta.ytwm.views, 0, 'le champ vues est explicite quand YouTube ne le fournit pas');
+    const originalTag = parseId3v2(originalBytes);
+    assert.ok(fullBuf.subarray(fullTag.tagEnd).equals(originalBytes.subarray(originalTag ? originalTag.tagEnd : 0)),
+      'l’audio après tous les tags ID3 reste strictement inchangé');
 
     // --- 2. Découpe 10→20 : seul le passage central ---
     const cut = await fetch(base + '/api/download/' + ID + '?in=10&out=20', { headers: H });
@@ -127,7 +139,7 @@ function makeMeta() {
     assert.equal(json3.bpm, null, 'bpm doit être null quand inconnu');
 
     // --- 4. Cache intact après la découpe ---
-    assert.ok(fs.readFileSync(SRC).equals(originalBytes), 'le cache a été modifié');
+    assert.ok(fs.readFileSync(SRC).equals(originalBytes), 'l’export complet enrichit le fichier téléchargé sans modifier le cache');
 
     // --- 5. Bornes invalides ---
     for (const q of ['?in=20&out=10', '?in=-1&out=5', '?in=abc&out=5', '?in=5']) {

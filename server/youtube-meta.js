@@ -21,7 +21,7 @@ const {
   META_DIR, YTDLP_BIN, META_TIMEOUT_MS, YTDLP_COOKIES_BROWSER,
   RE_ANTIBOT, RE_COOKIES_ERR, META_OK_TTL_MS, META_ERR_TTL_MS,
 } = require('./config');
-const { hasMetaStamp, setCommentJson } = require('./media');
+const { setCommentJson, readId3Comments } = require('./media');
 
 // Métadonnées via oEmbed YouTube (PAS de yt-dlp). ~0,15 s, sans clé.
 // Renvoie { title, thumbnailUrl, uploader }. duration=0 (oEmbed ne la donne
@@ -220,51 +220,58 @@ function runMetaYtdlp(videoId) {
   });
 }
 
-// ===== Enrichissement du MP3 : commentaire JSON (id/title/uploader/duration/uploadDate) =====
-//
-// L'utilisateur veut les infos du popup DANS le fichier MP3, dans la limite
-// de ~3 ko. Les champs ID3 natifs (title/artist/date/description) sont déjà
-// écrits par yt-dlp --embed-metadata, et la pochette YouTube est embarquée
-// en APIC par embedThumbnail (AVANT cette étape). On ajoute ici UN
-// commentaire JSON compact avec ce qui n'a pas de frame ID3 standard : id
-// vidéo, uploader, durée, date de publication ISO. Le nombre de vues n'est
-// PAS embarqué (inutile dans un fichier audio).
-//
-// ⚠ POCHETTE (APIC) : elle est CONSERVÉE telle quelle. On ne fait PAS
-// repasser le fichier par ffmpeg pour tagger (ffmpeg -map 0:a droperait la
-// frame APIC) : on réécrit le tag ID3 en binaire (parseId3v2 +
-// setCommentJson) en ne supprimant que les anciens commentaires COMM, sans
-// jamais toucher aux autres frames ni à l'audio (ré-encodage zéro).
-//
-// Idempotent : hasMetaStamp → skip.
+// ===== Enrichissement du MP3 : commentaire JSON versionné =====
+// yt-dlp --embed-metadata écrit déjà les frames ID3 standard et la description
+// complète; ce commentaire compact ajoute ce qui n'a pas de frame standard
+// (ID d'origine, vues, date exacte). Un fichier local expose ensuite le stamp
+// ET les autres commentaires via AudioInfo, sans refaire de requête réseau.
+const popupMetaFetching = new Map();
+const MAX_POPUP_ID3_BYTES = 20 * 1024 * 1024;
+
+function readPopupId3Tag(mp3Path) {
+  let fd = null;
+  try {
+    fd = fs.openSync(mp3Path, 'r');
+    const head = Buffer.alloc(10);
+    if (fs.readSync(fd, head, 0, head.length, 0) < 10 || head.toString('latin1', 0, 3) !== 'ID3') return Buffer.alloc(0);
+    const declared = 10 + (head[6] & 0x7f) * 0x200000 + (head[7] & 0x7f) * 0x4000
+      + (head[8] & 0x7f) * 0x80 + (head[9] & 0x7f);
+    const length = Math.min(fs.statSync(mp3Path).size, declared, MAX_POPUP_ID3_BYTES);
+    const tag = Buffer.alloc(length);
+    fs.readSync(fd, tag, 0, length, 0);
+    return tag;
+  } catch (_) { return Buffer.alloc(0); }
+  finally { if (fd !== null) { try { fs.closeSync(fd); } catch (_) {} } }
+}
+
+function hasCompletePopupMeta(mp3Path) {
+  return readId3Comments(readPopupId3Tag(mp3Path)).some((row) =>
+    row.frame === 'COMM' && row.description === 'YTWM' && row.ytwm && row.ytwm.version === 2);
+}
+
 function embedPopupMeta(mp3Path, videoId) {
-  return new Promise((resolve) => {
-    if (hasMetaStamp(mp3Path)) { resolve(); return; } // déjà enrichi, skip
-    fetchMetaEnriched(videoId)
-      .then((meta) => {
-        let payload = JSON.stringify({
-          id: videoId,
-          title: String(meta.title || '').slice(0, 500),
-          uploader: String(meta.uploader || '').slice(0, 500),
-          duration: Number(meta.duration) || 0,
-          uploadDate: meta.uploadDate || '',
-        });
-        // Réduire les champs tout en conservant un JSON valide et <= 3 ko.
-        if (Buffer.byteLength(payload, 'utf8') > 3072) {
-          const compact = JSON.parse(payload);
-          compact.title = String(compact.title || '').slice(0, 240);
-          compact.uploader = String(compact.uploader || '').slice(0, 240);
-          payload = JSON.stringify(compact);
-        }
-        return 'YTWM:' + payload; // préfixe détectable (stamp) : description COMM = YTWM
-      })
-      .then((stamped) => setCommentJson(mp3Path, stamped))
-      .catch((err) => {
-        console.warn('[server] Métadonnées popup non embarquées (' + videoId + ') :', err.message || err);
-        try { fs.unlinkSync(mp3Path + '.meta.mp3'); } catch (_) {}
-      })
-      .finally(() => resolve());
-  });
+  if (hasCompletePopupMeta(mp3Path)) return Promise.resolve();
+  if (popupMetaFetching.has(mp3Path)) return popupMetaFetching.get(mp3Path);
+  const job = fetchMetaEnriched(videoId)
+    .then((meta) => {
+      const payload = JSON.stringify({
+        version: 2,
+        id: videoId,
+        title: String(meta.title || '').slice(0, 500),
+        uploader: String(meta.uploader || '').slice(0, 500),
+        duration: Number(meta.duration) || 0,
+        uploadDate: meta.uploadDate || '',
+        views: Number(meta.views) || 0,
+      });
+      return setCommentJson(mp3Path, 'YTWM:' + payload);
+    })
+    .catch((err) => {
+      console.warn('[server] Métadonnées popup non embarquées (' + videoId + ') :', err.message || err);
+      try { fs.unlinkSync(mp3Path + '.meta.mp3'); } catch (_) {}
+    })
+    .finally(() => popupMetaFetching.delete(mp3Path));
+  popupMetaFetching.set(mp3Path, job);
+  return job;
 }
 
 module.exports = {

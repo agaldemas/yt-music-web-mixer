@@ -12,15 +12,14 @@
   };
   // Formats dont la fiche technique est lisible localement (l'identification
   // réseau et l'écriture des tags, elles, restent réservées aux MP3).
-  var dialog = null;
+  var panel = null;
   var statusNode = null;
   var candidatesNode = null;
+  // Écouteurs déjà posés (voir `init`).
+  var wired = false;
   var fieldsNode = null;
   var processNode = null;
   var artworkNode = null;
-  var infoNode = null;
-  var infoBriefNode = null;
-  var infoListNode = null;
   var filenameInput = null;
   var saveButton = null;
   var current = null;
@@ -59,50 +58,26 @@
     return isMp3(name);
   }
 
-  // ---- fiche technique du fichier (indépendante de l'identification) ----
-  function lang() {
-    return window.I18n && typeof window.I18n.getLanguage === 'function' ? window.I18n.getLanguage() : 'fr';
-  }
-
-  // Mise en forme partagée avec le bandeau now-playing : `AudioInfo.format`.
-  function renderInfo(info) {
-    if (!infoNode || !infoBriefNode || !infoListNode) return;
-    infoListNode.textContent = '';
-    infoBriefNode.textContent = '';
-    if (!info || !window.AudioInfo || typeof window.AudioInfo.format !== 'function') {
-      infoNode.hidden = true;
-      return;
-    }
-    var rendered = window.AudioInfo.format(info, t);
-    window.AudioInfo.renderRows(infoListNode, rendered.rows);
-    infoBriefNode.textContent = rendered.brief;
-    infoNode.hidden = false;
-  }
-
-  // Lecture de l'en-tête audio : affichée dès l'ouverture, sans attendre ni
-  // dépendre du résultat de la recherche.
-  function loadInfo(source) {
-    if (!window.AudioInfo || typeof window.AudioInfo.inspect !== 'function') return;
-    var generation = ++infoGeneration;
-    window.AudioInfo.inspect(source).then(function (info) {
-      if (generation !== infoGeneration) return;
-      renderInfo(info);
-    }).catch(function () {
-      if (generation !== infoGeneration) return;
-      renderInfo(null);
-    });
-  }
-
   function sourceForDeck(deck) {
     var state = window.state;
     var player = state && state.players && state.players[deck];
-    if (!state || !player || !state.sourceKind || state.sourceKind[deck] !== 'local') return null;
-    var local = state.localFiles && state.localFiles[deck];
-    if (local && typeof local.arrayBuffer === 'function' && isAudio(local.name)) {
-      return { kind: 'file', file: local, path: String(state.localQueuePaths && state.localQueuePaths[deck] || '') };
+    if (!state || !player || !state.sourceKind) return null;
+    var kind = state.sourceKind[deck];
+    if (kind === 'local') {
+      var local = state.localFiles && state.localFiles[deck];
+      if (local && typeof local.arrayBuffer === 'function' && isAudio(local.name)) {
+        return { kind: 'file', file: local, path: String(state.localQueuePaths && state.localQueuePaths[deck] || '') };
+      }
+      var localPath = String(player.lastLocalPath || state.localQueuePaths && state.localQueuePaths[deck] || '');
+      if (isAudio(localPath)) return { kind: 'path', path: localPath, name: localPath.split('/').pop() };
+      return null;
     }
-    var localPath = String(player.lastLocalPath || state.localQueuePaths && state.localQueuePaths[deck] || '');
-    if (isAudio(localPath)) return { kind: 'path', path: localPath, name: localPath.split('/').pop() };
+    if ((kind === 'youtube' || kind === 'soundcloud') && state.videoIds && state.videoIds[deck]) {
+      return {
+        kind: 'cached', id: String(state.videoIds[deck]), src: kind === 'soundcloud' ? 'sc' : 'yt',
+        name: String(state.videoIds[deck]) + '.mp3', deck: deck,
+      };
+    }
     return null;
   }
 
@@ -113,28 +88,21 @@
   }
 
   function setBusy(busy) {
-    if (saveButton) saveButton.disabled = !!busy || !current || !current.mp3 || !current.readyToSave || !filenameInput || !String(filenameInput.value || '').trim();
-    if (candidatesNode) candidatesNode.disabled = !!busy;
+    if (saveButton) saveButton.disabled = !!busy || !current || !current.saveAllowed || !current.mp3 || !current.readyToSave || !filenameInput || !String(filenameInput.value || '').trim();
+    // Plus de sélecteur : les correspondances sont du texte (ou des lignes
+    // cliquables quand AcoustID en propose plusieurs).
   }
 
   function openDialog() {
-    if (!dialog) return false;
-    if (typeof dialog.showModal === 'function') {
-      if (!dialog.open) dialog.showModal();
-    } else {
-      dialog.setAttribute('open', '');
-    }
+    if (!panel) return false;
+    panel.hidden = false;
     return true;
   }
 
   function closeDialog() {
-    if (!dialog) return;
-    if (typeof dialog.close === 'function') dialog.close();
-    else dialog.removeAttribute('open');
+    if (panel) panel.hidden = true;
     current = null;
     requestGeneration += 1;
-    infoGeneration += 1;
-    renderInfo(null);
     if (fieldsNode) fieldsNode.hidden = true;
     if (saveButton) saveButton.disabled = true;
   }
@@ -155,13 +123,14 @@
     if (code === 'acoustid-rate-limited') return 'acoustidRateLimited';
     if (code === 'musicbrainz-rate-limited') return 'metadataUnavailable';
     if (code === 'filename-conflict') return 'filenameConflict';
+    if (code === 'audio-not-cached') return 'audioNotCached';
     if (code === 'invalid-filename' || code === 'filename-metadata-missing') return 'invalidFilename';
     if (code === 'invalid-artwork') return 'invalidArtwork';
     if (code === 'upload-too-large' || code === 'unsupported-audio' || code === 'shazam-signature') return 'requestFailed';
     return 'requestFailed';
   }
 
-  function identifyRequest(source) {
+  function identifyRequest(source, body, startSec) {
     if (!window.LocalAPI || typeof window.LocalAPI.fetch !== 'function' || !window.LocalAPI.available()) {
       return Promise.reject(Object.assign(new Error(t('backendUnavailable')), { code: 'backend-unavailable' }));
     }
@@ -176,27 +145,95 @@
     } catch (_) {}
     if (source.kind === 'path') {
       return window.LocalAPI.fetch('/api/identify', {
-        method: 'POST',
-        headers: headers,
-        body: JSON.stringify({ path: source.path })
+        method: 'POST', headers: headers,
+        body: JSON.stringify({ path: source.path, startSec: Math.max(0, Number(startSec) || 0) })
       });
     }
-    var body = source.file;
-    if (body && Number(body.size) > MAX_UPLOAD_BYTES && typeof body.slice === 'function') {
-      body = body.slice(0, MAX_UPLOAD_BYTES);
+    if (source.kind === 'cached') {
+      return window.LocalAPI.fetch('/api/identify', {
+        method: 'POST', headers: headers,
+        body: JSON.stringify({ id: source.id, src: source.src, startSec: Math.max(0, Number(startSec) || 0) })
+      });
+    }
+    var payload = body || source.file;
+    if (payload && Number(payload.size) > MAX_UPLOAD_BYTES && typeof payload.slice === 'function') {
+      payload = payload.slice(0, MAX_UPLOAD_BYTES);
     }
     return window.LocalAPI.fetch('/api/identify', {
       method: 'POST',
       headers: headers,
-      body: body
+      body: payload
     });
+  }
+
+  // « 0:47 » — position lisible dans le journal du processus.
+  function clockAt(seconds) {
+    var total = Math.max(0, Math.round(Number(seconds) || 0));
+    var minutes = Math.floor(total / 60);
+    var rest = total % 60;
+    return minutes + ':' + (rest < 10 ? '0' : '') + rest;
+  }
+
+  // Où prendre la signature. Un morceau ne commence pas forcément par de la
+  // musique : on part de la position demandée (le cue / la lecture en cours sur
+  // un deck) et on saute le silence de tête déjà mesuré pour le mix
+  // (`TrackSilence`, même analyse de niveau que §28.12). Sans mesure, la
+  // position demandée est utilisée telle quelle : c'est déjà mieux que 0.
+  function deckCuePosition(deck) {
+    var state = window.state;
+    var player = state && state.players && state.players[deck];
+    var at = player && typeof player.getCurrentTime === 'function' ? Number(player.getCurrentTime()) : 0;
+    if (!Number.isFinite(at) || at < 0.5) {
+      var cue = state && state.cue ? Number(state.cue[deck]) : 0;
+      if (Number.isFinite(cue) && cue > 0.5) at = cue;
+    }
+    return Number.isFinite(at) && at > 0 ? at : 0;
+  }
+
+  function probeStartSec(deck, cueAt) {
+    var silence = window.TrackSilence;
+    var state = window.state;
+    var player = state && state.players && state.players[deck];
+    var duration = player && typeof player.getDuration === 'function' ? Number(player.getDuration()) || 0 : 0;
+    var fallback = { startSec: cueAt, measured: false, duration: duration };
+    if (!deck || !current || !silence || typeof silence.measure !== 'function') return Promise.resolve(fallback);
+    var key = String((current.source && (current.source.path || current.source.name)) || '');
+    return Promise.resolve(silence.measure({
+      key: key, deck: deck, cueAt: cueAt, endAt: duration, duration: duration,
+    })).then(function (result) {
+      var head = result ? Number(result.headSilence) || 0 : 0;
+      var start = cueAt + Math.max(0, head);
+      if (duration > 12) start = Math.min(start, duration - 12);
+      return { startSec: Math.max(0, start), measured: head > 0.05, duration: duration };
+    }).catch(function () { return fallback; });
+  }
+
+  // Corps envoyé au back-end. Un fichier choisi dans le navigateur n'a pas de
+  // chemin côté serveur : la tranche MP3 est découpée ici (même module que le
+  // scratch et la mesure de silence). Échec → on envoie la tête du fichier.
+  function sampleBody(source, startSec) {
+    if (source.kind !== 'file' || !source.file || startSec < 0.5) return Promise.resolve(source.file);
+    var Mp3Slice = window.Mp3Slice;
+    if (!Mp3Slice || typeof Mp3Slice.sliceMp3Window !== 'function' || !isMp3(source.name || source.path)) {
+      return Promise.resolve(source.file);
+    }
+    if (typeof source.file.arrayBuffer !== 'function') return Promise.resolve(source.file);
+    return source.file.arrayBuffer().then(function (buffer) {
+      var duration = Number(source.duration) || 0;
+      if (!duration) return source.file;
+      var slice = Mp3Slice.sliceMp3Window(buffer, duration, startSec, 12, { beforeSec: 0, afterSec: 12 });
+      if (!slice || !slice.buffer || !slice.buffer.byteLength) return source.file;
+      return new Blob([slice.buffer], { type: source.file.type || 'audio/mpeg' });
+    }).catch(function () { return source.file; });
   }
 
   function optionLabel(match) {
     var parts = [match.title || match.recordingId, match.artist || ''];
     if (Number.isFinite(Number(match.score))) parts.push(Math.round(Number(match.score) * 100) + '%');
     else if (match.provider) parts.push(String(match.provider));
-    return parts.filter(Boolean).join(' — ');
+    var label = parts.filter(Boolean).join(' — ');
+    if (match.confirmedBy) label += ' · ' + t('confirmedBy').replace('{{provider}}', String(match.confirmedBy));
+    return label;
   }
 
   function cleanFilenamePart(value) {
@@ -222,7 +259,7 @@
       if (!input) return;
       var currentValue = String(existing[key] || '');
       input.value = currentValue || String(tags[key] || '');
-      input.readOnly = !current.mp3;
+      input.readOnly = !current.saveAllowed || !current.mp3;
     });
     // Une pochette déjà présente dans le fichier est conservée : seule une
     // image choisie explicitement par l'utilisateur la remplace.
@@ -233,7 +270,7 @@
     // Sans MP3, les tags trouvés restent un aperçu en lecture seule : le
     // fichier ne peut pas recevoir d'ID3, donc pas de renommage non plus.
     var nameRow = filenameInput && filenameInput.parentElement;
-    if (nameRow) nameRow.hidden = !current.mp3;
+    if (nameRow) nameRow.hidden = !current.saveAllowed || !current.mp3;
     if (artworkNode) {
       var player = window.state && window.state.players && window.state.players[current.deck];
       var existingCover = current.existingArtwork && player && player.lastLocalCover;
@@ -252,10 +289,12 @@
     saveButton.disabled = !current.mp3 || !filenameInput || !filenameInput.value;
   }
 
-  function loadCandidate() {
-    if (!current || !candidatesNode || !candidatesNode.value) return Promise.resolve(false);
-    var match = current.matches.find(function (item) { return item.recordingId === candidatesNode.value; });
+  function loadCandidate(recordingId) {
+    if (!current) return Promise.resolve(false);
+    var wanted = String(recordingId || current.recordingId || '');
+    var match = current.matches.find(function (item) { return item.recordingId === wanted; });
     if (!match) return Promise.resolve(false);
+    markCandidate(match.recordingId);
     var generation = ++requestGeneration;
     current.readyToSave = false;
     current.recordingId = match.recordingId;
@@ -290,52 +329,88 @@
     }).finally(function () { setBusy(false); });
   }
 
+  // Les correspondances s'affichent en texte sélectionnable (copiable), jamais
+  // dans un menu déroulant : une seule correspondance Shazam est la règle, il
+  // n'y a rien à choisir. Quand le repli AcoustID en propose plusieurs, chaque
+  // ligne devient un bouton qui recharge la fiche de ce candidat.
   function fillCandidates(matches) {
     candidatesNode.textContent = '';
+    current.matches = matches;
+    if (!matches.length) return Promise.resolve(false);
+    var multiple = matches.length > 1;
     matches.forEach(function (match) {
-      var option = document.createElement('option');
-      option.value = match.recordingId;
-      option.textContent = optionLabel(match);
-      candidatesNode.appendChild(option);
+      var line = document.createElement(multiple ? 'button' : 'p');
+      if (multiple) line.type = 'button';
+      line.className = multiple ? 'identify-candidate-choice' : 'identify-candidate-value';
+      line.dataset.recordingId = match.recordingId;
+      line.textContent = optionLabel(match);
+      if (multiple) line.setAttribute('aria-pressed', 'false');
+      candidatesNode.appendChild(line);
     });
     candidatesNode.hidden = false;
-    current.matches = matches;
-    if (matches.length) {
-      candidatesNode.value = matches[0].recordingId;
-      addProcess('matchesFound', { count: matches.length, provider: matches[0].provider || 'Shazam' });
-      if (matches[0].provider === 'AcoustID') addProcess('acoustidFallbackUsed');
-      return loadCandidate();
-    }
-    return Promise.resolve(false);
+    current.recordingId = matches[0].recordingId;
+    if (multiple) markCandidate(current.recordingId);
+    addProcess('matchesFound', { count: matches.length, provider: matches[0].provider || 'Shazam' });
+    if (matches[0].provider === 'AcoustID') addProcess('acoustidFallbackUsed');
+    return loadCandidate(current.recordingId);
   }
 
-  function identify(deck, sourceOverride, origin) {
+  // Marque la ligne retenue ; sans plusieurs candidats il n'y a rien à marquer.
+  function markCandidate(recordingId) {
+    if (!candidatesNode) return;
+    var lines = candidatesNode.querySelectorAll('.identify-candidate-choice');
+    for (var i = 0; i < lines.length; i += 1) {
+      lines[i].setAttribute('aria-pressed', lines[i].dataset.recordingId === recordingId ? 'true' : 'false');
+    }
+  }
+
+  function identify(deck, sourceOverride, origin, trackItem) {
     var source = sourceOverride || sourceForDeck(deck);
     if (!source) return false;
-    current = { deck: deck || '', source: source, origin: origin || 'deck', matches: [], existingTags: {}, existingArtwork: false, artwork: null, recordingId: '', readyToSave: false, mp3: isMp3(source.name || source.path) };
-    if (!openDialog()) return;
-    fieldsNode.hidden = true;
-    saveButton.disabled = true;
+    var saveAllowed = source.kind === 'file' || source.kind === 'path';
+    current = {
+      deck: deck || '', source: source, origin: origin || 'deck', item: trackItem || null,
+      matches: [], existingTags: {}, existingArtwork: false, artwork: null, recordingId: '',
+      readyToSave: false, saveAllowed: saveAllowed, mp3: isMp3(source.name || source.path),
+    };
+    if (!openDialog()) return false;
+    if (fieldsNode) fieldsNode.hidden = true;
+    if (saveButton) saveButton.disabled = true;
     candidatesNode.hidden = true;
     candidatesNode.textContent = '';
     if (artworkNode) { artworkNode.removeAttribute('src'); artworkNode.hidden = true; }
     if (filenameInput) filenameInput.value = '';
     manualFilename = false;
     clearProcess();
-    renderInfo(null);
-    loadInfo(source);
     addProcess('processStarted');
     setStatus('checking');
     var generation = ++requestGeneration;
-    identifyRequest(source).then(function (response) {
+    // Signature prise là où le son est probant : position de lecture du deck
+    // (ou son cue) puis, si la mesure de silence le dit, après l'intro muette.
+    var cueAt = (origin || 'deck') === 'deck' && deck ? deckCuePosition(deck) : 0;
+    probeStartSec(origin === 'playlist' ? '' : deck, cueAt).then(function (probe) {
+      if (!current || generation !== requestGeneration) return null;
+      current.startSec = probe.startSec;
+      if (probe.startSec >= 0.5) addProcess('signatureWindow', { time: clockAt(probe.startSec) });
+      return sampleBody(source, probe.startSec).then(function (payload) {
+        if (!current || generation !== requestGeneration) return null;
+        return identifyRequest(source, payload, probe.startSec);
+      });
+    }).then(function (response) {
+      if (!response) return null;
       if (!response.ok) return apiError(response);
       return response.json();
     }).then(function (result) {
-      if (!current || generation !== requestGeneration) return;
+      if (!result || !current || generation !== requestGeneration) return;
       current.existingTags = result.existingTags || {};
       current.existingArtwork = !!result.hasArtwork;
       current.acoustidFallbackAvailable = !!result.acoustidFallbackAvailable;
       addProcess('fingerprintDone');
+      var acoustid = result.acoustid;
+      if (acoustid && acoustid.checked) {
+        addProcess(acoustid.confirmed ? 'acoustidConfirmed' : 'acoustidChecked');
+        if (acoustid.added) addProcess('acoustidAdded', { count: acoustid.added });
+      }
       var noMatch = !result.matches || !result.matches.length;
       if (!result.matches || !result.matches.length) {
         var noMatchKey = current.acoustidFallbackAvailable ? 'noMatch' : 'noMatchNeedsAcoustidKey';
@@ -357,25 +432,46 @@
     });
   }
 
-  function identifyPlaylistItem(item) {
-    var path = String(item && item.path || '');
-    if (!item || item.src !== 'local' || !isAudio(path)) return false;
-    return identify('', { kind: 'path', path: path, name: path.split('/').pop() }, 'playlist');
+  function identifyTrack(item) {
+    if (!item || !item.src) return false;
+    if (item.deck) {
+      var deckSource = sourceForDeck(item.deck);
+      if (!deckSource) return false;
+      return identify(item.deck, deckSource, 'deck', item);
+    }
+    if (item.src === 'local') {
+      var localPath = String(item.path || '');
+      if (!isAudio(localPath)) return false;
+      return identify('', { kind: 'path', path: localPath, name: localPath.split('/').pop() }, 'playlist', item);
+    }
+    if (item.src === 'yt' || item.src === 'sc') {
+      var id = String(item.id || '');
+      if (!id) return false;
+      return identify('', { kind: 'cached', id: id, src: item.src, name: id + '.mp3' }, 'playlist', item);
+    }
+    return false;
   }
 
+  // Compatibilité d'API utilisée par d'anciennes vues/test fixtures.
+  function identifyPlaylistItem(item) { return identifyTrack(item); }
+
   function currentStillLoaded() {
-    if (!current || !window.state) return false;
+    if (!current) return false;
     if (current.origin === 'playlist') {
       var queue = window.QueuePanel;
-      if (!queue || typeof queue.items !== 'function') return false;
+      if (!queue || typeof queue.items !== 'function' || !current.item) return false;
       return queue.items().some(function (item) {
-        return item && item.src === 'local' && String(item.path || '') === current.source.path;
+        return item && item.src === current.item.src
+          && String(item.src === 'local' ? item.path : item.id) === String(current.item.src === 'local' ? current.item.path : current.item.id);
       });
     }
-    if (!current.deck || window.state.sourceKind[current.deck] !== 'local') return false;
-    var player = window.state.players && window.state.players[current.deck];
-    if (current.source.kind === 'file') return window.state.localFiles && window.state.localFiles[current.deck] === current.source.file;
-    return !!player && String(player.lastLocalPath || window.state.localQueuePaths && window.state.localQueuePaths[current.deck] || '') === current.source.path;
+    var state = window.state;
+    if (!state || !current.deck) return false;
+    var player = state.players && state.players[current.deck];
+    if (current.source.kind === 'cached') return !!state.videoIds && String(state.videoIds[current.deck]) === String(current.source.id);
+    if (state.sourceKind[current.deck] !== 'local') return false;
+    if (current.source.kind === 'file') return state.localFiles && state.localFiles[current.deck] === current.source.file;
+    return !!player && String(player.lastLocalPath || state.localQueuePaths && state.localQueuePaths[current.deck] || '') === current.source.path;
   }
 
   function collectTags() {
@@ -464,7 +560,7 @@
   }
 
   function saveTags() {
-    if (!current || !current.mp3 || !current.readyToSave || !currentStillLoaded()) {
+    if (!current || !current.saveAllowed || !current.mp3 || !current.readyToSave || !currentStillLoaded()) {
       setStatus('requestFailed');
       return Promise.resolve(false);
     }
@@ -612,19 +708,21 @@
   }
 
   function init() {
-    dialog = document.getElementById('identify-song-dialog');
+    panel = document.getElementById('identify-song-panel');
     statusNode = document.getElementById('identify-song-status');
     processNode = document.getElementById('identify-song-process');
     candidatesNode = document.getElementById('identify-song-candidate');
     fieldsNode = document.getElementById('identify-song-fields');
     artworkNode = document.getElementById('identify-song-artwork');
-    infoNode = document.getElementById('identify-audio-info');
-    infoBriefNode = document.getElementById('identify-audio-info-brief');
-    infoListNode = document.getElementById('identify-audio-info-list');
     filenameInput = document.getElementById('identify-file-name');
     saveButton = document.getElementById('identify-song-save');
-    if (!dialog || !statusNode || !processNode || !candidatesNode || !fieldsNode || !artworkNode || !filenameInput || !saveButton) return;
+    if (!panel || !statusNode || !processNode || !candidatesNode || !fieldsNode || !artworkNode || !filenameInput || !saveButton) return;
     ['A', 'B'].forEach(function (deck) { syncDeck(deck); });
+    // Le module s'initialise seul au chargement ; un appel explicite d'`init()`
+    // ne doit pas câbler deux fois les mêmes écouteurs (double sauvegarde,
+    // double chargement d'une correspondance).
+    if (wired) return;
+    wired = true;
     Object.keys(FIELD_IDS).forEach(function (key) {
       var input = document.getElementById(FIELD_IDS[key]);
       if (input) input.addEventListener('input', function () {
@@ -636,16 +734,20 @@
       manualFilename = true;
       setBusy(false);
     });
-    candidatesNode.addEventListener('change', loadCandidate);
+    candidatesNode.addEventListener('click', function (event) {
+      var line = event.target && event.target.closest ? event.target.closest('.identify-candidate-choice') : null;
+      if (!line) return;
+      loadCandidate(line.dataset.recordingId);
+    });
     saveButton.addEventListener('click', saveTags);
     var cancel = document.getElementById('identify-song-cancel');
     if (cancel) cancel.addEventListener('click', closeDialog);
-    var closeButton = document.getElementById('identify-song-close');
-    if (closeButton) closeButton.addEventListener('click', closeDialog);
-    dialog.addEventListener('cancel', function () { closeDialog(); });
   }
 
-  window.IdentifySong = { init: init, syncDeck: syncDeck, identify: identify, identifyPlaylistItem: identifyPlaylistItem };
+  window.IdentifySong = {
+    init: init, syncDeck: syncDeck, identify: identify, identifyTrack: identifyTrack,
+    identifyPlaylistItem: identifyPlaylistItem, close: closeDialog,
+  };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();

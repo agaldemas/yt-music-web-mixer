@@ -6,8 +6,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { limits } = require('../config');
+const { limits, RE_VIDEOID } = require('../config');
+const { RE_SOUND_CLOUD_ID } = require('../soundcloud');
 const { detectRoot, resolveFile, safeRelative } = require('../library');
+const { cachePathFor, hasCached } = require('../extract');
 const { rewriteMissingId3Tags, writeAtomicMp3, readId3TextTags, parseId3v2, MAX_ARTWORK_BYTES } = require('../media');
 const { createMusicRecognition } = require('../music-recognition');
 
@@ -93,7 +95,7 @@ function responseError(res, error) {
   const status = code === 'invalid-local-path' || code === 'unsupported-audio' || code === 'invalid-request'
     || code === 'recognition-invalid-id' || code === 'acoustid-app-key-invalid' || code === 'invalid-filename'
     || code === 'filename-metadata-missing' ? 400
-    : code === 'library-missing' || code === 'library-file-missing' ? 404
+    : code === 'library-missing' || code === 'library-file-missing' || code === 'audio-not-cached' ? 404
       : code === 'filename-conflict' || code === 'shazam-match-expired' ? 409
         : code === 'shazam-unavailable' || code === 'fpcalc-missing' ? 503
           : code === 'recognition-timeout' ? 504
@@ -343,6 +345,22 @@ function register(app, dependencies) {
           error.code = 'upload-too-large';
           throw error;
         }
+      } else if (req.body && typeof req.body.id === 'string') {
+        const id = String(req.body.id || '');
+        const src = req.body.src === undefined ? 'yt' : String(req.body.src);
+        const valid = (src === 'yt' && RE_VIDEOID.test(id)) || (src === 'sc' && RE_SOUND_CLOUD_ID.test(id));
+        if (!valid) {
+          const error = new Error('Identifiant ou source invalide.');
+          error.code = 'invalid-request';
+          throw error;
+        }
+        const key = src === 'sc' ? 'sc.' + id : id;
+        if (!hasCached(key)) {
+          const error = new Error('Le MP3 local n’est pas encore en cache pour cette piste.');
+          error.code = 'audio-not-cached';
+          throw error;
+        }
+        file = cachePathFor(key);
       } else {
         const error = new Error('Fournir un chemin local ou le contenu d’un fichier audio.');
         error.code = 'invalid-request';
@@ -350,7 +368,13 @@ function register(app, dependencies) {
       }
       const appKey = String(req.get('Acoustid-App-Key') || '').trim();
       const userKey = String(req.get('Acoustid-User-Key') || '').trim();
-      const matches = await recognizer.identifyFile(file, appKey, userKey);
+      // La signature peut être prise ailleurs qu'au début du fichier : le client
+      // envoie la position (cue du deck, ou premier son soutenu mesuré).
+      const wantedStart = Math.max(0, Number(req.body && req.body.startSec) || 0);
+      const detailed = typeof recognizer.identify === 'function'
+        ? await recognizer.identify(file, appKey, userKey, { startSec: wantedStart })
+        : { matches: await recognizer.identifyFile(file, appKey, userKey), acoustid: null, startSec: 0 };
+      const matches = detailed.matches || [];
       const fileBuffer = fs.readFileSync(file);
       const existingTags = readId3TextTags(fileBuffer);
       const parsed = parseId3v2(fileBuffer);
@@ -359,6 +383,8 @@ function register(app, dependencies) {
       res.json({
         matched: matches.length > 0,
         matches,
+        startSec: Number(detailed.startSec) || 0,
+        acoustid: detailed.acoustid || null,
         existingTags,
         hasArtwork: !!(parsed && parsed.frames.some((frame) => frame.id === 'APIC')),
         acoustidFallbackAvailable: !!(appKey || recognitionStatus.acoustidFallbackAvailable),

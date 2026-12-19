@@ -58,9 +58,42 @@
     return { version: version, frames: frames };
   }
 
+  function commentFrames(buffer) {
+    var tag = parseTag(buffer);
+    if (!tag) return [];
+    var rows = [];
+    tag.frames.forEach(function (frame) {
+      if (frame.id !== 'COMM' && frame.id !== 'TXXX') return;
+      var body = frame.body;
+      if (!body || body.length < 5) return;
+      var encoding = body[0];
+      var wide = encoding === 1 || encoding === 2;
+      var sep = wide ? 2 : 1;
+      var start = frame.id === 'COMM' ? 4 : 1;
+      var end = start;
+      while (end + sep <= body.length && (wide
+        ? (body[end] !== 0 || body[end + 1] !== 0)
+        : body[end] !== 0)) end += sep;
+      var description = decodeText(new Uint8Array([encoding].concat(Array.from(body.slice(start, end)))));
+      var textStart = Math.min(body.length, end + sep);
+      var value = decodeText(new Uint8Array([encoding].concat(Array.from(body.slice(textStart)))));
+      if (!value) return;
+      var row = { frame: frame.id, description: description, text: value };
+      if (frame.id === 'COMM' && description === 'YTWM' && value.indexOf('YTWM:') === 0) {
+        try { row.ytwm = JSON.parse(value.slice(5)); } catch (_) { /* ancien stamp non-JSON */ }
+      }
+      rows.push(row);
+    });
+    return rows;
+  }
+
+  function userTextFrames(buffer) {
+    return commentFrames(buffer).filter(function (row) { return row.frame === 'TXXX'; });
+  }
+
   function metadata(buffer, fileName) {
     var tag = parseTag(buffer);
-    var result = { title: fileName || '', artist: '', album: '', date: '', genre: '', track: '' };
+    var result = { title: fileName || '', artist: '', album: '', date: '', genre: '', track: '', comments: [], userText: [] };
     if (!tag) return result;
     var fields = {
       TIT2: 'title', TPE1: 'artist', TALB: 'album', TDRC: 'date', TYER: 'date', TCON: 'genre', TRCK: 'track'
@@ -73,6 +106,10 @@
         if (value) { result[key] = value; seen[key] = true; }
       }
     });
+    result.comments = commentFrames(buffer).filter(function (row) { return row.frame === 'COMM'; });
+    result.userText = userTextFrames(buffer);
+    var stamp = result.comments.find(function (row) { return row.ytwm && typeof row.ytwm === 'object'; });
+    if (stamp) result.ytwm = stamp.ytwm;
     return result;
   }
 
@@ -122,6 +159,8 @@
   window.ID3 = {
     parseTag: parseTag,
     metadata: metadata,
+    comments: commentFrames,
+    userTextFrames: userTextFrames,
     picture: picture,
     pictureUrl: pictureUrl,
     tagLength: tagLength,

@@ -8,37 +8,37 @@ const { JSDOM } = require('jsdom');
 
 const ROOT = path.resolve(__dirname, '..');
 const html = `<!doctype html><html><body>
-  <button id="deck-identify-song-a" data-deck="A" hidden></button>
-  <button id="deck-identify-song-b" data-deck="B" hidden></button>
-  <dialog id="identify-song-dialog">
-    <ol id="identify-song-process"></ol><p id="identify-song-status"></p>
-    <details id="identify-audio-info" hidden><summary><span></span><span id="identify-audio-info-brief"></span></summary><dl id="identify-audio-info-list"></dl></details>
-    <select id="identify-song-candidate"></select>
-    <img id="identify-song-artwork" hidden><input id="identify-file-name">
-    <div id="identify-song-fields" hidden>
-      <input id="identify-tag-title"><input id="identify-tag-artist"><input id="identify-tag-album">
-      <input id="identify-tag-date"><input id="identify-tag-genre"><input id="identify-tag-track">
-    </div>
-    <button id="identify-song-cancel"></button><button id="identify-song-save" disabled></button>
-    <button id="identify-song-close"></button>
-  </dialog>
+  <div id="queue-info-modal" hidden>
+    <div id="queue-info-description"><div id="queue-info-description-body"></div></div>
+    <dl id="queue-info-list"></dl>
+    <button id="queue-info-identify"></button>
+    <section id="identify-song-panel" hidden>
+      <ol id="identify-song-process"></ol><p id="identify-song-status"></p>
+      <div id="identify-song-candidate"></div>
+      <img id="identify-song-artwork" hidden><label id="identify-file-row"><input id="identify-file-name"></label>
+      <div id="identify-song-fields" hidden>
+        <input id="identify-tag-title"><input id="identify-tag-artist"><input id="identify-tag-album">
+        <input id="identify-tag-date"><input id="identify-tag-genre"><input id="identify-tag-track">
+      </div>
+      <button id="identify-song-cancel"></button><button id="identify-song-save" disabled></button>
+    </section>
+  </div>
 </body></html>`;
 const dom = new JSDOM(html, { url: 'http://127.0.0.1:5400/', runScripts: 'outside-only', pretendToBeVisual: true });
 const win = dom.window;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const wait = async () => { for (let i = 0; i < 5; i += 1) await tick(); };
 const requests = [];
+let identifyMatches = [{ recordingId: 'shazam-93293428', title: 'Titre trouvé', artist: 'Artiste proposé', provider: 'Shazam' }];
 let written = null;
 let permissionPath = '';
 const file = new win.File([new Uint8Array(20)], 'piste 1.mp3', { type: 'audio/mpeg' });
 
-win.I18n = { t: (key) => key, getLanguage: () => 'fr' };
+win.I18n = { t: (key) => (key === 'identify.confirmedBy' ? 'confirmé par {{provider}}' : key), getLanguage: () => 'fr' };
 win.YT_CONFIG = { STORAGE_KEYS: { ACOUSTID_APP_KEY: 'acoustidAppKey', ACOUSTID_USER_KEY: 'acoustidUserKey' } };
 win.localStorage.setItem('acoustidAppKey', 'client-test-key');
 win.localStorage.setItem('acoustidUserKey', 'user-test-key');
-const dialog = win.document.getElementById('identify-song-dialog');
-dialog.showModal = function () { this.open = true; };
-dialog.close = function () { this.open = false; };
+const identifyPanel = win.document.getElementById('identify-song-panel');
 win.LocalAPI = {
   available: () => true,
   fetch: async (url, options) => {
@@ -46,9 +46,11 @@ win.LocalAPI = {
     if (url === '/api/identify') return { ok: true, json: async () => ({
       matched: true,
       acoustidFallbackAvailable: true,
+      startSec: 0,
+      acoustid: { checked: true, confirmed: true, added: 0 },
       hasArtwork: false,
       existingTags: { artist: 'Artiste déjà présent' },
-      matches: [{ recordingId: 'shazam-93293428', title: 'Titre trouvé', artist: 'Artiste proposé', provider: 'Shazam' }],
+      matches: identifyMatches,
     }) };
     if (url === '/api/identify/recording') return { ok: true, json: async () => ({ tags: {
       title: 'Titre Shazam', artist: 'Artiste Shazam', album: 'Album trouvé', date: '2002', genre: 'Pop', track: '3',
@@ -102,8 +104,9 @@ let updateCalls = 0;
 let playlistRefreshes = 0;
 let playlistSaveRequest = null;
 const playlistItem = { src: 'local', id: 'Album/piste.mp3', path: 'Album/piste.mp3', title: 'piste' };
+const queueItems = [playlistItem];
 win.QueuePanel = {
-  items: () => [playlistItem],
+  items: () => queueItems,
   refresh: () => { playlistRefreshes += 1; return Promise.resolve(); },
 };
 win.updateNowPlaying = () => { updateCalls += 1; };
@@ -111,14 +114,10 @@ win.eval(fs.readFileSync(path.join(ROOT, 'js/identify-song.js'), 'utf8'));
 win.IdentifySong.init();
 
 (async function main() {
-  const buttonA = win.document.getElementById('deck-identify-song-a');
-  const buttonB = win.document.getElementById('deck-identify-song-b');
-  assert.strictEqual(buttonA.hidden, false, 'le bouton apparaît pour un MP3 chargé en local');
-  assert.strictEqual(buttonB.hidden, true, 'le bouton reste caché pour une piste distante');
-
+  assert.strictEqual(identifyPanel.hidden, true, 'le panneau d’identification reste replié dans la fiche partagée');
   win.IdentifySong.identify('A');
   await wait();
-  assert.strictEqual(dialog.open, true, 'la fenêtre d’identification s’ouvre');
+  assert.strictEqual(identifyPanel.hidden, false, 'l’identification s’affiche dans la fiche de morceau');
   const identifyApiRequest = requests.find((item) => item.url === '/api/identify');
   assert.strictEqual(identifyApiRequest.options.headers['Acoustid-App-Key'], 'client-test-key', 'la clé d’application est transmise au backend via un en-tête');
   assert.strictEqual(identifyApiRequest.options.headers['Acoustid-User-Key'], 'user-test-key', 'la clé personnelle est transmise séparément pour les requêtes AcoustID');
@@ -126,6 +125,24 @@ win.IdentifySong.init();
   assert.strictEqual(win.document.getElementById('identify-tag-title').value, 'Titre Shazam');
   assert.strictEqual(win.document.getElementById('identify-song-artwork').hidden, false, 'la pochette est prévisualisée');
   assert(win.document.getElementById('identify-song-process').children.length >= 5, 'les étapes d’identification restent tracées');
+  // --- La correspondance est du TEXTE, plus un menu déroulant ----------
+  const candidates = win.document.getElementById('identify-song-candidate');
+  assert.strictEqual(candidates.tagName, 'DIV', 'la correspondance n’est plus un menu déroulant');
+  assert.strictEqual(win.document.querySelectorAll('#identify-song-panel select').length, 0,
+    'plus aucun <select> dans la fenêtre d’identification');
+  assert.strictEqual(candidates.querySelectorAll('.identify-candidate-value').length, 1,
+    'une seule correspondance s’affiche en clair');
+  assert.strictEqual(candidates.querySelectorAll('.identify-candidate-choice').length, 0,
+    'aucune ligne cliquable quand il n’y a rien à choisir');
+  assert.strictEqual(candidates.querySelector('.identify-candidate-value').textContent,
+    'Titre trouvé — Artiste proposé — Shazam', 'le libellé reprend titre, artiste et fournisseur');
+  assert.strictEqual(candidates.hidden, false, 'la correspondance est visible');
+
+  const processText = [...win.document.getElementById('identify-song-process').children]
+    .map((node) => node.textContent);
+  assert(processText.includes('identify.acoustidConfirmed'),
+    'la contre-vérification AcoustID est tracée quand elle confirme');
+
   const artist = win.document.getElementById('identify-tag-artist');
   assert.strictEqual(artist.value, 'Artiste déjà présent', 'un tag existant reste affiché');
   assert.strictEqual(artist.readOnly, false, 'un tag existant reste éditable');
@@ -167,14 +184,13 @@ win.IdentifySong.init();
   assert.strictEqual(updateCalls, 1, 'le nom affiché du deck est rafraîchi après écriture');
 
   win.state.sourceKind.A = 'youtube';
-  win.IdentifySong.syncDeck('A');
-  assert.strictEqual(buttonA.hidden, true, 'le bouton se cache quand la source change');
 
   win.IdentifySong.identifyPlaylistItem(playlistItem);
   await wait();
   const playlistIdentifyRequests = requests.filter((item) => item.url === '/api/identify');
   assert.strictEqual(playlistIdentifyRequests.length, 2, 'une entrée locale de playlist peut être identifiée sans être chargée sur un deck');
-  assert.deepStrictEqual(JSON.parse(playlistIdentifyRequests[1].options.body), { path: 'Album/piste.mp3' });
+  assert.deepStrictEqual(JSON.parse(playlistIdentifyRequests[1].options.body), { path: 'Album/piste.mp3', startSec: 0 },
+    'la position de la signature accompagne le chemin');
   assert.strictEqual(win.document.getElementById('identify-song-status').textContent, 'identify.review');
   const playlistSaveButton = win.document.getElementById('identify-song-save');
   assert.strictEqual(playlistSaveButton.disabled, false, 'la sauvegarde de la piste playlist est disponible après aperçu');
@@ -185,24 +201,89 @@ win.IdentifySong.init();
   assert.strictEqual(playlistRefreshes, 1, 'la playlist est relue après le renommage');
   assert.strictEqual(updateCalls, 1, 'l’identification depuis la playlist ne modifie pas le deck');
   assert.strictEqual(win.document.getElementById('identify-song-status').textContent, 'identify.saved');
-  // --- Fiche technique du fichier ------------------------------------
-  const sheet = win.document.getElementById('identify-audio-info');
-  const sheetList = win.document.getElementById('identify-audio-info-list');
-  const sheetBrief = win.document.getElementById('identify-audio-info-brief');
-  assert(inspected.length >= 1, 'l’en-tête audio est lu à l’ouverture');
-  assert.strictEqual(sheet.hidden, false, 'la fiche technique est affichée avec le résultat de la recherche');
-  assert(/MP3/.test(sheetBrief.textContent) && /320/.test(sheetBrief.textContent),
-    'le résumé annonce le format et le débit');
-  const sheetLabels = [...sheetList.querySelectorAll('dt')].map((node) => node.textContent);
-  const sheetValues = [...sheetList.querySelectorAll('dd')].map((node) => node.textContent);
-  assert(sheetValues.some((value) => value === '320 kbps'), 'le débit est affiché');
-  assert(sheetValues.some((value) => /44/.test(value) && /unitKhz/.test(value)), 'l’échantillonnage est affiché');
-  assert(sheetValues.some((value) => value === 'identify.channelStereo'), 'les canaux sont affichés');
-  assert(sheetValues.includes('3:45'), 'la durée est affichée');
-  assert(sheetValues.some((value) => /ID3v2\.3/.test(value)), 'la version du tag est affichée');
-  assert(sheetValues.includes('Titre intégré'), 'les tags intégrés sont repris dans la fiche');
-  assert(sheetValues.some((value) => /image\/jpeg/.test(value)), 'la pochette intégrée est décrite');
-  assert(sheetLabels.length >= 8, 'la fiche liste les champs techniques');
+  assert.strictEqual(identifyPanel.previousElementSibling.id, 'queue-info-identify',
+    'les résultats d’identification restent sous les informations connues et son bouton');
+  assert.strictEqual(inspected.length, 0, 'l’identification ne remplace pas les informations déjà chargées dans la fiche');
+  // --- Plusieurs correspondances (repli AcoustID) : lignes cliquables --
+  identifyMatches = [
+    { recordingId: 'mb-11111111-1111-4111-8111-111111111111', title: 'Premier titre', artist: 'Premier artiste', provider: 'Shazam', confirmedBy: 'AcoustID' },
+    { recordingId: 'mb-22222222-2222-4222-8222-222222222222', title: 'Second titre', artist: 'Second artiste', provider: 'AcoustID', score: 0.98 },
+    { recordingId: 'mb-33333333-3333-4333-8333-333333333333', title: 'Troisième titre', artist: 'Troisième artiste', provider: 'AcoustID', score: 0.95 },
+  ];
+  win.state.sourceKind.A = 'local';
+  win.state.localFiles.A = file;
+  win.state.localQueuePaths.A = '__picked__/one/piste 1.mp3';
+  const beforeChoice = requests.length;
+  win.IdentifySong.identify('A');
+  await wait();
+  const choices = [...candidates.querySelectorAll('.identify-candidate-choice')];
+  assert.strictEqual(choices.length, 3, 'trois correspondances deviennent trois lignes cliquables');
+  assert.strictEqual(choices[0].textContent, 'Premier titre — Premier artiste — Shazam · confirmé par AcoustID',
+    'la contre-vérification AcoustID est annoncée sur la ligne confirmée');
+  assert.strictEqual(choices[1].textContent, 'Second titre — Second artiste — 98%',
+    'une piste AcoustID supplémentaire affiche son score');
+  assert.strictEqual(candidates.querySelectorAll('.identify-candidate-value').length, 0,
+    'aucune ligne passive quand il y a un choix à faire');
+  assert.strictEqual(choices[0].getAttribute('aria-pressed'), 'true', 'la meilleure correspondance est retenue');
+  assert.strictEqual(choices[1].getAttribute('aria-pressed'), 'false');
+  choices[1].click();
+  await wait();
+  const recordingRequests = requests.slice(beforeChoice).filter((item) => item.url === '/api/identify/recording');
+  assert.strictEqual(recordingRequests.length, 2, 'chaque correspondance recharge sa fiche');
+  assert.strictEqual(JSON.parse(recordingRequests[1].options.body).recordingId,
+    'mb-22222222-2222-4222-8222-222222222222', 'le clic charge bien la seconde correspondance');
+  assert.strictEqual(choices[1].getAttribute('aria-pressed'), 'true', 'la ligne cliquée devient la ligne retenue');
+  assert.strictEqual(choices[0].getAttribute('aria-pressed'), 'false');
+  identifyMatches = [{ recordingId: 'shazam-93293428', title: 'Titre trouvé', artist: 'Artiste proposé', provider: 'Shazam' }];
+
+  // --- Signature prise au cue, après le silence de tête (§40) ----------
+  {
+    win.state.sourceKind.A = 'local';
+    win.state.localFiles.A = null;
+    win.state.localQueuePaths.A = 'Album/set.mp3';
+    win.state.players.A.lastLocalPath = 'Album/set.mp3';
+    win.state.players.A.getCurrentTime = () => 47;
+    win.state.players.A.getDuration = () => 245;
+    win.state.cue = { A: 30, B: null };
+    win.TrackSilence = { measure: async () => ({ headSilence: 2.5, audibleEnd: 240, tailSilence: 0, measured: 'exact' }) };
+    const beforeProbe = requests.length;
+    win.IdentifySong.identify('A');
+    await wait();
+    const probeRequest = requests.slice(beforeProbe).find((item) => item.url === '/api/identify');
+    assert.deepStrictEqual(JSON.parse(probeRequest.options.body), { path: 'Album/set.mp3', startSec: 49.5 },
+      'la signature part de la lecture en cours, silences de tête sautés');
+    const probeProcess = [...win.document.getElementById('identify-song-process').children]
+      .map((node) => node.textContent);
+    assert(probeProcess.some((line) => line.indexOf('identify.signatureWindow') !== -1),
+      'la position retenue pour la signature est annoncée');
+
+    // Deck arrêté au début mais cue mémorisé : on part du cue.
+    win.state.players.A.getCurrentTime = () => 0;
+    win.TrackSilence = { measure: async () => ({ headSilence: 0, audibleEnd: 240, tailSilence: 0, measured: 'none' }) };
+    const beforeCue = requests.length;
+    win.IdentifySong.identify('A');
+    await wait();
+    const cueRequest = requests.slice(beforeCue).find((item) => item.url === '/api/identify');
+    assert.strictEqual(JSON.parse(cueRequest.options.body).startSec, 30,
+      'sans lecture en cours, la signature part du cue mémorisé');
+    delete win.TrackSilence;
+    win.state.cue = { A: null, B: null };
+  }
+
+  // Remote playlist entries use the same embedded result panel; they stay read-only.
+  const remoteItem = { src: 'yt', id: 'abcdefghijk', title: 'YouTube track', uploader: 'Channel' };
+  queueItems.push(remoteItem);
+  const beforeRemote = requests.length;
+  win.IdentifySong.identifyTrack(remoteItem);
+  await wait();
+  const remoteRequest = requests.slice(beforeRemote).find((item) => item.url === '/api/identify');
+  assert.deepStrictEqual(JSON.parse(remoteRequest.options.body), { id: 'abcdefghijk', src: 'yt', startSec: 0 },
+    'la piste distante identifie son MP3 en cache par source et identifiant');
+  assert.strictEqual(identifyPanel.hidden, false, 'les candidats distants restent sous les métadonnées connues');
+  assert.strictEqual(win.document.getElementById('identify-tag-title').readOnly, true,
+    'les tags d’un MP3 distant en cache sont consultables, sans écriture locale');
+  assert.strictEqual(win.document.getElementById('identify-song-save').disabled, true,
+    'aucun bouton d’application de tags pour la copie distante');
 
   // Un format non MP3 : identification autorisée, écriture des tags non.
   win.state.sourceKind.A = 'local';
@@ -211,7 +292,7 @@ win.IdentifySong.init();
   const requestsBefore = requests.length;
   win.IdentifySong.identify('A');
   await wait();
-  assert.strictEqual(dialog.open, true, 'la fenêtre s’ouvre aussi pour un FLAC');
+  assert.strictEqual(identifyPanel.hidden, false, 'le panneau s’ouvre aussi pour un FLAC');
   const flacRequests = requests.slice(requestsBefore);
   const flacIdentify = flacRequests.find((item) => item.url === '/api/identify');
   assert(flacIdentify, 'un FLAC est envoyé à l’identification');
@@ -222,17 +303,16 @@ win.IdentifySong.init();
   assert.strictEqual(win.document.getElementById('identify-tag-title').value, 'Titre Shazam', 'les métadonnées trouvées restent affichées');
   assert.strictEqual(win.document.getElementById('identify-file-name').parentElement.hidden, true, 'aucun renommage proposé hors MP3');
   assert.strictEqual(win.document.getElementById('identify-song-save').disabled, true, 'pas d’enregistrement de tags hors MP3');
-  assert.strictEqual(sheet.hidden, false, 'format non MP3 : la fiche technique reste affichée');
 
   win.IdentifySong.identify('A');
   await wait();
 
-  // --- Croix de fermeture en haut à droite ----------------------------
-  const closeButton = win.document.getElementById('identify-song-close');
-  assert(closeButton, 'la fenêtre porte une croix de fermeture');
-  assert.strictEqual(dialog.open, true, 'la fenêtre est ouverte avant le clic');
-  closeButton.click();
-  assert.strictEqual(dialog.open, false, 'la croix ferme la fenêtre');
+  // Le bouton Identifier reste dans la fiche et replie seulement le panneau.
+  const cancelButton = win.document.getElementById('identify-song-cancel');
+  assert(cancelButton, 'le panneau d’identification permet de revenir aux informations');
+  assert.strictEqual(identifyPanel.hidden, false, 'le panneau est ouvert avant Annuler');
+  cancelButton.click();
+  assert.strictEqual(identifyPanel.hidden, true, 'Annuler replie le panneau sans fermer la fiche');
 
   console.log('Identify UI: deck et playlist locale, aperçu, non-écrasement et sauvegarde confirmés.');
 })().catch((error) => {

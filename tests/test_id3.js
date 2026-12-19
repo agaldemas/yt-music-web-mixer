@@ -38,6 +38,15 @@ const fullMetadata = context.window.ID3.metadata(tag([
 ok(fullMetadata.title === 'Piste renommée' && fullMetadata.artist === 'Artiste complet', 'titre tagué prioritaire sur le nom du fichier');
 ok(fullMetadata.album === 'Album' && fullMetadata.date === '2024-02-01', 'album et date ID3 extraits');
 ok(fullMetadata.genre === 'Jazz' && fullMetadata.track === '4/12', 'genre et numéro de piste extraits');
+const ytwmJson = JSON.stringify({ version: 2, id: 'abcdefghijk', views: 42, uploadDate: '2024-02-01' });
+const ytwmBody = Buffer.concat([Buffer.from([3]), Buffer.from('engYTWM\0YTWM:' + ytwmJson)]);
+const descriptionBody = Buffer.concat([Buffer.from([3]), Buffer.from('engdescription\0Description conservée en entier')]);
+const txxxBody = Buffer.concat([Buffer.from([3]), Buffer.from('purl\0https://youtube.com/watch?v=abcdefghijk')]);
+const infoTag = tag([frame('COMM', descriptionBody, 4), frame('COMM', ytwmBody, 4), frame('TXXX', txxxBody, 4)], 4);
+const infoMetadata = context.window.ID3.metadata(infoTag, 'track.mp3');
+ok(infoMetadata.ytwm && infoMetadata.ytwm.views === 42, 'le commentaire de provenance YTWM est décodé');
+ok(infoMetadata.comments.some((row) => row.description === 'description' && row.text === 'Description conservée en entier'), 'le commentaire ID3 complet est lisible');
+ok(infoMetadata.userText.some((row) => row.description === 'purl' && row.text.includes('abcdefghijk')), 'les champs TXXX restent consultables');
 const png = Buffer.from([1,2,3,4]);
 const apic = Buffer.concat([Buffer.from([3]), Buffer.from('image/png\0'), Buffer.from([3]), Buffer.from('cover\0'), png]);
 const pic = context.window.ID3.picture(tag([frame('APIC', apic, 4)], 4));

@@ -433,25 +433,35 @@
     var player = state.players[deck];
     var isDj = state.backendMode[deck] === 'piped';
     var info = { title: '', uploader: '', thumbnailUrl: '', modeLabel: isDj ? 'DJ · DSP' : state.resolvedMode === 'soundcloud' ? 'SoundCloud' : 'YT IFrame', id: videoId };
+    if (player && typeof player.getDuration === 'function') info.duration = Number(player.getDuration()) || 0;
 
     if (state.sourceKind[deck] === 'local') {
       info.sourceKind = 'local';
       if (player) {
-        var localPath = player.lastLocalPath || '';
-        var localName = player.lastLocalTitle || player.lastLocalFileName || localPath.split('/').pop() || '';
-        info.fileName = player.lastLocalFileName || localPath.split('/').pop() || '';
+        var localPath = player.lastLocalPath || state.localQueuePaths[deck] || '';
+        var localFile = state.localFiles && state.localFiles[deck];
+        var localName = player.lastLocalTitle || player.lastLocalFileName || localPath.split('/').pop() || (localFile && localFile.name) || '';
+        info.path = localPath;
+        info.fileName = player.lastLocalFileName || localPath.split('/').pop() || (localFile && localFile.name) || '';
         info.title = localName || 'Fichier local';
         info.uploader = player.lastLocalArtist || '';
         info.thumbnailUrl = player.lastLocalCover || FALLBACK_THUMB;
+        info.infoSource = localFile && typeof localFile.arrayBuffer === 'function'
+          ? { kind: 'file', file: localFile, name: localFile.name, path: localPath }
+          : (localPath ? { kind: 'path', path: localPath, name: info.fileName } : null);
         if (localPath.indexOf('/') > 0) info.modeLabel = 'Fichier local · ' + localPath;
         else if (localPath || !player.lastLocalFileName) info.modeLabel = 'Fichier local';
         else info.modeLabel = 'Fichier local (' + player.lastLocalFileName + ')';
       }
     } else if (videoId && state.sourceKind[deck] === 'soundcloud') {
       const knownSc = state.videoInfo[deck];
+      info.sourceKind = 'soundcloud';
+      info.provider = 'soundcloud';
       if (knownSc?.id === videoId) Object.assign(info, knownSc);
       info.provider = 'soundcloud';
     } else if (videoId) {
+      info.sourceKind = 'youtube';
+      info.provider = 'youtube';
       var known = state.videoInfo[deck];
       if (!known || known.id !== videoId) known = {};
       var cached = PipedStreams && PipedStreams.getCachedStream(videoId);
@@ -466,6 +476,10 @@
       }
       info.title = known.title || (cached && cached.title) || '';
       info.uploader = known.uploader || (cached && cached.uploader) || '';
+      ['description', 'views', 'uploadDate', 'uploadDateLabel', 'url'].forEach(function (key) {
+        if (known[key] !== undefined && known[key] !== null) info[key] = known[key];
+        else if (cached && cached[key] !== undefined) info[key] = cached[key];
+      });
       info.thumbnailUrl = (cached && cached.thumbnailUrl) || known.thumbnailUrl || thumbnailForVideoId(videoId);
       if (!isDj && !known.title && !(cached && cached.title)) fetchIFrameVideoInfo(deck, videoId);
     }

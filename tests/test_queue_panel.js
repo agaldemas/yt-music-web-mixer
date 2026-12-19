@@ -59,6 +59,14 @@ const HTML = `
       </header>
       <p id="queue-info-subtitle" class="queue-info-subtitle"></p>
       <dl id="queue-info-list" class="identify-audio-info-list"></dl>
+      <section id="queue-info-description" hidden>
+        <h3 data-i18n="playlist.infoDescription">Description</h3>
+        <div id="queue-info-description-body"></div>
+      </section>
+      <div class="queue-info-actions">
+        <button id="queue-info-identify" type="button">Identifier</button>
+      </div>
+      <section id="identify-song-panel" hidden><ol id="identify-song-process"></ol></section>
     </div>
   </div>`;
 
@@ -749,8 +757,8 @@ async function waitFor(predicate, label) {
     bindAttribute(node, attr, key) { node.setAttribute(attr, key); },
   };
   sWin.PlaylistMix = { init() {}, status() { return { running: false }; }, isRunning() { return false; } };
-  const identifiedPlaylistItems = [];
-  sWin.IdentifySong = { identifyPlaylistItem(item) { identifiedPlaylistItems.push(item); } };
+  const identifiedItems = [];
+  sWin.IdentifySong = { identifyTrack(item) { identifiedItems.push(item); } };
   const searchPlayed = [];
   sWin.QueuePanel.init({ onPlayItem(item) { searchPlayed.push(item); return Promise.resolve(true); } });
   sWin.QueuePanel.open();
@@ -765,18 +773,15 @@ async function waitFor(predicate, label) {
   ok(visible().length === 4 && totals().indexOf('4 morceaux') === 0, 'sans requête : tout est affiché');
   ok(searchCount.textContent === '4', 'compteur à droite du champ : total sans requête');
   ok(searchInput === sWin.document.getElementById('queue-search-input'), 'champ de recherche présent dans la popup');
-  const localIdentifyButton = sRows()[2].querySelector('.queue-identify');
-  ok(!!localIdentifyButton, 'un bouton Identifier apparaît sur chaque MP3 local');
-  if (localIdentifyButton) {
-    ok(localIdentifyButton.textContent === '🔎', 'icône de reconnaissance visible sur la ligne locale');
-    ok(localIdentifyButton.getAttribute('aria-label') === 'tooltips.playlist.identifyLocalAria', 'bouton de reconnaissance accessible');
-  }
-  ok(!sRows()[0].querySelector('.queue-identify') && !sRows()[1].querySelector('.queue-identify'),
-    'aucun bouton Identifier sur les pistes distantes');
-  if (localIdentifyButton) localIdentifyButton.click();
-  await waitFor(() => identifiedPlaylistItems.length === 1, 'identification déclenchée depuis la ligne locale');
-  ok(identifiedPlaylistItems[0] && identifiedPlaylistItems[0].path === 'Album/01 - MELKIOR...WEND SAN SAKE.mp3',
-    'le bouton transmet le bon MP3 local sans lancer sa lecture');
+  const infoButtons = sRows().map((row) => row.querySelector('.queue-info-btn'));
+  ok(infoButtons.every(Boolean), 'un bouton ! info apparaît sur chaque piste, locale ou distante');
+  ok(infoButtons[2].textContent === '!', 'le bouton de ligne est toujours ! info, jamais la loupe Identify');
+  infoButtons[2].click();
+  await waitFor(() => !sWin.document.getElementById('queue-info-modal').hidden, 'la fiche s’ouvre depuis la ligne locale');
+  sWin.document.getElementById('queue-info-identify').click();
+  await waitFor(() => identifiedItems.length === 1, 'l’identification démarre depuis la fiche');
+  ok(identifiedItems[0] && identifiedItems[0].path === 'Album/01 - MELKIOR...WEND SAN SAKE.mp3',
+    'la fiche transmet le bon MP3 local au bouton Identifier');
 
   sWin.QueuePanel.setQuery('salif');
   ok(visible().length === 1 && visible()[0].querySelector('.queue-title').textContent === 'Été Salif Keita',
@@ -916,6 +921,9 @@ async function waitFor(predicate, label) {
           version: 'ID3v2.3', size: 8192, artwork: true, artworkMime: 'image/jpeg',
           artworkSize: 40000, title: 'Alpha', artist: 'Chaîne A', album: 'Setlist',
           date: '2024', genre: 'Soul', track: '1',
+          comments: [{ frame: 'COMM', description: 'description', text: 'Description complète conservée dans le MP3' }],
+          userText: [{ frame: 'TXXX', description: 'purl', text: 'https://youtube.com/watch?v=AAAAAAAAAAA' }],
+          ytwm: { version: 2, id: 'AAAAAAAAAAA', views: 12345, uploadDate: '2024-06-01' },
         },
       },
     };
@@ -926,9 +934,16 @@ async function waitFor(predicate, label) {
       makeEntry(3, { src: 'local', id: 'Album/Delta.mp3', path: 'Album/Delta.mp3', title: 'Delta', uploader: '', thumbnailUrl: '' }),
     ];
     const rangeRequests = [];
+    const youtubeMeta = {
+      id: 'AAAAAAAAAAA', title: 'Alpha from YouTube', uploader: 'Channel A', duration: 246,
+      views: 98765, uploadDate: '2024-04-05', description: 'Description distante complète',
+    };
     iWin.fetch = (url, options) => {
       const href = String(url);
       const method = (options && options.method) || 'GET';
+      if (href.indexOf('/api/meta/') === 0) {
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(youtubeMeta) });
+      }
       if (href.indexOf('/api/audio-info/') === 0) {
         const id = href.split('/')[3].split('?')[0];
         if (id === 'CCCCCCCCCCC') {
@@ -966,6 +981,8 @@ async function waitFor(predicate, label) {
     };
     iWin.I18n = win.I18n;
     iWin.PlaylistMix = win.PlaylistMix;
+    const infoIdentifyCalls = [];
+    iWin.IdentifySong = { identifyTrack(item) { infoIdentifyCalls.push(item); } };
     iWin.QueuePanel.init();
     await tick();
     iWin.QueuePanel.open();
@@ -988,6 +1005,13 @@ async function waitFor(predicate, label) {
     const durationLabels = [...infoList().querySelectorAll('dt')]
       .filter((node) => node.textContent === 'identify.infoDuration').length;
     ok(durationLabels === 1, 'une seule ligne « Durée » : celle du fichier');
+    ok(infoList().textContent.includes('98765'), 'les vues récupérées depuis YouTube sont affichées');
+    ok(infoList().textContent.includes('Description complète conservée dans le MP3'), 'le commentaire ID3 du MP3 est affiché intégralement');
+    ok(iWin.document.getElementById('queue-info-description-body').textContent === 'Description distante complète',
+      'la fiche garde la description complète récupérée');
+    iWin.document.getElementById('queue-info-identify').click();
+    ok(infoIdentifyCalls.length === 1 && infoIdentifyCalls[0].src === 'yt' && infoIdentifyCalls[0].id === 'AAAAAAAAAAA',
+      'le bouton Identify transmet la piste distante depuis la fiche');
 
     iWin.document.getElementById('queue-info-close').click();
     ok(!infoOpen(), 'la croix referme la fiche');

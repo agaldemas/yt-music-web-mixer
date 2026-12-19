@@ -18,7 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { CACHE_DIR, YTDLP_BIN, YTDLP_COOKIES_BROWSER, RE_ANTIBOT, RE_COOKIES_ERR, caps, limits } = require('./config');
-const { fmtBytes, extOf, hasMetaStamp, embedThumbnail } = require('./media');
+const { fmtBytes, extOf, embedThumbnail } = require('./media');
 const { fetchMetaEnriched, embedPopupMeta } = require('./youtube-meta');
 const { extractQueue, cacheManager } = require('./queues');
 const progress = require('./progress');
@@ -53,16 +53,10 @@ function settleExtracted(videoId, file, resolve) {
 // Renvoie le chemin du MP3.
 function extractAudio(videoId) {
   if (hasCached(videoId)) {
-    // MP3 déjà en cache (extrait une seule fois). On l'enrichit en arrière-
-    // plan s'il ne porte pas encore notre commentaire JSON (id/durée/date) :
-    // c'est ce qui évite toute requête upstream répétée à l'avenir, et le
-    // fichier servi/ téléchargé contient les infos du popup.
+    // MP3 already cached: ensure the current YTWM metadata stamp exists. The
+    // helper returns immediately for v2 and upgrades older stamps in background.
     const file = cachePathFor(videoId);
-    if (extOf(file) === 'mp3' && !hasMetaStamp(file)) {
-      // Non bloquant : le serveur répond avec le fichier actuel ; la
-      // réécriture (binaire, ré-encodage zéro) se termine en tâche de fond.
-      embedPopupMeta(file, videoId);
-    }
+    if (extOf(file) === 'mp3') embedPopupMeta(file, videoId);
     console.log('[extract] ♻ cache disque pour ' + videoId + ' (' + cachePathFor(videoId) + ')');
     return Promise.resolve(file);
   }

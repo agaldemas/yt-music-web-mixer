@@ -167,11 +167,6 @@
       seek.addEventListener('blur', function () { c.dragging = false; });
     }
 
-    // Échap ferme le popup description s'il est ouvert (geste global).
-    document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') closeAllDescPopups();
-    });
-
     // Initialise l'icône.
     renderState(c);
   }
@@ -209,53 +204,10 @@
     }
     c.els.npRoot.hidden = false;
     var prev = c.nowPlaying;
-    if (prev && ['id', 'title', 'uploader', 'thumbnailUrl', 'modeLabel', 'sourceKind', 'fileName'].every(function (key) {
+    if (prev && ['id', 'title', 'uploader', 'thumbnailUrl', 'modeLabel', 'sourceKind', 'fileName', 'provider', 'url', 'path', 'duration', 'description', 'views', 'uploadDate'].every(function (key) {
       return prev[key] === info[key];
     })) return;
     c.nowPlaying = info;
-    // Popup description : attaché au <body> (overlay global), recréé à
-    // chaque morceau. Un descendant du deck serait piégé dans le contexte
-    // d'empilement du deck (platine/analyser plus hauts) → mauvais z-order.
-    if (c.npDesc) c.npDesc.remove();
-    var npDesc = document.createElement('div');
-    npDesc.className = 'np-desc';
-    npDesc.setAttribute('role', 'dialog');
-    npDesc.style.position = 'fixed';
-    npDesc.style.zIndex = '1000';
-
-    // En-tête du popup : bouton "X" de fermeture (aligné à droite).
-    var npDescHead = document.createElement('div');
-    npDescHead.className = 'np-desc-head';
-    var npDescClose = document.createElement('button');
-    npDescClose.type = 'button';
-    npDescClose.className = 'np-desc-close';
-    npDescClose.textContent = '✕';
-    if (window.I18n) {
-      window.I18n.bindAttribute(npDescClose, 'aria-label', 'tooltips.nowPlaying.closeDescriptionAria');
-      window.I18n.bindAttribute(npDescClose, 'title', 'tooltips.nowPlaying.closeDescription');
-    }
-    npDescClose.addEventListener('click', function () { hideDesc(c); });
-    npDescHead.appendChild(npDescClose);
-
-    // Corps : texte de la description (scrollable si trop long).
-    var npDescBody = document.createElement('div');
-    npDescBody.className = 'np-desc-body';
-
-    npDesc.appendChild(npDescHead);
-    npDesc.appendChild(npDescBody);
-    // Fiche technique du flux, sous la description (remplie à l'ouverture).
-    var npDescTech = document.createElement('div');
-    npDescTech.className = 'np-desc-tech';
-    npDescTech.hidden = true;
-    npDesc.appendChild(npDescTech);
-    document.body.appendChild(npDesc);
-    c.npDesc = npDesc;
-    c.npDescBody = npDescBody;
-    c.npDescTech = npDescTech;
-    c._npDescId = info.id || '';
-    c._npDescText = '';
-    c._npDescFailed = false;
-    c._npTechId = '';
     // Titre : texte (ellipsis). Le bouton YouTube est dans .np-actions,
     // au-dessus du bouton info "!" (colonne alignée à droite).
     if (c.els.npTitle) {
@@ -293,40 +245,34 @@
         });
         act.appendChild(ytBtn);
         c.npYtBtn = ytBtn;
-        if (!isSoundCloud) {
-          var infoBtn = document.createElement('button');
-          infoBtn.type = 'button';
-          infoBtn.className = 'np-info-btn';
-          infoBtn.textContent = '!';
-          if (window.I18n) {
-            window.I18n.bindAttribute(infoBtn, 'aria-label', 'tooltips.nowPlaying.showDescription');
-            window.I18n.bindAttribute(infoBtn, 'title', 'tooltips.nowPlaying.showDescription');
-          }
-          infoBtn.addEventListener('click', function () { toggleDesc(c); });
-          act.appendChild(infoBtn);
-          c.els.npInfoBtn = infoBtn;
-        }
       } else {
         c.npYtBtn = null;
-        c.els.npInfoBtn = null;
       }
-      if (info.sourceKind === 'local' && isLocalAudio(info.fileName) && c.els.npActions) {
-        var identifyBtn = document.createElement('button');
-        identifyBtn.type = 'button';
-        identifyBtn.id = 'deck-identify-song-' + c.deck.toLowerCase();
-        identifyBtn.dataset.deck = c.deck;
-        identifyBtn.className = 'np-identify-btn';
-        identifyBtn.textContent = '🔎';
-        identifyBtn.setAttribute('aria-haspopup', 'dialog');
-        if (window.I18n) {
-          window.I18n.bindAttribute(identifyBtn, 'aria-label', 'tooltips.deck.identifySongAria');
-          window.I18n.bindAttribute(identifyBtn, 'title', 'tooltips.deck.identifySong');
-        }
-        identifyBtn.addEventListener('click', function () {
-          if (window.IdentifySong && typeof window.IdentifySong.identify === 'function') window.IdentifySong.identify(c.deck);
+      // Une seule action d'information pour toutes les sources. L'identification
+      // est proposée dans la fiche partagée, jamais comme bouton concurrent.
+      var infoBtn = document.createElement('button');
+      infoBtn.type = 'button';
+      infoBtn.className = 'np-info-btn';
+      infoBtn.textContent = '!';
+      infoBtn.setAttribute('aria-haspopup', 'dialog');
+      if (window.I18n) {
+        window.I18n.bindAttribute(infoBtn, 'aria-label', 'tooltips.nowPlaying.showDescription');
+        window.I18n.bindAttribute(infoBtn, 'title', 'tooltips.nowPlaying.showDescription');
+      }
+      infoBtn.addEventListener('click', function () {
+        var panel = window.QueuePanel;
+        if (!panel || typeof panel.openTrackInfo !== 'function') return;
+        var item = Object.assign({}, info, {
+          src: info.sourceKind === 'local' ? 'local' : (info.provider === 'soundcloud' ? 'sc' : 'yt'),
+          id: info.id || '',
+          deck: c.deck,
+          path: info.path || info.localPath || '',
+          url: info.url || '',
         });
-        c.els.npActions.appendChild(identifyBtn);
-      }
+        panel.openTrackInfo(item, info.infoSource || null);
+      });
+      act.appendChild(infoBtn);
+      c.els.npInfoBtn = infoBtn;
     }
     if (c.els.npMeta) {
       c.els.npMeta.textContent = info.uploader || '';
@@ -342,157 +288,6 @@
       }
     }
 
-  }
-
-  // Bascule le popup description ouvert/fermé, et charge la description
-  // une seule fois par morceau (cache sur c). Le texte va dans le corps
-  // (.np-desc-body) pour préserver l'en-tête avec le bouton "X".
-  // Traduction locale : I18n si présent, clé brute sinon (dégradation lisible).
-  function tr(key, values) {
-    var text = (window.I18n && typeof window.I18n.t === 'function') ? window.I18n.t(key) : key;
-    if (values) Object.keys(values).forEach(function (name) {
-      text = String(text).split('{{' + name + '}}').join(String(values[name]));
-    });
-    return text;
-  }
-
-  // Fiche technique du flux : MP3 du cache local si présent (mêmes champs que
-  // le popup d'identification), sinon mention explicite qu'aucun fichier local
-  // n'existe. Lu une seule fois par morceau, à l'ouverture du popup.
-  function renderTech(c) {
-    var box = c.npDescTech;
-    if (!box) return;
-    var np = c.nowPlaying || {};
-    var id = String(np.id || c._npDescId || '');
-    if (!id || np.sourceKind === 'local') { box.hidden = true; return; }
-    box.hidden = false;
-    if (c._npTechId === id && box.childNodes.length) return;
-    c._npTechId = id;
-    box.textContent = '';
-    var heading = document.createElement('h4');
-    heading.className = 'np-desc-tech-title';
-    heading.textContent = tr('deck.streamInfo');
-    box.appendChild(heading);
-    var note = document.createElement('p');
-    note.className = 'np-desc-tech-note';
-    note.textContent = tr('deck.streamInfoLoading');
-    box.appendChild(note);
-
-    function finish(text) {
-      if (c._npTechId !== id) return;
-      box.textContent = '';
-      box.appendChild(heading);
-      var line = document.createElement('p');
-      line.className = 'np-desc-tech-note';
-      line.textContent = text;
-      box.appendChild(line);
-    }
-
-    var src = np.provider === 'soundcloud' ? 'sc' : 'yt';
-    var url = '/api/audio-info/' + encodeURIComponent(id) + '?src=' + src;
-    var fetchImpl = (window.LocalAPI && window.LocalAPI.fetch) ? window.LocalAPI.fetch : fetch;
-    fetchImpl(url)
-      .then(function (response) { return response.ok ? response.json() : Promise.reject(new Error('HTTP ' + response.status)); })
-      .then(function (data) {
-        if (c._npTechId !== id) return;
-        if (!data || !data.cached || !data.info) {
-          finish(tr('deck.streamInfoNotCached'));
-          return;
-        }
-        box.textContent = '';
-        box.appendChild(heading);
-        // Les libellés techniques vivent sous `identify.*` (partagés avec le
-        // popup d'identification).
-        var rows = window.AudioInfo && typeof window.AudioInfo.format === 'function'
-          ? window.AudioInfo.format(data.info, function (key) { return tr('identify.' + key); }, { tags: false }).rows
-          : [];
-        if (data.fileName) {
-          var file = document.createElement('p');
-          file.className = 'np-desc-tech-note';
-          file.textContent = tr('deck.streamInfoFile', { file: data.fileName });
-          box.appendChild(file);
-        }
-        var list = document.createElement('dl');
-        list.className = 'np-desc-tech-list';
-        if (typeof window.AudioInfo.renderRows === 'function') window.AudioInfo.renderRows(list, rows);
-        box.appendChild(list);
-      })
-      .catch(function () { finish(tr('deck.streamInfoUnavailable')); });
-  }
-
-  function showDesc(c) {
-    var el = c.npDesc;
-    if (!el || el.classList.contains('np-desc-visible')) return;
-    var id = c._npDescId;
-    var body = c.npDescBody;
-    // Le popup est attaché au <body> (overlay global, z-index 1000) :
-    // il passe TOUJOURS au-dessus de l'analyser et de la platine.
-    // Positionne près du bouton "!" de la voie concernée.
-    var btn = c.els.npInfoBtn;
-    if (btn) {
-      var r = btn.getBoundingClientRect();
-      var vw = window.innerWidth;
-      var vh = window.innerHeight;
-      // Largeur connue via le CSS (min(420px, 100vw-16px)) : pas besoin
-      // de toggler display pour mesurer (le style inline display:none
-      // écraserait la classe .np-desc-visible et cacherait le popup).
-      var w = Math.min(420, vw - 16);
-      var left = Math.min(Math.max(8, r.right - w), vw - w - 8);
-      var top = r.bottom + 8;
-      if (top + 500 > vh - 8) top = Math.max(8, r.top - 500 - 8);
-      el.style.left = Math.round(left) + 'px';
-      el.style.top = Math.round(top) + 'px';
-    }
-    if (id && !c._npDescText && !c._npDescFailed) {
-      if (body) body.textContent = 'Description…';
-      el.classList.add('np-desc-visible');
-      ((window.LocalAPI && window.LocalAPI.fetch) ? window.LocalAPI.fetch : fetch)('/api/description/' + encodeURIComponent(id))
-        .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
-        .then(function (data) {
-          if (data && data.description) {
-            c._npDescText = data.description;
-            if (body) body.textContent = c._npDescText;
-          } else {
-            c._npDescFailed = true;
-            if (body) body.textContent = 'Description indisponible.';
-          }
-        })
-        .catch(function () {
-          c._npDescFailed = true;
-          if (body) body.textContent = 'Description indisponible.';
-        });
-    } else {
-      if (body) body.textContent = c._npDescText || 'Description indisponible.';
-      el.classList.add('np-desc-visible');
-    }
-    renderTech(c);
-    if (c.els.npInfoBtn) c.els.npInfoBtn.classList.add('is-active');
-  }
-
-  // Ferme le popup description s'il est ouvert.
-  function hideDesc(c) {
-    if (!c) return;
-    var el = c.npDesc;
-    if (el && el.classList.contains('np-desc-visible')) {
-      el.classList.remove('np-desc-visible');
-    }
-    if (c.els.npInfoBtn) c.els.npInfoBtn.classList.remove('is-active');
-  }
-
-  // Bascule la visibilité du popup description.
-  function toggleDesc(c) {
-    var el = c.npDesc;
-    if (!el) return;
-    if (el.classList.contains('np-desc-visible')) hideDesc(c);
-    else showDesc(c);
-  }
-
-  // Ferme tous les popups description (gestes globaux : Échap).
-  function closeAllDescPopups() {
-    ['A', 'B'].forEach(function (deck) {
-      var c = controllers[deck];
-      if (c) hideDesc(c);
-    });
   }
 
   // Met à jour la seek bar + les temps d'un deck (appelé par la loop).

@@ -63,6 +63,14 @@ const TAGS = id3Tag([
   id3Frame('TPE1', Buffer.concat([Buffer.from([3]), Buffer.from('Artiste')]), 3),
   id3Frame('APIC', apic, 3),
 ], 3);
+const TRACK_METADATA_TAGS = id3Tag([
+  id3Frame('TIT2', Buffer.concat([Buffer.from([3]), Buffer.from('Titre')]), 3),
+  id3Frame('TPE1', Buffer.concat([Buffer.from([3]), Buffer.from('Artiste')]), 3),
+  id3Frame('APIC', apic, 3),
+  id3Frame('COMM', Buffer.concat([Buffer.from([3]), Buffer.from('engdescription\0'), Buffer.from('Description complète')]), 3),
+  id3Frame('COMM', Buffer.concat([Buffer.from([3]), Buffer.from('engYTWM\0YTWM:'), Buffer.from(JSON.stringify({ version: 2, id: 'abcdefghijk', views: 42, uploadDate: '2024-02-01' }))]), 3),
+  id3Frame('TXXX', Buffer.concat([Buffer.from([3]), Buffer.from('purl\0https://youtube.com/watch?v=abcdefghijk')]), 3),
+], 3);
 
 // ===== MP3 : cadres MPEG empilés à la bonne longueur =====
 function mpegFrames(header, frameLength, count, tagBuffer) {
@@ -342,14 +350,20 @@ function mp4Buffer(timescale, duration, sampleRate, channels) {
       infoFormat: 'Format', infoBitrate: 'Débit', infoSampleRate: 'Échantillonnage',
       infoChannels: 'Canaux', infoDuration: 'Durée', infoSize: 'Taille',
       infoTags: 'Tags', infoArtwork: 'Pochette', infoNoTags: 'aucun', infoNoArtwork: 'aucune',
+      infoVideoId: 'ID vidéo', infoViews: 'Vues', infoComment: 'Commentaire', infoUserText: 'Champ utilisateur',
       channelMono: 'mono', channelStereo: 'stéréo' }[key] || key);
-    const bytes = mpegFrames(HEADER_CBR, FRAME_CBR, 3, TAGS);
+    const bytes = mpegFrames(HEADER_CBR, FRAME_CBR, 3, TRACK_METADATA_TAGS);
     const info = win.AudioInfo.parse(asBytes(bytes), 1000000, 'piste.mp3');
     const rendered = win.AudioInfo.format(info, tr);
     ok(rendered.brief === 'MP3 · 128 kbps · 44,1 kHz · stéréo', 'résumé : format, débit, échantillonnage, canaux');
     const labels = rendered.rows.map((row) => row[0]);
     ok(labels.includes('Format') && labels.includes('Débit') && labels.includes('Taille'), 'les champs techniques sont listés');
     ok(labels.includes('Tags') && labels.includes('Pochette'), 'la fiche complète ajoute les tags et la pochette');
+    ok(labels.includes('ID vidéo') && labels.includes('Vues'), 'le stamp YTWM expose ID et compteur de vues');
+    ok(rendered.rows.some((row) => row[1] === 'Description complète'), 'le commentaire ID3 reste intégralement affichable');
+    ok(rendered.rows.some((row) => row[1] === 'https://youtube.com/watch?v=abcdefghijk'), 'les champs utilisateur TXXX restent affichables');
+    ok(rendered.rows.some((row) => row[1] === '42'), 'les vues du stamp YTWM sont affichées');
+    ok(rendered.rows.some((row) => row[1] === 'abcdefghijk'), 'l’identifiant YouTube du stamp est affiché');
     ok(rendered.rows.some((row) => row[0] === 'Taille') && /Ko|Mo|octets/.test(rendered.rows.find((row) => row[0] === 'Taille')[1]),
       'la taille est formatée avec son unité');
     const stream = win.AudioInfo.format(info, tr, { tags: false });

@@ -150,7 +150,7 @@
   }
 
   function id3Summary(b) {
-    var tags = { version: '', size: 0, artwork: false, title: '', artist: '', album: '', date: '', genre: '', track: '' };
+    var tags = { version: '', size: 0, artwork: false, title: '', artist: '', album: '', date: '', genre: '', track: '', comments: [], userText: [], extra: [], ytwm: null };
     var id3 = host() && host().ID3;
     if (!id3) return tags;
     var length = id3.tagLength ? id3.tagLength(b) : 0;
@@ -162,6 +162,18 @@
     ['title', 'artist', 'album', 'date', 'genre', 'track'].forEach(function (key) {
       tags[key] = String(values[key] || '');
     });
+    tags.comments = id3.comments ? id3.comments(b).filter(function (row) { return row.frame === 'COMM'; }) : [];
+    tags.userText = id3.userTextFrames ? id3.userTextFrames(b) : [];
+    tags.ytwm = values.ytwm || null;
+    var parsedFrames = id3.parseTag(b);
+    var known = { TIT2: 1, TPE1: 1, TALB: 1, TDRC: 1, TYER: 1, TCON: 1, TRCK: 1, COMM: 1, TXXX: 1, APIC: 1 };
+    if (parsedFrames && id3.decodeText) {
+      tags.extra = parsedFrames.frames.filter(function (frame) {
+        return /^T[A-Z0-9]{3}$/.test(frame.id) && !known[frame.id];
+      }).map(function (frame) {
+        return { key: frame.id, value: id3.decodeText(frame.body) };
+      }).filter(function (entry) { return !!entry.value; });
+    }
     var pic = id3.picture ? id3.picture(b) : null;
     tags.artwork = !!(pic && pic.bytes && pic.bytes.length);
     tags.artworkMime = tags.artwork ? pic.mime : '';
@@ -201,7 +213,7 @@
   }
 
   function vorbisComments(b, start, end) {
-    var tags = { version: '', size: 0, artwork: false, title: '', artist: '', album: '', date: '', genre: '', track: '' };
+    var tags = { version: '', size: 0, artwork: false, title: '', artist: '', album: '', date: '', genre: '', track: '', comments: [], userText: [], extra: [], ytwm: null };
     var pos = start + 4 + u32le(b, start); // saut du vendeur
     if (pos + 4 > end) return tags;
     var count = u32le(b, pos);
@@ -215,9 +227,16 @@
       pos += length;
       var split = entry.indexOf('=');
       if (split <= 0) continue;
-      var key = map[entry.slice(0, split).toUpperCase()];
-      if (key && !tags[key]) tags[key] = entry.slice(split + 1);
-      if (entry.slice(0, split).toUpperCase() === 'METADATA_BLOCK_PICTURE') tags.artwork = true;
+      var rawKey = entry.slice(0, split);
+      var rawValue = entry.slice(split + 1);
+      var upperKey = rawKey.toUpperCase();
+      if (upperKey !== 'METADATA_BLOCK_PICTURE') tags.comments.push({ description: rawKey, text: rawValue, frame: 'VORBIS' });
+      if (upperKey === 'METADATA_BLOCK_PICTURE') tags.artwork = true;
+      if (upperKey === 'YTWM' && rawValue.indexOf('YTWM:') === 0) {
+        try { tags.ytwm = JSON.parse(rawValue.slice(5)); } catch (_) { /* contenu ancien */ }
+      }
+      var key = map[upperKey];
+      if (key && !tags[key]) tags[key] = rawValue;
     }
     return tags;
   }
@@ -523,6 +542,24 @@
       [['title', 'fieldTitle'], ['artist', 'fieldArtist'], ['album', 'fieldAlbum'],
         ['date', 'fieldDate'], ['genre', 'fieldGenre'], ['track', 'fieldTrack']].forEach(function (pair) {
         if (tags[pair[0]]) rows.push([tr(pair[1]), String(tags[pair[0]])]);
+      });
+      var custom = tags.ytwm && typeof tags.ytwm === 'object' ? tags.ytwm : null;
+      if (custom) {
+        if (custom.id) rows.push([tr('infoVideoId'), String(custom.id)]);
+        if (custom.views) rows.push([tr('infoViews'), formatNumber(custom.views)]);
+        if (custom.uploadDate) rows.push([tr('fieldDate'), String(custom.uploadDate)]);
+        if (custom.uploader && !tags.artist) rows.push([tr('fieldArtist'), String(custom.uploader)]);
+        if (custom.description) rows.push([tr('infoDescription'), String(custom.description)]);
+      }
+      (tags.comments || []).forEach(function (comment) {
+        if (!comment || !comment.text || comment.description === 'YTWM') return;
+        rows.push([comment.description ? tr('infoComment') + ' · ' + comment.description : tr('infoComment'), String(comment.text)]);
+      });
+      (tags.userText || []).forEach(function (frame) {
+        if (frame && frame.text) rows.push([frame.description || tr('infoUserText'), String(frame.text)]);
+      });
+      (tags.extra || []).forEach(function (entry) {
+        if (entry && entry.value) rows.push([String(entry.key || tr('infoOtherMetadata')), String(entry.value)]);
       });
       rows.push([tr('infoArtwork'), tags.artwork
         ? [tags.artworkMime, formatBytes(tags.artworkSize, tr)].filter(Boolean).join(' · ')

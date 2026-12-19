@@ -5,6 +5,8 @@ const fs = require('fs');
 const { execFile } = require('child_process');
 const { randomUUID } = require('crypto');
 const { recognizeBytes: shazamRecognizeBytes } = require('shazamio-core');
+const os = require('os');
+const media = require('./media');
 
 const SHAZAM_URL = 'https://amp.shazam.com/discovery/v5/en/US/iphone/-/tag/';
 const ACOUSTID_LOOKUP_URL = 'https://api.acoustid.org/v2/lookup';
@@ -20,6 +22,11 @@ const MAX_FP_LENGTH = 20000;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_TRACK_CACHE = 64;
 const SIGNATURE_SECONDS = 8;
+// Fenêtre réellement lue pour la signature quand elle ne démarre pas au début
+// du fichier (intro silencieuse, identification depuis un deck en lecture).
+const SIGNATURE_WINDOW_SEC = 12;
+// AcoustID complète Shazam : au plus 3 correspondances supplémentaires.
+const MAX_ACOUSTID_EXTRA = 3;
 // Shazam n'exploite que les premières secondes : un gros fichier (mix WAV d'une
 // heure) est lu en tête au lieu d'être chargé entier en mémoire.
 const MAX_SAMPLE_BYTES = 16 * 1024 * 1024;
@@ -79,6 +86,44 @@ function normalizeAcoustIdMatches(payload) {
   return Array.from(matches.values()).sort((a, b) => b.score - a.score).slice(0, 8);
 }
 
+// Clé de comparaison « même morceau » : titre et artiste sans accents ni
+// ponctuation. Sert uniquement à reconnaître la même piste vue par deux
+// fournisseurs — jamais à masquer une correspondance différente.
+function recordingKey(entry) {
+  const clean = (value) => String(value || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return clean(entry && entry.title) + '|' + clean(entry && entry.artist);
+}
+
+// Croisement Shazam ↔ AcoustID : une correspondance identique ne produit pas de
+// doublon, elle est marquée `confirmedBy` ; les autres sont ajoutées à la suite.
+function mergeAcoustIdMatches(primary, secondary) {
+  const out = (primary || []).map((entry) => Object.assign({}, entry));
+  const extra = [];
+  (secondary || []).forEach((candidate) => {
+    const key = recordingKey(candidate);
+    const twin = out.find((entry) => recordingKey(entry) === key);
+    if (twin) {
+      if (!twin.confirmedBy) {
+        twin.confirmedBy = candidate.provider || 'AcoustID';
+        if (Number.isFinite(Number(candidate.score))) twin.confirmScore = Number(candidate.score);
+      }
+      return;
+    }
+    // Deux entrées AcoustID peuvent décrire la même piste (accent sur un nom,
+    // orthographe voisine) : la clé normalisée les réunit, le meilleur score
+    // gagne. L'ambiguïté réelle (titre ou crédits différents) reste visible.
+    const twinExtra = extra.find((entry) => recordingKey(entry) === key);
+    if (twinExtra) {
+      if (Number(candidate.score) > Number(twinExtra.score)) Object.assign(twinExtra, candidate);
+      return;
+    }
+    extra.push(Object.assign({}, candidate));
+  });
+  return { matches: out.concat(extra.slice(0, MAX_ACOUSTID_EXTRA)), added: extra.slice(0, MAX_ACOUSTID_EXTRA).length };
+}
+
 function normalizeTrack(track, match) {
   const metadata = (Array.isArray(track.sections) ? track.sections : [])
     .reduce((all, section) => all.concat(Array.isArray(section.metadata) ? section.metadata : []), []);
@@ -125,6 +170,8 @@ function createMusicRecognition(options) {
   const userKeyDefault = String(options.userKey ?? process.env.ACOUSTID_USER_KEY ?? '').trim();
   const fpcalcBin = String(options.fpcalcBin ?? process.env.FPCALC_BIN ?? 'fpcalc').trim();
   const execute = options.execFile || execFile;
+  // Découpe d'une fenêtre audio ; injectable pour les tests (aucun ffmpeg).
+  const cutSegment = options.cutSegment || ((input, output, start, end) => media.cutAudioSegment(input, output, start, end));
   const fingerprintFileOverride = options.fingerprintFile;
   const timeoutMs = Math.max(1000, Number(options.timeoutMs) || 30000);
   const trackCache = new Map();
@@ -206,6 +253,26 @@ function createMusicRecognition(options) {
       track: recording.track,
       provider: 'Shazam',
     }];
+  }
+
+  // Échantillon envoyé à Shazam. Quand la signature doit être prise ailleurs
+  // qu'au tout début (intro silencieuse, lecture en cours), ffmpeg découpe une
+  // fenêtre de SIGNATURE_WINDOW_SEC secondes à partir de `startSec` ; sinon on
+  // lit la tête du fichier comme avant. Toute erreur retombe sur la tête :
+  // l'identification ne doit jamais échouer à cause de la découpe.
+  async function signatureSample(filePath, startSec) {
+    const from = Math.max(0, Number(startSec) || 0);
+    if (from >= 0.5) {
+      const temp = os.tmpdir() + '/ytwm-signature-' + randomUUID() + '.mp3';
+      try {
+        await cutSegment(filePath, temp, from, from + SIGNATURE_WINDOW_SEC);
+        const window = fs.readFileSync(temp);
+        if (window.length) return { bytes: window, startSec: from };
+      } catch (_) { /* repli tête de fichier */ } finally {
+        try { fs.unlinkSync(temp); } catch (_) { /* déjà supprimé */ }
+      }
+    }
+    return { bytes: readSample(String(filePath)), startSec: 0 };
   }
 
   async function fingerprintFile(filePath) {
@@ -390,45 +457,70 @@ function createMusicRecognition(options) {
     throw error;
   }
 
-  async function identifyFile(filePath, suppliedAppKey, suppliedUserKey) {
+  // Identification complète : Shazam, puis AcoustID en contre-vérification
+  // systématique (clé d'application requise). Retourne le détail de ce que
+  // chaque fournisseur a apporté, en plus des correspondances.
+  async function identify(filePath, suppliedAppKey, suppliedUserKey, options) {
     if (!status(suppliedAppKey).configured) {
       const error = new Error('Moteur de reconnaissance indisponible.');
       error.code = 'shazam-unavailable';
       throw error;
     }
     if (!filePath) throw new Error('Fichier audio absent.');
-    let bytes;
-    try { bytes = readSample(String(filePath)); } catch (_) {
+    const requestedStart = Math.max(0, Number(options && options.startSec) || 0);
+    let sample;
+    try { sample = await signatureSample(filePath, requestedStart); } catch (_) {
       const error = new Error('Lecture du fichier audio impossible.');
       error.code = 'audio-read-failed';
       throw error;
     }
     let signatures = [];
     let shazamError = null;
+    let shazamMatches = [];
     try {
-      signatures = recognizeBytes(new Uint8Array(bytes), 0, SIGNATURE_SECONDS);
+      signatures = recognizeBytes(new Uint8Array(sample.bytes), 0, SIGNATURE_SECONDS);
       if (!Array.isArray(signatures) || !signatures.length) {
         const error = new Error('Aucune signature exploitable n’a été trouvée.');
         error.code = 'shazam-signature';
         throw error;
       }
-      const shazamMatches = await lookup(signatures[0]);
-      if (shazamMatches.length) return shazamMatches;
+      shazamMatches = await lookup(signatures[0]);
     } catch (error) {
       shazamError = error;
     } finally {
       for (const signature of signatures) if (signature && typeof signature.free === 'function') signature.free();
     }
+
     const appKey = String(suppliedAppKey || appKeyDefault).trim();
-    if (!appKey) {
-      if (shazamError) throw shazamError;
-      return [];
+    let matches = shazamMatches.slice();
+    const acoustid = { checked: false, confirmed: false, added: 0 };
+    if (appKey) {
+      try {
+        const fingerprint = await fingerprintFile(filePath);
+        const candidates = await lookupAcoustId(fingerprint, appKey, suppliedUserKey);
+        const merged = mergeAcoustIdMatches(matches, candidates);
+        acoustid.checked = true;
+        acoustid.added = merged.added;
+        acoustid.confirmed = merged.matches.some((entry) => entry.confirmedBy);
+        matches = merged.matches;
+      } catch (_) {
+        // Contre-vérification facultative : fpcalc absent, réseau ou quota.
+      }
     }
-    const fingerprint = await fingerprintFile(filePath);
-    return lookupAcoustId(fingerprint, appKey, suppliedUserKey);
+    if (matches.length) return { matches, acoustid, startSec: sample.startSec };
+    if (shazamError) throw shazamError;
+    return { matches: [], acoustid, startSec: sample.startSec };
   }
 
-  return { status, lookup, lookupAcoustId, fingerprintFile, getRecording, identifyFile };
+  async function identifyFile(filePath, suppliedAppKey, suppliedUserKey, options) {
+    const result = await identify(filePath, suppliedAppKey, suppliedUserKey, options);
+    return result.matches;
+  }
+
+  return {
+    status, lookup, lookupAcoustId, fingerprintFile, getRecording, identify, identifyFile,
+    mergeAcoustIdMatches, recordingKey,
+  };
 }
 
 async function fetchWithTimeout(fetchImpl, url, options, timeoutMs) {
@@ -449,4 +541,4 @@ async function fetchWithTimeout(fetchImpl, url, options, timeoutMs) {
   }
 }
 
-module.exports = { createMusicRecognition, normalizeTrack };
+module.exports = { createMusicRecognition, normalizeTrack, mergeAcoustIdMatches, recordingKey };

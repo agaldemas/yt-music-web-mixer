@@ -42,7 +42,12 @@ function normalize(row) {
     .find(value => typeof value === 'string' && /^https:\/\/i1\.sndcdn\.com\//.test(value));
   return {
     id: row.id, url, provider: 'soundcloud', title: row.title || '', uploader: row.uploader || '',
-    duration: Number.isFinite(row.duration) ? row.duration : 0, thumbnailUrl: artwork || '',
+    duration: Number.isFinite(row.duration) ? row.duration : 0,
+    thumbnailUrl: artwork || '',
+    description: String(row.description || ''),
+    views: Number(row.view_count) || 0,
+    uploadDate: String(row.release_date || row.upload_date || ''),
+    comment: String(row.comment || ''),
   };
 }
 
@@ -257,7 +262,7 @@ function createSoundCloud({ queue, bin, maxDuration, extractionTimeout, searchBi
     try {
       report({ percent: 5, stage: 'download', label: '⏳ Téléchargement… 0%' });
       await ytDlpProgress(['-f', 'bestaudio[format_id!*=preview][format_note!*=?preview]', '-x', '--audio-format', 'mp3',
-        '--audio-quality', '5', '--progress', '--newline',
+        '--audio-quality', '5', '--embed-metadata', '--progress', '--newline',
         '-o', path.join(dir, 'track.%(ext)s'), '--', url], extractionTimeout(), report);
       report({ percent: 97, stage: 'convert', label: '⏳ Vérification du MP3…' });
       let duration;

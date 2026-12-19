@@ -15,13 +15,14 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { RE_VIDEOID } = require('../config');
 const { RE_SOUND_CLOUD_ID } = require('../soundcloud');
 const { soundcloud, sendSoundCloudError } = require('../soundcloud-service');
 const { extractQueue, cacheManager } = require('../queues');
-const { mimeForExt, extOf, cutAudioSegment, buildLoopStamp, setCommentJson } = require('../media');
-const { readMetaCache } = require('../youtube-meta');
+const { mimeForExt, extOf, cutAudioSegment, buildLoopStamp, setCommentJson, readId3TextTags, readId3Comments } = require('../media');
+const { readMetaCache, embedPopupMeta } = require('../youtube-meta');
 const { extractAudio, extracting, hasCached, cachePathFor } = require('../extract');
 const progress = require('../progress');
 const buildMp3Filename = require('../../js/mp3-filename');
@@ -187,11 +188,35 @@ module.exports = function register(app) {
         fs.closeSync(fd);
       }
       const size = fs.statSync(file).size;
+      let id3Head = head;
+      if (head.length >= 10 && head.toString('latin1', 0, 3) === 'ID3') {
+        const declared = 10 + (head[6] & 0x7f) * 0x200000 + (head[7] & 0x7f) * 0x4000
+          + (head[8] & 0x7f) * 0x80 + (head[9] & 0x7f);
+        if (declared > head.length) {
+          const boundedLength = Math.min(size, declared, 20 * 1024 * 1024);
+          const id3Buffer = Buffer.alloc(boundedLength);
+          const id3Fd = fs.openSync(file, 'r');
+          try { id3Head = id3Buffer.subarray(0, fs.readSync(id3Fd, id3Buffer, 0, boundedLength, 0)); }
+          finally { fs.closeSync(id3Fd); }
+        }
+      }
+      const info = AudioInfo.parse(new Uint8Array(head), size, file);
+      if (info && info.container === 'MP3') {
+        const tags = info.tags || {};
+        const textTags = readId3TextTags(id3Head);
+        Object.keys(textTags).forEach((key) => { tags[key] = textTags[key]; });
+        const comments = readId3Comments(id3Head);
+        tags.comments = comments.filter((row) => row.frame === 'COMM');
+        tags.userText = comments.filter((row) => row.frame === 'TXXX');
+        const stamp = tags.comments.find((row) => row.ytwm);
+        tags.ytwm = stamp ? stamp.ytwm : null;
+        info.tags = tags;
+      }
       res.json({
         cached: true,
         source: src === 'yt' ? 'youtube' : 'soundcloud',
         fileName: path.basename(file),
-        info: AudioInfo.parse(new Uint8Array(head), size, file),
+        info,
       });
     } catch (error) {
       res.status(500).json({ error: 'Lecture de l’en-tête audio impossible.' });
@@ -214,10 +239,29 @@ module.exports = function register(app) {
     const sourcePath = cachePathFor(key);
     const wantsCut = req.query.in !== undefined || req.query.out !== undefined;
 
-    // --- Copie intégrale : comportement historique, inchangé ---
+    // --- Copie intégrale : enrichir l'export sans réécrire le cache de lecture ---
     if (!wantsCut) {
-      res.attachment(buildMp3Filename(meta && meta.title, meta && meta.uploader, id));
-      res.sendFile(sourcePath, function (err) {
+      let downloadPath = sourcePath;
+      let temporaryExport = false;
+      if (src === 'yt' && extOf(sourcePath) === 'mp3') {
+        downloadPath = path.join(path.dirname(sourcePath), path.basename(sourcePath)
+          + '.export-' + process.pid + '-' + crypto.randomBytes(6).toString('hex') + '.mp3');
+        try {
+          fs.copyFileSync(sourcePath, downloadPath, fs.constants.COPYFILE_EXCL);
+        } catch (_) {
+          return res.status(500).json({ error: 'Copie audio temporaire impossible.' });
+        }
+        temporaryExport = true;
+        // Attendre le stamp avant l'envoi ; les tags standard (dont la description)
+        // viennent déjà de yt-dlp et setCommentJson les préserve octet pour octet.
+        await embedPopupMeta(downloadPath, id);
+      }
+      const freshMeta = src === 'yt' ? (readMetaCache(id) || meta) : null;
+      res.attachment(buildMp3Filename(freshMeta && freshMeta.title, freshMeta && freshMeta.uploader, id));
+      res.sendFile(downloadPath, function (err) {
+        if (temporaryExport) {
+          try { fs.unlinkSync(downloadPath); } catch (_) {}
+        }
         if (err && !res.headersSent) {
           res.removeHeader('Content-Disposition');
           res.status(err.status === 404 ? 404 : 500).json({ error: 'Fichier audio indisponible.' });

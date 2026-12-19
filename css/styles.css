@@ -1137,28 +1137,8 @@ body.mode-piped #player-B {
 }
 .np-info-btn:hover { background: #232733; border-color: #3b82f6; }
 .np-info-btn.is-active { background: #2563eb; border-color: #2563eb; color: #fff; }
-.np-identify-btn {
-  background: #172033;
-  color: #93c5fd;
-  border: 1px solid #345078;
-  border-radius: 50%;
-  width: 38px;
-  height: 38px;
-  min-height: 38px;
-  flex: 0 0 38px;
-  padding: 0;
-  font-size: 1.55rem;
-  font-weight: 700;
-  line-height: 1;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.np-identify-btn:hover { background: #223353; border-color: #60a5fa; color: #dbeafe; }
-.np-identify-btn:focus-visible,
-.queue-identify:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
-.np-identify-btn[hidden] { display: none; }
+.np-info-btn:focus-visible,
+.queue-info-btn:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
 .np-meta {
   font-size: 0.75rem;
   color: #9aa0ac;
@@ -1236,6 +1216,32 @@ body.mode-iframe [id^="deck-load-local-"] { display: none; }
 .identify-dialog-close:hover { color: #fff; border-color: #4b5563; }
 .identify-dialog-close:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
 .identify-song-status { min-height: 1.2em; margin: 0; color: #aeb5c2; }
+.identify-song-panel {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #343a46;
+}
+.identify-song-panel[hidden] { display: none; }
+.identify-song-panel .identify-dialog-head h3 { margin: 0; font-size: .95rem; }
+.queue-info-description { margin: 10px 18px 14px; color: #e5e7eb; font-size: .85rem; }
+.queue-info-description h3 { margin: 0 0 6px; color: #8993a2; font-size: .82rem; }
+.queue-info-description-body { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.queue-info-actions { display: flex; justify-content: flex-end; padding: 0 18px 12px; }
+.queue-info-identify, .queue-info-btn {
+  color: #dbeafe;
+  background: #1e2b42;
+  border: 1px solid #3b82f6;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.queue-info-identify { padding: 7px 12px; }
+.queue-info-identify:hover, .queue-info-btn:hover { background: #223353; border-color: #60a5fa; }
+.queue-info-identify:focus-visible, .queue-info-btn:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
+.queue-info-btn { width: 30px; height: 28px; padding: 0; font-weight: 700; }
+.queue-info-modal .modal-content { max-width: 820px; max-height: min(88vh, 900px); overflow: auto; }
+.queue-info-modal .identify-song-panel { margin: 0 18px 18px; }
 .identify-song-process {
   max-height: 112px;
   overflow-y: auto;
@@ -1250,6 +1256,35 @@ body.mode-iframe [id^="deck-load-local-"] { display: none; }
 .identify-song-process:empty { display: none; }
 .identify-song-process li + li { margin-top: 4px; }
 .identify-song-note { margin: 0 0 8px; color: #9aa0ac; font-size: .82rem; }
+/* Correspondance trouvée : du texte, pas un menu déroulant. Une seule
+   correspondance s'affiche en clair ; plusieurs (repli AcoustID) deviennent des
+   lignes cliquables. */
+.identify-candidate-label { margin: 0; color: #8993a2; font-size: .85rem; }
+.identify-candidates { display: grid; gap: 6px; margin: 2px 0 4px; }
+.identify-candidates[hidden] { display: none; }
+.identify-candidate-value {
+  margin: 0;
+  color: #e5e7eb;
+  font-size: .95rem;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.identify-candidate-choice {
+  padding: 8px 10px;
+  text-align: left;
+  font: inherit;
+  color: #d7dbe3;
+  background: #15181f;
+  border: 1px solid #2e3444;
+  border-radius: 6px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.identify-candidate-choice:hover { border-color: #4b5563; color: #fff; }
+.identify-candidate-choice[aria-pressed="true"] { border-color: #3b82f6; color: #fff; background: #1b2740; }
 /* Fiche technique du fichier : repliée, résumé d'une ligne, valeurs en grille. */
 .identify-audio-info {
   margin: 0;
@@ -1280,7 +1315,6 @@ body.mode-iframe [id^="deck-load-local-"] { display: none; }
 }
 .identify-audio-info-list dt { color: #8993a2; }
 .identify-audio-info-list dd { margin: 0; color: #e5e7eb; overflow-wrap: anywhere; }
-.identify-dialog-form select,
 .identify-song-fields input {
   width: 100%;
   box-sizing: border-box;
@@ -2506,9 +2540,6 @@ body.mode-iframe .deck-scratch { display: none; }
 .queue-title { cursor: pointer; }
 .queue-thumb-wrap:hover .queue-thumb,
 .queue-title:hover { outline: 1px solid #3b82f6; outline-offset: 1px; }
-/* Fiche d'une entrée (popup `#queue-info-modal`) : même corps que la playlist,
-   une seule règle de largeur en plus. */
-.queue-info-modal .modal-content { max-width: 560px; }
 .queue-info-subtitle {
   margin: 0;
   padding: 12px 18px 0;
@@ -2544,7 +2575,7 @@ body.mode-iframe .deck-scratch { display: none; }
 .queue-row.is-next { background: rgba(236, 72, 153, 0.07); box-shadow: inset 3px 0 #ec4899; }
 .queue-play,
 .queue-del,
-.queue-identify {
+.queue-info-btn {
   width: 32px;
   height: 32px;
   display: inline-flex;
@@ -2555,14 +2586,14 @@ body.mode-iframe .deck-scratch { display: none; }
   border-radius: 6px;
   cursor: pointer;
 }
-.queue-identify {
+.queue-info-btn {
   color: #93c5fd;
   background: #172033;
   border-color: #345078;
-  font-size: 1.15rem;
+  font-size: 1.1rem;
   line-height: 1;
 }
-.queue-identify:hover { background: #223353; border-color: #60a5fa; color: #dbeafe; }
+.queue-info-btn:hover { background: #223353; border-color: #60a5fa; color: #dbeafe; }
 .queue-play {
   color: #4ade80;
   font-size: 1rem;
@@ -2574,7 +2605,7 @@ body.mode-iframe .deck-scratch { display: none; }
   background: #102117;
 }
 .queue-play:disabled,
-.queue-identify:disabled,
+.queue-info-btn:disabled,
 .queue-del:disabled { opacity: 0.5; cursor: default; }
 .queue-del {
   color: #6b7280;
@@ -2608,7 +2639,7 @@ body.mode-iframe .deck-scratch { display: none; }
     grid-column: 4;
     text-align: left;
   }
-  .queue-identify { grid-column: 5; grid-row: 1 / span 3; }
+  .queue-info-btn { grid-column: 5; grid-row: 1 / span 3; }
   .queue-play { grid-column: 6; grid-row: 1 / span 3; }
   .queue-del { grid-column: 7; grid-row: 1 / span 3; }
 }

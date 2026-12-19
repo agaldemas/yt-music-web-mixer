@@ -15,6 +15,8 @@ const dom = new JSDOM(read('index.html'), {
 const win = dom.window;
 const players = {};
 const saveInfo = {};
+const openedInfo = [];
+win.QueuePanel = { init: () => {}, openTrackInfo: (item, source) => openedInfo.push({ item, source }) };
 win.LocalSave = { updateSaveButtonState: (deck, info) => { saveInfo[deck] = info; } };
 win.YT = { Player: function (id, opts) {
   players[id] = this;
@@ -47,10 +49,20 @@ win.localStorage.setItem(win.YT_CONFIG.STORAGE_KEYS.LAST_VIDEO_A, firstId);
     const title = () => panel.querySelector('.np-title').textContent;
     const status = panel.querySelector('.np-download-status');
     win.DeckTransport.setNowPlaying('A', { id: '', title: 'Piste 1', uploader: '', thumbnailUrl: '', modeLabel: 'Fichier local', sourceKind: 'local', fileName: 'Piste 1.mp3' });
-    const identifyButton = panel.querySelector('#deck-identify-song-a');
-    assert.ok(identifyButton && !identifyButton.hidden, 'le bouton Identifier est aligné dans les actions du bandeau pour un MP3 local');
-    win.DeckTransport.setNowPlaying('A', { id: nextId, title: 'Distant', uploader: '', thumbnailUrl: '', modeLabel: 'YT IFrame', sourceKind: 'youtube', fileName: '' });
-    assert.equal(panel.querySelector('#deck-identify-song-a'), null, 'le bouton Identifier disparaît sur une piste distante');
+    const infoButton = panel.querySelector('.np-info-btn');
+    assert.ok(infoButton && infoButton.textContent === '!', 'un bouton ! info s’affiche aussi pour un fichier local');
+    infoButton.click();
+    assert.strictEqual(openedInfo.at(-1).item.src, 'local', 'la fiche reçoit la source locale');
+    win.DeckTransport.setNowPlaying('A', { id: nextId, title: 'Distant', uploader: '', thumbnailUrl: '', modeLabel: 'YT IFrame', sourceKind: 'youtube', provider: 'youtube', fileName: '' });
+    assert.ok(panel.querySelector('.np-info-btn'), 'le même bouton ! reste présent pour YouTube');
+    assert.equal(panel.querySelector('.np-identify-btn'), null, 'aucune loupe Identify indépendante du panneau');
+    panel.querySelector('.np-info-btn').click();
+    assert.strictEqual(openedInfo.at(-1).item.src, 'yt', 'la fiche reçoit la source YouTube');
+    win.DeckTransport.setNowPlaying('A', { id: '74897251705', title: 'SC Track', uploader: 'SC Artist', url: 'https://soundcloud.com/artist/track', sourceKind: 'soundcloud', provider: 'soundcloud' });
+    panel.querySelector('.np-info-btn').click();
+    assert.strictEqual(openedInfo.at(-1).item.src, 'sc', 'le bouton commun ouvre aussi la fiche SoundCloud');
+    assert.strictEqual(openedInfo.at(-1).item.url, 'https://soundcloud.com/artist/track');
+    win.DeckTransport.setNowPlaying('A', { id: nextId, title: 'Distant', uploader: '', thumbnailUrl: '', modeLabel: 'YT IFrame', sourceKind: 'youtube', provider: 'youtube', fileName: '' });
     player.ready();
     assert.notEqual(title(), firstId);
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -79,66 +91,20 @@ win.localStorage.setItem(win.YT_CONFIG.STORAGE_KEYS.LAST_VIDEO_A, firstId);
     win.DeckTransport.clearDownloadStatus('A');
     assert.equal(status.hidden, true);
     assert.equal(title(), player.metadata.title);
-    // --- Fiche technique du flux dans le popup « ! » --------------------
-    // Catalogue minimal : les libellés partagés viennent de `identify.*`/`deck.*`.
-    const labels = {
-      'deck.streamInfo': 'Informations techniques du flux',
-      'deck.streamInfoLoading': 'Lecture de l’en-tête audio…',
-      'deck.streamInfoFile': 'MP3 du cache local : {{file}}',
-      'deck.streamInfoNotCached': 'Flux distant : aucun fichier audio local.',
-      'deck.streamInfoUnavailable': 'Informations techniques indisponibles.',
-      'infoFormat': 'Format', 'infoBitrate': 'Débit', 'infoSampleRate': 'Échantillonnage',
-      'infoChannels': 'Canaux', 'infoBitDepth': 'Résolution', 'infoDuration': 'Durée', 'infoSize': 'Taille',
-      'infoTags': 'Tags', 'infoArtwork': 'Pochette', 'infoNoTags': 'aucun', 'infoNoArtwork': 'aucune',
-      'channelMono': 'mono', 'channelStereo': 'stéréo', 'channelMulti': '{{count}} canaux',
-      'unitBytes': 'octets', 'unitKb': 'Ko', 'unitMb': 'Mo', 'unitKhz': 'kHz',
-    };
-    win.I18n = {
-      t: (key) => labels[key] || labels[String(key).replace(/^identify\./, '')] || key,
-      getLanguage: () => 'fr',
-      bindAttribute: () => {},
-      bindText: () => {},
-    };
-    const techInfo = {
-      container: 'MP3', codec: 'MPEG-1 Layer III', bitrate: 128, mode: 'CBR',
-      sampleRate: 44100, channels: 2, bitDepth: null, duration: 245, size: 4100000,
-      tags: { version: 'ID3v2.3', size: 4000, artwork: false },
-    };
-    let techPayload = { cached: true, source: 'youtube', fileName: nextId + '.mp3', info: techInfo };
-    win.LocalAPI.fetch = async (url) => {
-      if (url.startsWith('/api/audio-info/')) return { ok: true, json: async () => techPayload };
-      if (url.startsWith('/api/description/')) return { ok: true, json: async () => ({ description: 'Tracklist' }) };
-      return { ok: true, json: async () => ({}) };
-    };
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+    // La fiche commune reçoit les métadonnées distantes complètes du morceau.
     win.state.videoIds.A = nextId;
-    win.DeckTransport.setNowPlaying('A', { id: nextId, title: 'Kind of Blue', uploader: '', thumbnailUrl: '', modeLabel: 'YT IFrame', sourceKind: 'youtube', fileName: '' });
-    const infoBtn = panel.querySelector('.np-info-btn');
-    assert.ok(infoBtn, 'le bouton « ! » est présent pour une vidéo distante');
-    infoBtn.click();
-    await settle();
-    const tech = win.document.querySelector('.np-desc-tech');
-    assert.ok(tech && !tech.hidden, 'la fiche technique apparaît sous la description');
-    assert.equal(tech.querySelector('.np-desc-tech-title').textContent, 'Informations techniques du flux');
-    assert.match(tech.querySelector('.np-desc-tech-note').textContent, new RegExp(nextId + '\\.mp3'), 'le fichier du cache est nommé');
-    const techLabels = [...tech.querySelectorAll('dt')].map((n) => n.textContent);
-    const techValues = [...tech.querySelectorAll('dd')].map((n) => n.textContent);
-    assert.ok(techLabels.includes('Format') && techLabels.includes('Débit') && techLabels.includes('Échantillonnage'), 'les champs techniques du flux sont listés');
-    assert.ok(techValues.includes('128 kbps'), 'le débit du flux est affiché');
-    assert.ok(!techLabels.includes('Tags') && !techLabels.includes('Pochette'), 'la fiche du flux ne répète pas les tags du fichier local');
-
-    techPayload = { cached: false, source: 'youtube' };
-    win.state.videoIds.A = firstId;
-    win.DeckTransport.setNowPlaying('A', { id: firstId, title: 'Autre morceau', uploader: '', thumbnailUrl: '', modeLabel: 'YT IFrame', sourceKind: 'youtube', fileName: '' });
+    win.state.videoInfo.A = {
+      id: nextId, title: 'Kind of Blue', uploader: 'Miles Davis', provider: 'youtube',
+      description: 'Description entière', views: 123456, uploadDate: '1959-08-17',
+    };
+    win.DeckTransport.setNowPlaying('A', {
+      id: nextId, title: 'Kind of Blue', uploader: 'Miles Davis', provider: 'youtube',
+      sourceKind: 'youtube', description: 'Description entière', views: 123456, uploadDate: '1959-08-17',
+    });
     panel.querySelector('.np-info-btn').click();
-    await settle();
-    const techMissing = win.document.querySelector('.np-desc-tech');
-    assert.equal(techMissing.querySelector('.np-desc-tech-note').textContent, 'Flux distant : aucun fichier audio local.', 'sans MP3 en cache, la fiche explique pourquoi');
-
-    win.DeckTransport.setNowPlaying('A', { id: '', title: 'Piste locale', uploader: '', thumbnailUrl: '', modeLabel: 'Fichier local', sourceKind: 'local', fileName: 'Piste locale.mp3' });
-    panel.querySelector('.np-info-btn');
-    const localNote = win.document.querySelector('.np-desc-tech');
-    assert.ok(!localNote || localNote.hidden, 'aucune fiche de flux pour un fichier local');
-    console.log('Bandeau : titre IFrame tardif, réponse périmée, statut indépendant et fiche technique du flux vérifiés.');
+    assert.strictEqual(openedInfo.at(-1).item.description, 'Description entière', 'la fiche conserve la description YouTube complète');
+    assert.strictEqual(openedInfo.at(-1).item.views, 123456, 'les vues connues sont transmises à la fiche');
+    assert.strictEqual(openedInfo.at(-1).item.uploadDate, '1959-08-17', 'la date connue est transmise à la fiche');
+    console.log('Bandeau : un bouton ! par source, métadonnées complètes transmises, statut indépendant du titre vérifiés.');
   } finally { win.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

@@ -36,7 +36,9 @@
   };
   var els = { root: null, body: null, totals: null, openBtn: null, openCount: null,
     search: null, searchClear: null, searchCount: null, includeVisible: null,
-    infoModal: null, infoList: null, infoSubtitle: null };
+    infoModal: null, infoList: null, infoSubtitle: null, infoDescription: null, infoDescriptionBody: null,
+    infoIdentify: null };
+  var infoState = { token: 0, item: null };
 
   // Vignettes des MP3 locaux : un seul observateur pour le défilement.
   var coverObserver = null;
@@ -417,7 +419,7 @@
   // affichées ; la fiche technique vient de l'en-tête du fichier lu par
   // `js/audio-info.js` — MP3 local, ou MP3 en cache d'un flux distant.
   // Aucune donnée n'est injectée en HTML : textContent uniquement.
-  var infoState = { token: 0 };
+  var infoState = { token: 0, item: null };
 
   function tr(key, params) {
     return window.I18n && typeof window.I18n.t === 'function' ? window.I18n.t(key, params) : key;
@@ -429,36 +431,56 @@
 
   function closeInfo() {
     infoState.token += 1;
+    infoState.item = null;
     if (els.infoModal) els.infoModal.hidden = true;
+    if (els.infoDescription) els.infoDescription.hidden = true;
+    if (els.infoIdentify) els.infoIdentify.hidden = true;
+    if (window.IdentifySong && typeof window.IdentifySong.close === 'function') window.IdentifySong.close();
   }
 
   // Identité de l'entrée : chemin relatif d'un MP3 local, source + id d'un flux.
   function infoIdentity(item) {
-    if (item.src === 'local') return tr('playlist.infoSourceLocal') + (item.path ? ' · ' + item.path : '');
+    if (item.src === 'local') return tr('playlist.infoSourceLocal') + (item.path || item.fileName || item.title ? ' · ' + (item.path || item.fileName || item.title) : '');
     return (item.src === 'sc' ? 'SoundCloud' : 'YouTube') + (item.id ? ' · ' + item.id : '');
   }
 
   // Ce que la playlist sait déjà de l'entrée, sans lire aucun fichier. La durée
   // du fichier remplace celle annoncée dès que l'en-tête est lisible : deux
   // lignes « Durée » (annoncée / réelle) se liraient comme un doublon.
-  function infoEntryRows(item) {
-    var rows = [[tr('identify.fieldTitle'), item.title || '—']];
-    if (item.uploader) rows.push([tr('identify.fieldArtist'), item.uploader]);
-    if ((Number(item.cueAt) || 0) || (Number(item.cueEndAt) || 0)) {
-      rows.push([tr('playlist.infoCue'), cueText(item)]);
-    }
+  function infoEntryRows(item, meta, hasFileDuration) {
+    var known = Object.assign({}, item || {}, meta || {});
+    var rows = [[tr('identify.fieldTitle'), known.title || '—']];
+    if (known.uploader) rows.push([tr('identify.fieldArtist'), known.uploader]);
+    if (known.id) rows.push([tr(item.src === 'sc' ? 'playlist.infoSource' : 'playlist.infoVideoId'), String(known.id)]);
+    if (known.url) rows.push([tr('playlist.infoUrl'), String(known.url)]);
+    if (Number(known.views) > 0) rows.push([tr('identify.infoViews'), String(known.views)]);
+    if (known.uploadDate || known.uploadDateLabel) rows.push([tr('identify.fieldDate'), String(known.uploadDateLabel || known.uploadDate)]);
+    if ((Number(item.cueAt) || 0) || (Number(item.cueEndAt) || 0)) rows.push([tr('playlist.infoCue'), cueText(item)]);
+    if (!hasFileDuration && Number(known.duration) > 0) rows.push([tr('identify.infoDuration'), fmtTime(known.duration)]);
     return rows;
   }
 
-  function localAudioInfo(item) {
-    if (!window.AudioInfo || typeof window.AudioInfo.inspect !== 'function' || !item.path) {
-      return Promise.resolve(null);
-    }
-    return window.AudioInfo.inspect({ kind: 'path', path: item.path, name: item.path })
-      .then(function (info) {
-        return info ? { info: info, fileName: String(item.path).split('/').pop() } : null;
+  function localAudioInfo(item, sourceOverride) {
+    if (!window.AudioInfo || typeof window.AudioInfo.inspect !== 'function') return Promise.resolve(null);
+    var source = sourceOverride || (item.path ? { kind: 'path', path: item.path, name: item.path } : null);
+    if (!source) return Promise.resolve(null);
+    return window.AudioInfo.inspect(source).then(function (info) {
+      return info ? { info: info, fileName: String(item.path || item.fileName || info.name || '').split('/').pop() } : null;
+    }).catch(function () { return null; });
+  }
+
+  function remoteMetaInfo(item) {
+    if (!available() || !item.id) return Promise.resolve(item);
+    var url = item.src === 'yt'
+      ? '/api/meta/' + encodeURIComponent(item.id)
+      : '/api/sc/resolve?url=' + encodeURIComponent(item.url || item.id);
+    return api().fetch(url, { cache: 'no-store' })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (payload) {
+        var meta = item.src === 'sc' && payload && payload.track ? payload.track : payload;
+        return Object.assign({}, item || {}, meta || {});
       })
-      .catch(function () { return null; });
+      .catch(function () { return item; });
   }
 
   function remoteAudioInfo(item) {
@@ -502,40 +524,54 @@
   }
 
   function renderInfo(item, data) {
-    var rows = infoEntryRows(item);
+    var remote = data && data.meta ? data.meta : item;
+    var audioData = data && data.audio ? data.audio : null;
+    var rows = infoEntryRows(item, remote, !!(audioData && audioData.info && audioData.info.duration));
     var formatted = null;
-    if (data && data.info && window.AudioInfo && typeof window.AudioInfo.format === 'function') {
-      formatted = window.AudioInfo.format(data.info, function (key) { return tr('identify.' + key); });
+    if (audioData && audioData.info && window.AudioInfo && typeof window.AudioInfo.format === 'function') {
+      formatted = window.AudioInfo.format(audioData.info, function (key) { return tr('identify.' + key); });
     }
-    if (data && data.fileName) rows.push([tr('playlist.infoFile'), data.fileName]);
+    if (audioData && audioData.fileName) rows.push([tr('playlist.infoFile'), audioData.fileName]);
     if (formatted && formatted.rows.length) {
       rows = rows.concat(formatted.rows);
-    } else {
-      // Aucune fiche technique : la durée annoncée par l'entrée est la seule
-      // information connue, et la raison de l'absence est affichée.
-      if (Number(item.duration) > 0) rows.push([tr('identify.infoDuration'), fmtTime(item.duration)]);
-      rows.push([tr('identify.audioInfo'),
-        tr(item.src === 'local' ? 'deck.streamInfoUnavailable' : 'deck.streamInfoNotCached')]);
+    } else if (!audioData || !audioData.info) {
+      if (Number(item.duration) > 0 && !rows.some(function (row) { return row[0] === tr('identify.infoDuration'); })) {
+        rows.push([tr('identify.infoDuration'), fmtTime(item.duration)]);
+      }
+      rows.push([tr('identify.audioInfo'), tr(item.src === 'local' ? 'deck.streamInfoUnavailable' : 'deck.streamInfoNotCached')]);
     }
     paintInfoRows(rows);
+    var description = String(remote.description || remote.comment || item.description || item.comment || '');
+    if (els.infoDescriptionBody) els.infoDescriptionBody.textContent = description;
+    if (els.infoDescription) els.infoDescription.hidden = !description;
+    if (els.infoIdentify) els.infoIdentify.hidden = false;
   }
 
-  // Ouvre la fiche de l'entrée à cette position. Une réponse tardive ne peint
-  // plus si la fiche a été refermée ou remplacée entre-temps (jeton).
-  function openInfo(position) {
-    var item = state.items[Number(position)];
+  // Ouvre la fiche partagée pour une entrée de playlist OU un morceau de deck.
+  function openTrackInfo(item, sourceOverride) {
     if (!item || !els.infoModal) return Promise.resolve(null);
+    if (window.IdentifySong && typeof window.IdentifySong.close === 'function') window.IdentifySong.close();
+    item = Object.assign({ cueAt: 0, cueEndAt: 0 }, item);
+    if (sourceOverride) item.infoSource = sourceOverride;
     infoState.token += 1;
     var token = infoState.token;
+    infoState.item = item;
     if (els.infoSubtitle) els.infoSubtitle.textContent = infoIdentity(item);
     paintInfoRows([[tr('identify.audioInfo'), tr('deck.streamInfoLoading')]]);
+    if (els.infoDescription) els.infoDescription.hidden = true;
+    if (els.infoIdentify) els.infoIdentify.hidden = false;
     els.infoModal.hidden = false;
-    var source = item.src === 'local' ? localAudioInfo(item) : remoteAudioInfo(item);
-    return source.then(function (data) {
+    var audioTask = item.src === 'local' ? localAudioInfo(item, sourceOverride) : remoteAudioInfo(item);
+    var metaTask = item.src === 'yt' ? remoteMetaInfo(item) : Promise.resolve(item);
+    return Promise.all([audioTask, metaTask]).then(function (result) {
       if (token !== infoState.token || !infoOpen()) return null;
-      renderInfo(item, data);
-      return data;
+      renderInfo(item, { audio: result[0], meta: result[1] });
+      return result;
     });
+  }
+
+  function openInfo(position) {
+    return openTrackInfo(state.items[Number(position)]);
   }
 
   function buildRow(item, position) {
@@ -605,16 +641,15 @@
     var status = statusLabel(item);
     row.appendChild(el('span', 'queue-status ' + status.cls, status.text));
 
-    if (item.src === 'local' && isLocalAudio(item.path)) {
-      var identify = el('button', 'queue-identify', '🔎');
-      identify.type = 'button';
-      identify.dataset.position = String(position);
-      if (window.I18n) {
-        window.I18n.bindAttribute(identify, 'title', 'tooltips.playlist.identifyLocal');
-        window.I18n.bindAttribute(identify, 'aria-label', 'tooltips.playlist.identifyLocalAria', { track: item.title || item.path });
-      }
-      row.appendChild(identify);
+    var infoBtn = el('button', 'queue-info-btn', '!');
+    infoBtn.type = 'button';
+    infoBtn.dataset.position = String(position);
+    infoBtn.setAttribute('aria-haspopup', 'dialog');
+    if (window.I18n) {
+      window.I18n.bindAttribute(infoBtn, 'title', 'tooltips.playlist.showInfo', item.title ? { track: item.title } : undefined);
+      window.I18n.bindAttribute(infoBtn, 'aria-label', 'tooltips.playlist.showInfoAria', item.title ? { track: item.title } : undefined);
     }
+    row.appendChild(infoBtn);
 
     var play = el('button', 'queue-play', '▶');
     play.type = 'button';
@@ -1301,13 +1336,10 @@
       if (Number.isInteger(infoPosition) && infoPosition >= 0) openInfo(infoPosition);
       return;
     }
-    var identify = target.closest('.queue-identify');
-    if (identify && els.body.contains(identify)) {
-      var identifyPosition = Number(identify.dataset.position);
-      var localItem = state.items[identifyPosition];
-      if (!localItem || localItem.src !== 'local' || !Number.isInteger(identifyPosition)
-        || !window.IdentifySong || typeof window.IdentifySong.identifyPlaylistItem !== 'function') return;
-      try { window.IdentifySong.identifyPlaylistItem(localItem); } catch (_) { /* le module affiche son erreur */ }
+    var infoBtn = target.closest('.queue-info-btn');
+    if (infoBtn && els.body.contains(infoBtn)) {
+      var infoPosition = Number(infoBtn.dataset.position);
+      if (Number.isInteger(infoPosition) && infoPosition >= 0) openInfo(infoPosition);
       return;
     }
     var play = target.closest('.queue-play');
@@ -1388,6 +1420,9 @@
     els.infoModal = document.getElementById('queue-info-modal');
     els.infoList = document.getElementById('queue-info-list');
     els.infoSubtitle = document.getElementById('queue-info-subtitle');
+    els.infoDescription = document.getElementById('queue-info-description');
+    els.infoDescriptionBody = document.getElementById('queue-info-description-body');
+    els.infoIdentify = document.getElementById('queue-info-identify');
     state.listeners = [].concat((options && options.onCountChange) || []);
     state.onPlayItem = options && typeof options.onPlayItem === 'function' ? options.onPlayItem : null;
     if (window.ReactNativeWebView) {
@@ -1440,6 +1475,10 @@
       if (els.infoModal) {
         els.infoModal.querySelectorAll('[data-close-modal="queue-info"]').forEach(function (node) {
           node.addEventListener('click', closeInfo);
+        });
+        if (els.infoIdentify) els.infoIdentify.addEventListener('click', function () {
+          if (!infoState.item || !window.IdentifySong || typeof window.IdentifySong.identifyTrack !== 'function') return;
+          window.IdentifySong.identifyTrack(infoState.item);
         });
       }
 
@@ -1522,6 +1561,7 @@
       return state.items.map(function (item) { return Object.assign({}, item); });
     },
     isOpen: isOpen,
+    openTrackInfo: openTrackInfo,
     showFolderAssociation: showFolderAssociation,
     setNowPlaying: setNowPlaying,
     setCues: setCues,

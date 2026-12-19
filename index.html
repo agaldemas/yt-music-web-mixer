@@ -135,6 +135,43 @@
       </header>
       <p id="queue-info-subtitle" class="queue-info-subtitle"></p>
       <dl id="queue-info-list" class="identify-audio-info-list"></dl>
+      <section id="queue-info-description" class="queue-info-description" hidden>
+        <h3 data-i18n="playlist.infoDescription"></h3>
+        <div id="queue-info-description-body"></div>
+      </section>
+      <div class="queue-info-actions">
+        <button id="queue-info-identify" class="queue-info-identify" type="button" data-i18n="playlist.identifyTrack">🔎 Identifier</button>
+      </div>
+      <section id="identify-song-panel" class="identify-song-panel" hidden aria-labelledby="identify-song-heading">
+        <div class="identify-dialog-head">
+          <h3 id="identify-song-heading" data-i18n="identify.title"></h3>
+          <button id="identify-song-cancel" class="identify-dialog-close" type="button" data-i18n-title="identify.cancel" data-i18n-aria-label="identify.cancel" aria-label="Fermer">✕</button>
+        </div>
+        <ol id="identify-song-process" class="identify-song-process" role="log" aria-live="polite"></ol>
+        <p id="identify-song-status" class="identify-song-status" role="status" aria-live="polite"></p>
+        <p class="identify-candidate-label" data-i18n="identify.candidate"></p>
+        <div id="identify-song-candidate" class="identify-candidates"></div>
+        <div class="identify-song-result">
+          <img id="identify-song-artwork" class="identify-song-artwork" alt="" hidden />
+          <div class="identify-song-result-meta">
+            <p class="identify-song-note" data-i18n="identify.fillMissingOnly"></p>
+            <div id="identify-song-fields" class="identify-song-fields" hidden>
+              <label><span data-i18n="identify.fieldTitle"></span><input id="identify-tag-title" maxlength="1024" /></label>
+              <label><span data-i18n="identify.fieldArtist"></span><input id="identify-tag-artist" maxlength="1024" /></label>
+              <label><span data-i18n="identify.fieldAlbum"></span><input id="identify-tag-album" maxlength="1024" /></label>
+              <label><span data-i18n="identify.fieldDate"></span><input id="identify-tag-date" maxlength="64" /></label>
+              <label><span data-i18n="identify.fieldGenre"></span><input id="identify-tag-genre" maxlength="256" /></label>
+              <label><span data-i18n="identify.fieldTrack"></span><input id="identify-tag-track" maxlength="32" /></label>
+              <label class="identify-file-name"><span data-i18n="identify.fieldFileName"></span><input id="identify-file-name" maxlength="240" /></label>
+              <label><span data-i18n="identify.artworkUrl"></span><input id="identify-artwork-url" type="url" maxlength="2048" /></label>
+              <label><span data-i18n="identify.artworkUpload"></span><input id="identify-artwork-upload" type="file" accept="image/jpeg,image/png,image/webp" /></label>
+            </div>
+          </div>
+        </div>
+        <div class="identify-song-actions">
+          <button id="identify-song-save" type="button" data-i18n="identify.apply" disabled></button>
+        </div>
+      </section>
     </div>
   </div>
 
@@ -611,46 +648,6 @@
     </section>
   </main>
 
-  <dialog id="identify-song-dialog" class="identify-dialog" aria-labelledby="identify-song-heading">
-    <form method="dialog" class="identify-dialog-form">
-      <div class="identify-dialog-head">
-        <h2 id="identify-song-heading" data-i18n="identify.title"></h2>
-        <button id="identify-song-close" class="identify-dialog-close" type="button" data-i18n-title="common.close" data-i18n-aria-label="common.close" aria-label="Fermer">✕</button>
-      </div>
-      <ol id="identify-song-process" class="identify-song-process" role="log" aria-live="polite"></ol>
-      <p id="identify-song-status" class="identify-song-status" role="status" aria-live="polite"></p>
-      <details id="identify-audio-info" class="identify-audio-info" hidden>
-        <summary>
-          <span data-i18n="identify.audioInfo"></span>
-          <span id="identify-audio-info-brief" class="identify-audio-info-brief"></span>
-        </summary>
-        <dl id="identify-audio-info-list" class="identify-audio-info-list"></dl>
-      </details>
-      <label for="identify-song-candidate" data-i18n="identify.candidate"></label>
-      <select id="identify-song-candidate"></select>
-      <div class="identify-song-result">
-        <img id="identify-song-artwork" class="identify-song-artwork" alt="" hidden />
-        <div class="identify-song-result-meta">
-          <p class="identify-song-note" data-i18n="identify.fillMissingOnly"></p>
-          <div id="identify-song-fields" class="identify-song-fields" hidden>
-            <label><span data-i18n="identify.fieldTitle"></span><input id="identify-tag-title" maxlength="1024" /></label>
-            <label><span data-i18n="identify.fieldArtist"></span><input id="identify-tag-artist" maxlength="1024" /></label>
-            <label><span data-i18n="identify.fieldAlbum"></span><input id="identify-tag-album" maxlength="1024" /></label>
-            <label><span data-i18n="identify.fieldDate"></span><input id="identify-tag-date" maxlength="64" /></label>
-            <label><span data-i18n="identify.fieldGenre"></span><input id="identify-tag-genre" maxlength="256" /></label>
-            <label><span data-i18n="identify.fieldTrack"></span><input id="identify-tag-track" maxlength="32" /></label>
-            <label class="identify-file-name"><span data-i18n="identify.fieldFileName"></span><input id="identify-file-name" maxlength="240" /></label>
-            <label><span data-i18n="identify.artworkUrl"></span><input id="identify-artwork-url" type="url" maxlength="2048" /></label>
-            <label><span data-i18n="identify.artworkUpload"></span><input id="identify-artwork-upload" type="file" accept="image/jpeg,image/png,image/webp" /></label>
-          </div>
-        </div>
-      </div>
-      <div class="identify-song-actions">
-        <button id="identify-song-cancel" type="button" data-i18n="identify.cancel"></button>
-        <button id="identify-song-save" type="button" data-i18n="identify.apply" disabled></button>
-      </div>
-    </form>
-  </dialog>
 
   <!-- Barre de mixage fixe en bas -->
   <footer class="mixer-bar">

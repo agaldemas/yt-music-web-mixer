@@ -5,7 +5,9 @@ const assert = require('assert');
 const express = require('express');
 const fs = require('fs');
 const os = require('os');
+const crypto = require('crypto');
 const path = require('path');
+const { cachePathFor } = require('../server/extract');
 const { parseId3v2, readId3TextTags } = require('../server/media');
 const registerIdentify = require('../server/routes/identify');
 
@@ -15,8 +17,11 @@ const registerIdentify = require('../server/routes/identify');
   fs.mkdirSync(musicRoot);
   const trackPath = path.join(musicRoot, 'piste 1.mp3');
   const audio = Buffer.from([0xff, 0xfb, 0x90, 0x64, 1, 2, 3, 4]);
+  const remoteId = crypto.randomBytes(8).toString('hex').slice(0, 11);
+  const remoteCachePath = cachePathFor(remoteId);
   fs.writeFileSync(trackPath, audio);
   const identifyInputs = [];
+  const identifyStarts = [];
   const identifyKeys = [];
   const identifyUserKeys = [];
   const coverBytes = Buffer.from([0xff, 0xd8, 0xff, 1, 2, 3]);
@@ -28,6 +33,19 @@ const registerIdentify = require('../server/routes/identify');
       identifyKeys.push(appKey);
       identifyUserKeys.push(userKey);
       return [{ recordingId, title: 'Titre', artist: 'Artiste', provider: 'Shazam' }];
+    },
+    // Détail : position de signature réellement utilisée + contre-vérification.
+    identify: async (file, appKey, userKey, options) => {
+      identifyInputs.push(file);
+      identifyKeys.push(appKey);
+      identifyUserKeys.push(userKey);
+      identifyStarts.push(Number(options && options.startSec) || 0);
+      const startSec = Math.min(Number(options && options.startSec) || 0, 300);
+      return {
+        matches: [{ recordingId, title: 'Titre', artist: 'Artiste', provider: 'Shazam', confirmedBy: 'AcoustID' }],
+        acoustid: { checked: true, confirmed: true, added: 0 },
+        startSec,
+      };
     },
     getRecording: async (id) => {
       if (id === 'shazam-00000000') throw new Error('fournisseur indisponible');
@@ -53,9 +71,37 @@ const registerIdentify = require('../server/routes/identify');
     const identifiedPath = await response.json();
     assert.strictEqual(identifiedPath.matches[0].title, 'Titre');
     assert.strictEqual(identifiedPath.acoustidFallbackAvailable, true, 'la disponibilité du repli est renvoyée sans exposer la clé');
+    assert.strictEqual(identifiedPath.matches[0].confirmedBy, 'AcoustID', 'la contre-vérification AcoustID est renvoyée');
+    assert.deepStrictEqual(identifiedPath.acoustid, { checked: true, confirmed: true, added: 0 });
+    assert.strictEqual(identifiedPath.startSec, 0, 'sans position demandée, la signature part de la tête');
     assert.strictEqual(identifyInputs[0], fs.realpathSync(trackPath));
     assert.strictEqual(identifyKeys[0], 'client-test-key', 'la clé d’application est transmise au service depuis un en-tête, pas une URL');
     assert.strictEqual(identifyUserKeys[0], 'user-test-key', 'la clé personnelle est transmise séparément et reste facultative');
+
+    response = await fetch(base + '/api/identify', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: 'piste 1.mp3', startSec: 49.5 }),
+    });
+    assert.strictEqual(response.status, 200);
+    const shifted = await response.json();
+    assert.strictEqual(identifyStarts[identifyStarts.length - 1], 49.5, 'la position de signature atteint le moteur');
+    assert.strictEqual(shifted.startSec, 49.5, 'la position utilisée est renvoyée au client');
+
+    response = await fetch(base + '/api/identify', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: remoteId, src: 'yt', startSec: 17.5 }),
+    });
+    assert.strictEqual(response.status, 404, 'une piste distante non mise en cache n’est pas extraite implicitement');
+    assert.strictEqual((await response.json()).code, 'audio-not-cached');
+    fs.mkdirSync(path.dirname(remoteCachePath), { recursive: true });
+    fs.writeFileSync(remoteCachePath, audio);
+    response = await fetch(base + '/api/identify', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: remoteId, src: 'yt', startSec: 17.5 }),
+    });
+    assert.strictEqual(response.status, 200, 'le MP3 YouTube déjà en cache est identifiable');
+    assert.strictEqual(identifyInputs[identifyInputs.length - 1], remoteCachePath);
+    assert.strictEqual(identifyStarts[identifyStarts.length - 1], 17.5, 'le cue du deck atteint le moteur distant');
 
     response = await fetch(base + '/api/identify', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -73,7 +119,7 @@ const registerIdentify = require('../server/routes/identify');
       method: 'POST', headers: { 'Content-Type': 'audio/mpeg' }, body: audio,
     });
     assert.strictEqual(response.status, 200, 'un MP3 fourni par le navigateur est identifiable');
-    const uploadedTempPath = identifyInputs[1];
+    const uploadedTempPath = identifyInputs[identifyInputs.length - 1];
     assert(!fs.existsSync(uploadedTempPath), 'le fichier temporaire audio est supprimé après reconnaissance');
 
     response = await fetch(base + '/api/identify', {
@@ -313,6 +359,7 @@ const registerIdentify = require('../server/routes/identify');
     console.log('Identify routes: confinement, normalisation fournisseur et écriture MP3 vérifiés.');
   } finally {
     await new Promise((resolve) => server.close(resolve));
+    try { fs.unlinkSync(remoteCachePath); } catch (_) {}
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 })().catch((error) => {
