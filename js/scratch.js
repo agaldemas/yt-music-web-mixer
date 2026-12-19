@@ -314,26 +314,40 @@
     var playerState = player && typeof player._getState === 'function' ? player._getState() : null;
     var duration = deckDuration(deck);
 
-    // --- Fichier local : découpe en mémoire, sans copie du morceau entier ---
-    if (playerState && playerState.localArrayBuffer) {
-      var totalDur = duration || 180;
-      var slice = window.Mp3Slice.sliceMp3Window(
-        playerState.localArrayBuffer, totalDur, position,
-        WINDOW_BEFORE_S + WINDOW_AFTER_S,
-        { beforeSec: WINDOW_BEFORE_S, afterSec: WINDOW_AFTER_S }
-      );
-      var localStart = now();
-      return AE.loadDeckBufferFromBlob(deck, slice.buffer).then(function (decoded) {
-        AE.setDeckBufferSliceOffset(deck, slice.sliceStartSec);
-        p.bufferReady = true;
-        p.loading = false;
-        p.loadPromise = null;
-        rememberWindow(deck, slice.sliceStartSec, slice.sliceDurationSec, position);
-        console.debug('%c[scratch:' + deck + '] tranche locale PRÊTE en '
-          + (now() - localStart).toFixed(0) + 'ms (offset=' + slice.sliceStartSec.toFixed(1) + 's)',
-          'color:#0a0;font-weight:bold');
-        if (!p.active) setState(deck, STATE_IDLE, 'Prêt');
-        return decoded;
+    // --- Fichier local : découpe en mémoire ---
+    // Les octets sont déjà là quand la machine peut les tenir ; sinon (gros
+    // fichier) on les relit à la demande, au premier geste de scratch, et on
+    // les garde pour cette piste — le changement de morceau les libère.
+    if (playerState && (playerState.localArrayBuffer || playerState.localFile)) {
+      var bytesTask = playerState.localArrayBuffer
+        ? Promise.resolve(playerState.localArrayBuffer)
+        : playerState.localFile.arrayBuffer().then(function (raw) {
+          if (raw) playerState.localArrayBuffer = raw;
+          return raw;
+        }).catch(function () { return null; });
+      return bytesTask.then(function (bytes) {
+        // Pas d'octets : on rejette pour laisser le repli historique (tee) faire
+        // son travail, plutôt que de rendre une tranche vide.
+        if (!bytes) throw new Error('octets locaux indisponibles');
+        var totalDur = duration || 180;
+        var slice = window.Mp3Slice.sliceMp3Window(
+          bytes, totalDur, position,
+          WINDOW_BEFORE_S + WINDOW_AFTER_S,
+          { beforeSec: WINDOW_BEFORE_S, afterSec: WINDOW_AFTER_S }
+        );
+        var localStart = now();
+        return AE.loadDeckBufferFromBlob(deck, slice.buffer).then(function (decoded) {
+          AE.setDeckBufferSliceOffset(deck, slice.sliceStartSec);
+          p.bufferReady = true;
+          p.loading = false;
+          p.loadPromise = null;
+          rememberWindow(deck, slice.sliceStartSec, slice.sliceDurationSec, position);
+          console.debug('%c[scratch:' + deck + '] tranche locale PRÊTE en '
+            + (now() - localStart).toFixed(0) + 'ms (offset=' + slice.sliceStartSec.toFixed(1) + 's)',
+            'color:#0a0;font-weight:bold');
+          if (!p.active) setState(deck, STATE_IDLE, 'Prêt');
+          return decoded;
+        });
       });
     }
 
@@ -561,6 +575,17 @@ function precache(deck) {
     if (!videoId && !isLocal) {
       console.warn('[scratch:' + deck + '] precache: pas de videoId → skip');
       return;
+    }
+    // Fichier local dont les octets n'ont pas été gardés (gros fichier) : le
+    // préchargement relirait tout le fichier pour rien. On le laisse au clic
+    // platine, qui les relit à la demande.
+    if (isLocal) {
+      var player = window.state && window.state.players ? window.state.players[deck] : null;
+      var playerState = player && typeof player._getState === 'function' ? player._getState() : null;
+      if (playerState && playerState.localFile && !playerState.localArrayBuffer) {
+        console.debug('[scratch:' + deck + '] precache: octets non gardés (gros fichier) → pas de préchargement');
+        return;
+      }
     }
     console.debug('%c[scratch:' + deck + '] precache: lance le décodage en arrière-plan…', 'color:#08e');
     // Lance le décodage en arrière-plan (silencieux : showLoading=false).

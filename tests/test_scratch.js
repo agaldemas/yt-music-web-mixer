@@ -330,6 +330,33 @@ function statusOf(deck) { return roots[deck].querySelector('.platter').attrs['da
   win.state.videoIds.A = 'vidA';
   win.state.sourceKind.A = 'youtube';
 
+  // 3bis) gros fichier local : les octets n'ont pas été gardés au chargement,
+  // aucun préchargement ne doit les relire ; le clic platine les relit une fois.
+  S.invalidateBuffer('A');
+  ae.buffer.A = null;
+  drain();
+  let localReads = 0;
+  win.state.videoIds.A = 'local';
+  win.state.sourceKind.A = 'local';
+  win.state.players.A.state = {
+    localFile: {
+      arrayBuffer: () => { localReads += 1; return Promise.resolve(new ArrayBuffer(32)); },
+    },
+  };
+  await S.precache('A');
+  await tick(3);
+  ok(localReads === 0, 'un fichier local sans octets en mémoire n’est pas préchargé');
+  win.Mp3Slice = { sliceMp3Window: () => ({ buffer: new Uint8Array([1]), sliceStartSec: 7 }) };
+  const slicesBefore = callCount('loadDeckBufferFromBlob');
+  S.engage('A');
+  await tick(6);
+  ok(localReads === 1, 'le clic platine relit les octets du fichier local (une fois)');
+  ok(callCount('loadDeckBufferFromBlob') === slicesBefore + 1, 'la tranche locale est décodée après relecture');
+  delete win.Mp3Slice;
+  win.state.players.A.state = null;
+  win.state.videoIds.A = 'vidA';
+  win.state.sourceKind.A = 'youtube';
+
   // 4) aucune URL : rejet explicite
   S.invalidateBuffer('A');
   ae.buffer.A = null;

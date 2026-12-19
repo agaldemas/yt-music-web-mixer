@@ -25,6 +25,14 @@ window.AudioEngine={
 };
 let progressCalls = [];
 const waveforms = {};
+// Décodage du tracé : pics progressifs (600 barres) par défaut, remplaçables
+// par une promesse contrôlée pour prouver qu'un décodage périmé est ignoré.
+const controlledDecodes = [];
+window.AudioEngine.decodePeaksProgressive = (buffer, duration, bars) => {
+  if (controlledDecodes.length) return controlledDecodes.shift();
+  return Promise.resolve(new Float32Array(bars || 600).fill(0.4));
+};
+window.AudioEngine.decodePeaksBuffer = () => Promise.resolve(new Float32Array(600).fill(0.4));
 window.DeckTransport = {
   setWaveform: (deck, buffer) => { waveforms[deck] = buffer; },
   setDownloadProgress: (deck, percent, loaded, total, label) => {
@@ -74,6 +82,7 @@ const AP=window.AudioPlayer;
    name: 'sample-track.mp3',
    type: 'audio/mpeg',
    size: 1024 * 1024,
+   slice: (from, to) => ({ arrayBuffer: () => Promise.resolve(new Uint8Array([10, 20, 30]).buffer.slice(0)) }),
    arrayBuffer: () => Promise.resolve(new Uint8Array([10, 20, 30]).buffer)
  };
  const pLocal = AP.createAudioPlayer('B', {});
@@ -82,7 +91,8 @@ const AP=window.AudioPlayer;
  assert('loadLocalFile marque sourceKind et backendMode', window.state.sourceKind.B === 'local' && window.state.backendMode.B === 'piped');
  pLocal._getAudioElement()._emit('loadedmetadata');
  await new Promise(resolve => setImmediate(resolve));
- assert('le PCM déjà décodé est transmis au transport B', waveforms.B?.duration === 100 && waveforms.A === null);
+ assert('les pics décodés du fichier choisi sont transmis au transport B',
+   waveforms.B instanceof Float32Array && waveforms.B.length === 600 && waveforms.A === null);
 
  const pUrlLocal = AP.createAudioPlayer('C', { onError: (err) => errors.push(err) });
  await pUrlLocal.loadLocalFile('/api/library/file?path=missing');
@@ -101,16 +111,169 @@ const AP=window.AudioPlayer;
  assert('un fichier choisi dans le navigateur n’affiche pas un ancien chemin',
    window.state.players.C.lastLocalPath === '');
 
- let resolveOldDecode;
- window.AudioEngine.loadDeckBufferFromBlob = () => new Promise(resolve => { resolveOldDecode = resolve; });
+ // Mémoire annoncée par la machine (navigator.deviceMemory, en Gio).
+ const setDeviceMemory = (gib) => {
+   try {
+     Object.defineProperty(globalThis, 'navigator', {
+       value: { deviceMemory: gib }, configurable: true, writable: true });
+   } catch (_) { /* environnement sans navigator inscriptible */ }
+ };
+
+ // Fichier choisi : lecture par URL objet (le File EST le Blob), tags lus dans
+ // une tête bornée, octets complets gardés seulement si la machine les tient.
+ const headRanges = [];
+ const metaInputs = [];
+ window.extractAudioMetadata = (buf, mime, name) => {
+   metaInputs.push({ bytes: buf && buf.byteLength, name });
+   return { title: 'Titre ID3', artist: 'Artiste ID3' };
+ };
+ window.extractCoverImage = () => null;
+ assert('le fichier choisi garde ses octets quand la machine les tient',
+   pLocal._getState().localArrayBuffer && pLocal._getState().localArrayBuffer.byteLength === 3);
+
+ // Un vrai File/Blob (ici une sous-classe du Blob global du test) déclenche la
+ // lecture par URL objet, sans lecture complète.
+ class MockFileBlob extends Blob {
+   constructor(props) { super([], { type: props.type }); Object.assign(this, props); }
+ }
+ const bigFile = new MockFileBlob({
+   name: 'gros-mix.wav',
+   type: 'audio/wav',
+   size: 512 * 1024 * 1024,
+   slice: (from, to) => {
+     headRanges.push([from, to]);
+     return { arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2]).buffer) };
+   },
+   arrayBuffer: () => Promise.reject(new Error('le fichier entier ne doit pas être lu'))
+ });
+ setDeviceMemory(2);
+ const pBigFile = AP.createAudioPlayer('H', {});
+ window.state.players.H = pBigFile;
+ await pBigFile.loadLocalFile(bigFile);
+ await new Promise(resolve => setTimeout(resolve, 10));
+ assert('un gros fichier local démarre sans charger le fichier entier',
+   pBigFile._getAudioElement().src.startsWith('blob:mock-')
+   && !pBigFile._getState().localArrayBuffer
+   && !(waveforms.H instanceof Float32Array));
+ assert('les tags sont lus dans une tête bornée (4 Mio)',
+   headRanges.length === 1 && headRanges[0][0] === 0 && headRanges[0][1] === 4 * 1024 * 1024
+   && metaInputs.length === 1 && metaInputs[0].bytes === 2
+   && window.state.players.H.lastLocalTitle === 'Titre ID3');
+ setDeviceMemory(0);
+
+ // Changement de source : les octets du morceau précédent sont libérés.
+ await pBigFile.loadLocalFile(localMockFile);
+ assert('les octets du morceau précédent sont libérés au changement de source',
+   pBigFile._getState().localArrayBuffer && pBigFile._getState().localArrayBuffer.byteLength === 3);
+ await pBigFile.loadLocalFile('/api/library/file?path=Suivant%2Fpiste.mp3&t=jeton');
+ assert('une piste du serveur chasse les octets du fichier choisi',
+   !pBigFile._getState().localArrayBuffer && !pBigFile._getState().localFile);
+
+ // Tracé d'une piste de la PLAYLIST (fichier servi par le serveur) : les pics
+ // viennent des octets du fichier, pas du fichier choisi dans le navigateur.
+ const traceCalls = [];
+ const defaultFetch = fetchImpl;
+ fetchImpl = (url, opts) => {
+   traceCalls.push([url, opts && opts.headers && opts.headers.Range]);
+   return Promise.resolve({
+     ok: true,
+     status: 206,
+     headers: { get: (name) => name === 'content-type' ? 'audio/mpeg'
+       : name === 'content-range' ? 'bytes 0-1023/1024' : null },
+     arrayBuffer: () => Promise.resolve(new Uint8Array([7, 8, 9]).buffer)
+   });
+ };
+ const pPlaylist = AP.createAudioPlayer('D', {});
+ window.state.players.D = pPlaylist;
+ await pPlaylist.loadLocalFile('/api/library/file?path=Album%2F01%20-%20Titre.mp3&t=jeton');
+ await new Promise(resolve => setTimeout(resolve, 10));
+ pPlaylist._getAudioElement()._emit('loadedmetadata');
+ await new Promise(resolve => setTimeout(resolve, 10));
+ assert('une piste de playlist récupère ses octets en Range pour le tracé',
+   traceCalls.length === 1
+   && traceCalls[0][0] === '/api/library/file?path=Album%2F01%20-%20Titre.mp3&t=jeton'
+   && traceCalls[0][1] === 'bytes=0-');
+ assert('une piste de playlist transmet ses pics au transport de sa voie',
+   waveforms.D instanceof Float32Array && waveforms.D.length === 600);
+ assert('la lecture d’une piste de playlist reste en streaming (pas de Blob)',
+   pPlaylist._getAudioElement().src === '/api/library/file?path=Album%2F01%20-%20Titre.mp3&t=jeton');
+
+ // Un fichier trop volumineux pour le tracé n'empêche pas la lecture.
+ traceCalls.length = 0;
+ fetchImpl = (url, opts) => {
+   traceCalls.push([url, opts && opts.headers && opts.headers.Range]);
+   return Promise.resolve({
+     ok: true,
+     status: 206,
+     headers: { get: (name) => name === 'content-type' ? 'audio/mpeg'
+       : name === 'content-range' ? 'bytes 0-0/536870912' : null },
+     arrayBuffer: () => { throw new Error('le corps ne doit pas être lu'); }
+   });
+ };
+ const pBig = AP.createAudioPlayer('E', {});
+ window.state.players.E = pBig;
+ await pBig.loadLocalFile('/api/library/file?path=Gros%2Fmix.wav&t=jeton');
+ await new Promise(resolve => setTimeout(resolve, 10));
+ pBig._getAudioElement()._emit('loadedmetadata');
+ await new Promise(resolve => setTimeout(resolve, 10));
+ assert('un fichier trop gros est écarté du tracé sans bloquer la lecture',
+   traceCalls.length === 1 && !(waveforms.E instanceof Float32Array)
+   && pBig._getAudioElement().src.indexOf('/api/library/file?path=Gros') === 0);
+
+ // Budget mémoire piloté par la machine : 40 Mio passent sur une machine de
+ // bureau, pas sur un téléphone à 2 Go (plafond 32 Mio).
+ const fetchTotal = (bytes) => (url, opts) => {
+   traceCalls.push([url, opts && opts.headers && opts.headers.Range]);
+   return Promise.resolve({
+     ok: true,
+     status: 206,
+     headers: { get: (name) => name === 'content-type' ? 'audio/mpeg'
+       : name === 'content-range' ? ('bytes 0-0/' + bytes) : null },
+     arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2, 3]).buffer)
+   });
+ };
+ const TRACE_40_MIO = 40 * 1024 * 1024;
+ setDeviceMemory(2);
+ traceCalls.length = 0;
+ fetchImpl = fetchTotal(TRACE_40_MIO);
+ const pPhone = AP.createAudioPlayer('F', {});
+ window.state.players.F = pPhone;
+ await pPhone.loadLocalFile('/api/library/file?path=Moyen%2Fpiste.mp3&t=jeton');
+ await new Promise(resolve => setTimeout(resolve, 10));
+ pPhone._getAudioElement()._emit('loadedmetadata');
+ await new Promise(resolve => setTimeout(resolve, 10));
+ assert('un téléphone à 2 Go écarte un fichier de 40 Mio du tracé',
+   !(waveforms.F instanceof Float32Array));
+
+ setDeviceMemory(8);
+ traceCalls.length = 0;
+ const pDesk = AP.createAudioPlayer('G', {});
+ window.state.players.G = pDesk;
+ await pDesk.loadLocalFile('/api/library/file?path=Moyen%2Fpiste.mp3&t=jeton');
+ await new Promise(resolve => setTimeout(resolve, 10));
+ pDesk._getAudioElement()._emit('loadedmetadata');
+ await new Promise(resolve => setTimeout(resolve, 10));
+ assert('la même piste garde son tracé sur une machine à 8 Go',
+   waveforms.G instanceof Float32Array && waveforms.G.length === 600);
+ setDeviceMemory(0);
+ fetchImpl = defaultFetch;
+
+ // Décodage périmé : la piste a changé avant la fin du décodage.
+ let resolveOldTrace;
+ controlledDecodes.push(new Promise(resolve => { resolveOldTrace = resolve; }));
+ await pLocal.loadLocalFile(localMockFile);
+ await new Promise(resolve => setImmediate(resolve));
+ pLocal._getAudioElement()._emit('loadedmetadata');
+ await new Promise(resolve => setImmediate(resolve));
  await pLocal.loadLocalFile(localMockFile);
  assert('la forme d’onde est effacée au changement de source', waveforms.B === null);
  pLocal._getAudioElement()._emit('loadedmetadata');
  await new Promise(resolve => setImmediate(resolve));
- await pLocal.loadLocalFile(localMockFile);
- resolveOldDecode({ duration: 999 });
+ const currentTrace = waveforms.B;
+ resolveOldTrace(new Float32Array(600).fill(0.9));
  await new Promise(resolve => setImmediate(resolve));
- assert('un décodage périmé ne restaure pas l’ancienne forme d’onde', waveforms.B === null);
+ assert('un décodage périmé ne restaure pas l’ancienne forme d’onde',
+   currentTrace instanceof Float32Array && waveforms.B === currentTrace);
 
  const calls = [];
  window.AudioEngine.loadDeckBufferFromBlob = () => Promise.resolve(null);

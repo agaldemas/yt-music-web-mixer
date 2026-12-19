@@ -168,6 +168,11 @@
       // Numéro de chargement : ignore les réponses réseau d'une ancienne
       // sélection qui arriveraient après un nouveau morceau.
       loadGeneration: 0,
+      // Fichier choisi (File/Blob) de la piste en cours et ses octets complets
+      // quand la machine a la mémoire pour les garder : le scratch relit le
+      // fichier à la demande si les octets ne sont pas en mémoire.
+      localFile: null,
+      localArrayBuffer: null,
     };
 
     // Crée la chaîne Web Audio pour cette voie. ⚠️ À faire ICI (au moment
@@ -253,6 +258,10 @@
         try { URL.revokeObjectURL(state.blobUrl); } catch (_) {}
         state.blobUrl = null;
       }
+      // Les octets du morceau précédent ne survivent pas au changement de
+      // source : sans ça, un fichier entier restait en mémoire par voie.
+      state.localArrayBuffer = null;
+      state.localFile = null;
       state.loadPromise = null;
       if (state.cancelMetadataDecode) state.cancelMetadataDecode();
       setWaveform(null);
@@ -360,6 +369,61 @@
           audio.addEventListener('loadedmetadata', decodeWhenReady);
         }
       });
+    }
+
+    // Tracé d'onde d'une piste locale SERVIE PAR LE SERVEUR
+    // (`/api/library/file?path=…`) : la lecture reste en streaming HTTP Range
+    // (aucune copie mémoire pour `audio.src`), mais les pics du transport
+    // demandent les octets du fichier — on les récupère une fois, sans bloquer
+    // la lecture, exactement comme pour un fichier choisi dans le navigateur.
+    // Au-delà du budget mémoire, on saute le tracé et la lecture continue en
+    // streaming.
+    //
+    // Budget : le fichier entier vit en mémoire pendant le décodage. On
+    // s'aligne sur ce que la machine annonce (`navigator.deviceMemory`, en Gio,
+    // plafonné à 8 par Chromium/Android) à raison de 16 Mio par Gio, borné à
+    // 256 Mio : un téléphone à 2 Go plafonne donc à 32 Mio, une machine de
+    // bureau garde la borne haute.
+    function traceMaxBytes() {
+      var ceiling = 256 * 1024 * 1024;
+      var nav = typeof navigator !== 'undefined' ? navigator : null;
+      var mem = nav ? Number(nav.deviceMemory) || 0 : 0;
+      if (!mem) return ceiling;
+      return Math.min(ceiling, Math.max(16, mem * 16) * 1024 * 1024);
+    }
+
+    // Un fichier choisi est déjà un Blob : aucune copie n'est nécessaire pour
+    // le lire. Les tags et la pochette vivent en tête (ID3 v2) ; 4 Mio couvrent
+    // largement un tag, y compris une pochette.
+    var META_READ_BYTES = 4 * 1024 * 1024;
+
+    function decodeTraceFromUrl(url, operation) {
+      var AE = window.AudioEngine;
+      if (!AE || !(AE.decodePeaksProgressive || AE.decodePeaksBuffer)) return Promise.resolve(null);
+      var fetcher = (window.LocalAPI && window.LocalAPI.fetch) ? window.LocalAPI.fetch : fetch;
+      var generation = operation && operation.generation;
+      return Promise.resolve().then(function () {
+        return fetcher(url, { headers: { Range: 'bytes=0-' }, signal: operation && operation.signal });
+      }).then(function (res) {
+        if (!res || (!res.ok && res.status !== 206) || !isCurrent(generation)) return null;
+        var total = 0;
+        var get = res.headers && res.headers.get ? function (n) { return res.headers.get(n); } : function () { return null; };
+        var contentRange = get('content-range') || '';
+        var rangeMatch = /\/(\d+)$/.exec(contentRange);
+        if (rangeMatch) total = parseInt(rangeMatch[1], 10);
+        if (!total) {
+          var contentLength = get('content-length');
+          if (contentLength) total = parseInt(contentLength, 10);
+        }
+        if (total > traceMaxBytes()) {
+          try { if (res.body && typeof res.body.cancel === 'function') res.body.cancel(); } catch (_) {}
+          return null;
+        }
+        return res.arrayBuffer();
+      }).then(function (buffer) {
+        if (!buffer || !isCurrent(generation)) return null;
+        return prepareWaveformDecode(AE, buffer, generation);
+      }).catch(function () { return null; });
     }
 
     function loadDeckArrayBuffer(url, operation, scratchEnabled) {
@@ -478,7 +542,7 @@
         if (!isCurrent(generation) || !r) return null;
         var blob = new Blob([r.buf], { type: r.mime });
         state.blobUrl = URL.createObjectURL(blob);
-        prepareWaveformDecode(AE, r.buf, generation, scratchEnabled);
+        prepareWaveformDecode(AE, r.buf, generation);
         audio.src = state.blobUrl;
         audio.load();
         console.debug('[audio:' + deckId + '] chargé en ' + (performance.now() - _t0).toFixed(0) + 'ms');
@@ -767,8 +831,10 @@
       getPlayerState: function () { return lastReportedState; },
 
       // loadLocalFile(file) : charge un fichier audio local (MP3, WAV, M4A, …).
-      // Pas de réseau : on lit directement le File → ArrayBuffer → Blob +
-      // décodage scratch, comme pour un flux YouTube. Même pipeline unifié.
+      // Pas de réseau : le File est déjà un Blob, la lecture passe par une URL
+      // objet (streaming disque, aucune copie). Les octets ne sont chargés en
+      // mémoire que si la machine peut les tenir — pour le tracé du transport et
+      // les découpes de scratch, qui les relit sinon à la demande.
       // Accepte un objet File (input[type=file] ou showOpenFilePicker) ou un
       // Blob déjà en mémoire. La piste est marquée currentVideoId='local' pour
       // que le scratch sache qu'il n'y a pas de re-fetch Piped à faire.
@@ -790,34 +856,62 @@
           }
           audio.src = file;
           audio.load();
+          // Tracé du morceau : le fichier est servi par le serveur, on décode
+          // ses pics pour le transport (lecture non bloquée).
+          decodeTraceFromUrl(file, operation);
           return Promise.resolve();
-        }
-        if (file.size > 256 * 1024 * 1024) {
-          return Promise.reject(new Error('Fichier local trop volumineux (maximum 256 Mo).'));
         }
         const operation = beginLoad('local', 'local', false);
         var AE = window.AudioEngine;
-        var full = file.arrayBuffer().then(function (rawBuf) {
-          if (!isCurrent(operation.generation)) return null;
-          var mime = file.type || 'audio/mpeg';
-          state.blobUrl = URL.createObjectURL(new Blob([rawBuf.slice(0)], { type: mime }));
-          // Stocke le buffer brut complet sur le player pour les découpes de scratch ultérieures
-          state.localArrayBuffer = rawBuf;
-          
-          audio.addEventListener('loadedmetadata', function validateDuration() {
-            audio.removeEventListener('loadedmetadata', validateDuration);
-            var max = (window.YT_CONFIG && window.YT_CONFIG.MAX_TRACK_DURATION_SEC) || 14400;
-            if (Number(audio.duration) > max && isCurrent(operation.generation)) {
-              state.loadGeneration += 1;
-              resetSource({ abort: true, clearBuffer: true, detachMedia: true });
-              reportLoadError(new Error('Cette piste dépasse la limite de ' + Math.round(max / 60) + ' minutes.'));
-            }
-          });
-          prepareWaveformDecode(AE, rawBuf, operation.generation, true);
+        var fileName = file.name || 'audio-local';
+        var mime = file.type || 'audio/mpeg';
+        // Un vrai File est déjà un Blob : lecture par URL objet, sans copie. La
+        // lecture démarre tout de suite et la mémoire suit le disque au lieu de
+        // charger le fichier entier (décisif sur un téléphone). Un objet nu
+        // (mock de test, `{ arrayBuffer }`) garde le chemin en mémoire.
+        var isBlob = typeof Blob !== 'undefined' && file instanceof Blob;
+        // Les octets complets ne sont lus que si la machine peut les tenir : ils
+        // servent au tracé du transport et aux découpes de scratch. Au-delà, la
+        // piste se lit quand même (le scratch relira le File à la demande).
+        var withBytes = !isBlob || file.size <= traceMaxBytes();
+        state.localFile = isBlob ? file : null;
+        state.localArrayBuffer = null;
+        audio.addEventListener('loadedmetadata', function validateDuration() {
+          audio.removeEventListener('loadedmetadata', validateDuration);
+          var max = (window.YT_CONFIG && window.YT_CONFIG.MAX_TRACK_DURATION_SEC) || 14400;
+          if (Number(audio.duration) > max && isCurrent(operation.generation)) {
+            state.loadGeneration += 1;
+            resetSource({ abort: true, clearBuffer: true, detachMedia: true });
+            reportLoadError(new Error('Cette piste dépasse la limite de ' + Math.round(max / 60) + ' minutes.'));
+          }
+        });
+        if (isBlob) {
+          state.blobUrl = URL.createObjectURL(file);
           audio.src = state.blobUrl;
           audio.load();
-          var fileName = file.name || 'audio-local';
-          var meta = window.extractAudioMetadata ? window.extractAudioMetadata(rawBuf.slice(0), mime, fileName) : { title: fileName, artist: '' };
+        }
+        // Tags et pochette vivent en tête de fichier (ID3 v2) : une lecture
+        // bornée suffit, jamais le fichier entier.
+        var headTask = (isBlob ? file.slice(0, META_READ_BYTES).arrayBuffer() : file.arrayBuffer())
+          .catch(function () { return null; });
+        var fullTask = !withBytes ? Promise.resolve(null) : (isBlob ? file.arrayBuffer() : headTask);
+        var full = Promise.all([headTask, fullTask]).then(function (parts) {
+          if (!isCurrent(operation.generation)) return null;
+          var head = parts[0];
+          var rawBuf = parts[1];
+          if (!isBlob) {
+            if (!rawBuf) throw new Error('Fichier audio local illisible.');
+            state.blobUrl = URL.createObjectURL(new Blob([rawBuf], { type: mime }));
+            audio.src = state.blobUrl;
+            audio.load();
+          }
+          if (rawBuf) {
+            // Stocke le buffer brut complet sur le player pour les découpes de
+            // scratch ultérieures et le tracé du transport.
+            state.localArrayBuffer = rawBuf;
+            prepareWaveformDecode(AE, rawBuf, operation.generation);
+          }
+          var meta = head && window.extractAudioMetadata ? window.extractAudioMetadata(head, mime, fileName) : { title: fileName, artist: '' };
           var playerObj = window.state && window.state.players ? window.state.players[deckId] : null;
           if (playerObj) {
             playerObj.lastLocalTitle = meta.title || fileName;
@@ -825,7 +919,7 @@
             playerObj.lastLocalFileName = fileName;
             // Fichier choisi dans le navigateur : aucun chemin relatif à afficher.
             playerObj.lastLocalPath = '';
-            playerObj.lastLocalCover = window.extractCoverImage ? window.extractCoverImage(rawBuf.slice(0), mime) : null;
+            playerObj.lastLocalCover = head && window.extractCoverImage ? window.extractCoverImage(head, mime) : null;
           }
           if (typeof window.updateNowPlaying === 'function') window.updateNowPlaying(deckId);
           return null;

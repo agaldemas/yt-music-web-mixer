@@ -1084,7 +1084,9 @@
     function decodeChunk(rangeStartSec) {
       var slice;
       if (chunks.length === 1 && !(window.Mp3Slice && totalDur > PEAKS_CHUNK_SEC * 1.5)) {
-        slice = { buffer: arrayBuffer, sliceStartSec: 0, sliceDurationSec: usableDur };
+        // decodeAudioData détache son entrée : on lui passe une copie pour que
+        // l'appelant garde ses octets (découpes de scratch, mesure du silence).
+        slice = { buffer: arrayBuffer.slice(0), sliceStartSec: 0, sliceDurationSec: usableDur };
       } else {
         var half = PEAKS_CHUNK_SEC / 2;
         slice = window.Mp3Slice.sliceMp3Window(
