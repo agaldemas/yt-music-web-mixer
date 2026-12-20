@@ -10,7 +10,9 @@ const ID = /^\d{1,20}$/;
 const LOOKUP_TIMEOUT = 60000;
 const SEARCH_TTL = 10 * 60 * 1000;
 const SEARCH_MAX = 32;
-const SEARCH_PAGE_SIZE = 10;
+// 12 = multiple de 3 : la grille de résultats affiche 3 colonnes ; 10 laissait
+// la dernière ligne à 1 carte. Mirrored by Soundcloud.kt PAGE_SIZE.
+const SEARCH_PAGE_SIZE = 12;
 const SEARCH_MAX_PAGES = 10;
 const PREVIEW_BATCH_MAX = 4;
 const PREVIEW_CACHE_MAX = 200;

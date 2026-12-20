@@ -72,15 +72,17 @@ if (a.includes('-x')) {
     for (const reply of searches) {
       assert.equal(reply.status, 200);
       const { results, nextCursor } = await reply.json();
-      assert.equal(results.length, 10);
+      assert.equal(results.length, 12);
       assert.equal(results[0].provider, 'soundcloud');
       assert.equal(nextCursor, '2');
     }
     const second = await (await get('sc/search?q=test&page=2')).json();
-    assert.equal(second.results[0].id, String(startId + 10));
-    assert.equal(second.nextCursor, '3');
+    assert.equal(second.results[0].id, String(startId + 12));
+    // Fake yt-dlp caps at 24 entries = 2 pages of 12 : no next page.
+    assert.equal(second.nextCursor, null);
+    // Fake yt-dlp caps at 24 entries = 2 pages of 12 : page 3 is empty.
     const third = await (await get('sc/search?q=test&page=3')).json();
-    assert.equal(third.results.length, 4);
+    assert.equal(third.results.length, 0);
     assert.equal(third.nextCursor, null);
     assert.equal((await get('sc/search?q=test&page=11')).status, 400);
     assert.equal((await get('sc/search?q=%20')).status, 400);
@@ -110,7 +112,8 @@ if (a.includes('-x')) {
       await assert.rejects(fs.stat(files[i]), { code: 'ENOENT' });
     }
     const calls = (await fs.readFile(log, 'utf8')).split('\n');
-    assert.equal(calls.filter(c => c === 'search 0').length, 2);
+    // Pages 2 et 3 réutilisent le lot de 25 (2 pages de 12 + témoin) : 1 seule extraction.
+    assert.equal(calls.filter(c => c === 'search 0').length, 1);
     assert.equal(calls.filter(c => c === 'flags').length, 1);
     assert.equal(calls.filter(c => c === 'extract 0').length, 1);
     assert.ok(!calls.includes('extract 1') && !calls.includes('extract 3'));

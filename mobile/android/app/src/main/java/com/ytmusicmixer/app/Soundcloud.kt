@@ -23,7 +23,9 @@ object Soundcloud {
 
     const val SOURCE = "sc"
 
-    private const val PAGE_SIZE = 10
+    // 12 = multiple of 3: the results grid shows 3 columns; 10 left the last
+    // row with a single card. Mirrored by server/soundcloud.js SEARCH_PAGE_SIZE.
+    private const val PAGE_SIZE = 12
     private const val MAX_PAGES = 10
     private const val SEARCH_MAX = 32
     private const val SEARCH_TTL_MS = 10 * 60 * 1000L
@@ -126,7 +128,7 @@ object Soundcloud {
         val page = rawPage?.takeIf { it.isNotEmpty() } ?: "1"
         if (!Regex("^([1-9]|10)$").matches(page)) throw IllegalArgumentException("Page SoundCloud invalide.")
         val number = page.toInt()
-        // Two pages of results per extraction: a 10-item fetch per page would
+        // Two pages of results per extraction: a PAGE_SIZE-item fetch per page would
         // re-run yt-dlp on every "next" click.
         val limit = PAGE_SIZE * minOf(MAX_PAGES, ((number + 1) / 2) * 2) + 1
         return SearchQuery(query, number, limit)

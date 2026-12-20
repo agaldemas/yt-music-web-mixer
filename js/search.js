@@ -617,7 +617,9 @@
       type: 'video',
       videoCategoryId: '10', // Musique
       q: query,
-      maxResults: '10',
+      // 12 = multiple de 3 : la grille (.deck-results, auto-fit ~190px) affiche
+      // 3 colonnes à la largeur du popup ; 10 laissait la 4e ligne à 1 carte.
+      maxResults: '12',
       key: apiKey,
     });
     if (pageToken) params.set('pageToken', pageToken);
