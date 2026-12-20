@@ -22,6 +22,7 @@
   var processNode = null;
   var artworkNode = null;
   var filenameInput = null;
+  var folderInput = null;
   var saveButton = null;
   var current = null;
   var requestGeneration = 0;
@@ -105,6 +106,7 @@
     current = null;
     requestGeneration += 1;
     if (fieldsNode) fieldsNode.hidden = true;
+    renderFolder();
     if (saveButton) saveButton.disabled = true;
   }
 
@@ -354,6 +356,40 @@
     filenameInput.value = suggestedFilename();
   }
 
+  // Dossier d'origine du MP3 : c'est là que le fichier réécrit est déposé sous
+  // le nouveau nom et que l'ancien est supprimé. Le chemin est déjà connu, on
+  // l'affiche tel quel au lieu de le redemander.
+  function sourceFolder() {
+    var source = (current && current.source) || {};
+    var path = String(source.path || '');
+    var slash = path.lastIndexOf('/');
+    var dir = slash > 0 ? path.slice(0, slash + 1) : '';
+    if (dir && dir.indexOf('__picked__/') !== 0) return dir;
+    // Fichier à la racine du dossier, ou choisi à la main : le chemin relatif ne
+    // porte pas le dossier, seul le nom du dossier ouvert le donne.
+    var FL = window.FolderLibrary;
+    var ML = window.MusicLibrary;
+    var names = path.indexOf('__picked__/') === 0
+      ? [FL && FL.folderLabel, ML && ML.folderName]
+      : [ML && ML.folderName, FL && FL.folderLabel];
+    for (var i = 0; i < names.length; i += 1) {
+      var value = typeof names[i] === 'function' ? String(names[i]() || '') : '';
+      if (value) return value + '/';
+    }
+    return '';
+  }
+
+  // Ligne « dossier d'origine » : visible dès l'ouverture de la fenêtre, pour
+  // que la destination du fichier renommé soit connue avant de sauvegarder.
+  function renderFolder() {
+    var row = folderInput && folderInput.parentElement;
+    if (!row) return;
+    var folder = current && current.saveAllowed && current.mp3 ? sourceFolder() : '';
+    folderInput.value = folder;
+    folderInput.title = folder;
+    row.hidden = !folder;
+  }
+
   function showFields(tags, artwork) {
     var existing = current.existingTags || {};
     Object.keys(FIELD_IDS).forEach(function (key) {
@@ -363,6 +399,7 @@
       input.value = currentValue || String(tags[key] || '');
       input.readOnly = !current.saveAllowed || !current.mp3;
     });
+    renderFolder();
     // Une pochette déjà présente dans le fichier est conservée : seule une
     // image choisie explicitement par l'utilisateur la remplace.
     current.artwork = artwork && (artwork.data || artwork.url) && !current.existingArtwork ? artwork : null;
@@ -531,6 +568,7 @@
     };
     if (!openDialog()) return false;
     if (fieldsNode) fieldsNode.hidden = true;
+    renderFolder();
     if (saveButton) saveButton.disabled = true;
     candidatesNode.hidden = true;
     candidatesNode.textContent = '';
@@ -887,6 +925,7 @@
     artworkNode = document.getElementById('identify-song-artwork');
     noteNode = panel ? panel.querySelector('.identify-song-note') : null;
     filenameInput = document.getElementById('identify-file-name');
+    folderInput = document.getElementById('identify-source-folder');
     saveButton = document.getElementById('identify-song-save');
     if (!panel || !statusNode || !processNode || !candidatesNode || !fieldsNode || !artworkNode || !filenameInput || !saveButton) return;
     ['A', 'B'].forEach(function (deck) { syncDeck(deck); });

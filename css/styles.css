@@ -1348,6 +1348,13 @@ body.mode-iframe [id^="deck-load-local-"] { display: none; }
 .identify-song-fields label { display: grid; gap: 4px; font-size: .8rem; color: #aeb5c2; }
 .identify-song-fields input[readonly] { color: #8993a2; border-color: #2e3444; }
 .identify-song-fields .identify-file-name { grid-column: 1 / -1; }
+/* Dossier d'origine du MP3 : une information, pas un champ modifiable. */
+.identify-song-fields .identify-source-folder input {
+  color: #9ca3af;
+  background: #1b1f27;
+  cursor: default;
+  text-overflow: ellipsis;
+}
 .identify-song-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .identify-song-actions button {
   padding: 7px 12px;

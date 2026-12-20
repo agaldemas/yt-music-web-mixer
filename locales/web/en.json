@@ -308,6 +308,7 @@
     "fieldDate": "Date",
     "fieldGenre": "Genre",
     "fieldTrack": "Track",
+    "sourceFolder": "Source folder (the MP3 is rewritten there under the new name, the old file is removed)",
     "fieldFileName": "Final filename",
     "artworkUrl": "Cover image URL",
     "artworkUpload": "Or choose an image",

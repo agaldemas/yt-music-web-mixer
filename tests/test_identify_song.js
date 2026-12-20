@@ -19,6 +19,7 @@ const html = `<!doctype html><html><body>
       <div id="identify-song-fields" hidden>
         <input id="identify-tag-title"><input id="identify-tag-artist"><input id="identify-tag-album">
         <input id="identify-tag-date"><input id="identify-tag-genre"><input id="identify-tag-track">
+        <label id="identify-folder-row" hidden><input id="identify-source-folder" readonly></label>
       </div>
       <button id="identify-song-cancel"></button><button id="identify-song-save" disabled></button>
     </section>
@@ -190,12 +191,21 @@ win.IdentifySong.init();
   win.state.sourceKind.A = 'youtube';
 
   win.IdentifySong.identifyPlaylistItem(playlistItem);
+  // Le dossier d'origine est proposé dès l'ouverture, avant même la réponse.
+  const folderField = win.document.getElementById('identify-source-folder');
+  assert.strictEqual(folderField.value, 'Album/', 'le dossier d’origine s’affiche dès l’ouverture');
+  assert.strictEqual(folderField.parentElement.hidden, false, 'la ligne du dossier est visible dès l’ouverture');
   await wait();
   const playlistIdentifyRequests = requests.filter((item) => item.url === '/api/identify');
   assert.strictEqual(playlistIdentifyRequests.length, 2, 'une entrée locale de playlist peut être identifiée sans être chargée sur un deck');
   assert.deepStrictEqual(JSON.parse(playlistIdentifyRequests[1].options.body), { path: 'Album/piste.mp3', startSec: 0 },
     'la position de la signature accompagne le chemin');
   assert.strictEqual(win.document.getElementById('identify-song-status').textContent, 'identify.review');
+  // Dossier d'origine : il est proposé tel quel, c'est là que le MP3 réécrit
+  // est déposé sous le nouveau nom (l'ancien y est supprimé).
+  assert.strictEqual(folderField.value, 'Album/', 'le dossier d’origine du fichier est proposé');
+  assert.strictEqual(folderField.parentElement.hidden, false, 'la ligne du dossier est visible pour un MP3');
+  assert.strictEqual(folderField.readOnly, true, 'le dossier d’origine ne se modifie pas');
   const playlistSaveButton = win.document.getElementById('identify-song-save');
   assert.strictEqual(playlistSaveButton.disabled, false, 'la sauvegarde de la piste playlist est disponible après aperçu');
   // Le même fichier est chargé sur la voie A : elle doit suivre la sauvegarde.
@@ -321,7 +331,17 @@ win.IdentifySong.init();
   assert.strictEqual(win.document.getElementById('identify-tag-title').readOnly, true, 'les champs trouvés ne sont pas éditables sans MP3');
   assert.strictEqual(win.document.getElementById('identify-tag-title').value, 'Titre Shazam', 'les métadonnées trouvées restent affichées');
   assert.strictEqual(win.document.getElementById('identify-file-name').parentElement.hidden, true, 'aucun renommage proposé hors MP3');
+  assert.strictEqual(folderField.parentElement.hidden, true, 'aucun dossier proposé hors MP3');
   assert.strictEqual(win.document.getElementById('identify-song-save').disabled, true, 'pas d’enregistrement de tags hors MP3');
+
+  // Fichier à la racine de la bibliothèque : le dossier est le nom du dossier
+  // ouvert, pas le chemin relatif.
+  win.MusicLibrary = { folderName: () => 'Ma musique' };
+  win.IdentifySong.identifyPlaylistItem({ src: 'local', path: 'racine.mp3', title: 'Racine' });
+  assert.strictEqual(win.document.getElementById('identify-source-folder').value, 'Ma musique/',
+    'un fichier à la racine propose le dossier de la bibliothèque');
+  await wait();
+  delete win.MusicLibrary;
 
 
   win.IdentifySong.identify('A');

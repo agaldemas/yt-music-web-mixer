@@ -308,6 +308,7 @@
     "fieldDate": "Date",
     "fieldGenre": "Genre",
     "fieldTrack": "Piste",
+    "sourceFolder": "Dossier d’origine (le MP3 y est réécrit sous le nouveau nom, l’ancien est supprimé)",
     "fieldFileName": "Nom final du fichier",
     "artworkUrl": "Lien vers une image de pochette",
     "artworkUpload": "Ou choisir une image",
