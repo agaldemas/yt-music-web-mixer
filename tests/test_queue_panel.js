@@ -38,6 +38,7 @@ const HTML = `
         <button id="queue-clear" class="queue-file-btn queue-clear-btn"><span aria-hidden="true">🗑</span> <span data-i18n="playlist.clear">Vider</span></button>
         <input id="queue-load-input" type="file" hidden />
         <span id="queue-totals"></span>
+        <button id="queue-next" class="queue-file-btn queue-next-btn"><span aria-hidden="true">&gt;&gt;</span></button>
         <button id="queue-close" class="modal-close" data-close-modal="queue" aria-label="Fermer">✕</button>
       </header>
       <div class="queue-search" role="search">
@@ -209,8 +210,10 @@ async function waitFor(predicate, label) {
   };
 
   const badge = win.document.querySelector('.deck-queue-badge');
+  let countNotices = 0;
   win.QueuePanel.init({
     onPlayItem(item) { playedItems.push(item); return Promise.resolve(true); },
+    onCountChange() { countNotices += 1; },
   });
   await tick();
   ok(calls.get === 1, 'init lit GET /api/queue');
@@ -339,6 +342,71 @@ async function waitFor(predicate, label) {
   ok(!first.classList.contains('is-mixing') && !rows[2].classList.contains('is-mixing'),
     'surlignage retiré quand la voie est vidée');
 
+  // --- Bouton « >> » : passer au morceau suivant -----------------------
+  {
+    const nextBtn = win.document.getElementById('queue-next');
+    ok(nextBtn !== null, 'bouton « >> » présent dans l’en-tête');
+    ok(nextBtn.previousElementSibling === win.document.getElementById('queue-totals'),
+      '« >> » placé juste à droite du nombre de pistes');
+    ok(nextBtn.textContent.trim() === '>>', 'icône seule « >> », aucun libellé');
+    ok(nextBtn.disabled === false, '« >> » actif quand une suite existe');
+
+    // Aucune lecture en cours : le bouton démarre sur la première entrée cochée.
+    const before = playedItems.length;
+    nextBtn.click();
+    await waitFor(() => playedItems.length === before + 1, 'clic « >> » transmet une entrée');
+    ok(playedItems[playedItems.length - 1].title === 'Alpha', '« >> » sans lecture : première entrée');
+
+    // La voie A porte Alpha : le suivant est Beta.
+    win.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'vid00000000' });
+    nextBtn.click();
+    await waitFor(() => playedItems.length === before + 2, 'le suivant suit la piste chargée');
+    ok(playedItems[playedItems.length - 1].title === 'Beta', '« >> » joue l’entrée suivante');
+
+    // Mix en cours : c'est la tête du mix qui commande, pas la voie.
+    currentMixStatus = { running: true, index: 1, position: 1, total: 3, deck: 'A', title: 'Beta' };
+    onMixChange();
+    nextBtn.click();
+    await waitFor(() => playedItems.length === before + 3, 'le suivant suit la tête du mix');
+    ok(playedItems[playedItems.length - 1].title === 'Gamma', '« >> » suit la position du mix');
+
+    // Dernière entrée du mix : plus rien après, le bouton s'éteint.
+    currentMixStatus = { running: true, index: 2, position: 2, total: 3, deck: 'B', title: 'Gamma' };
+    onMixChange();
+    ok(nextBtn.disabled === true, '« >> » inactif sur la dernière entrée');
+    currentMixStatus = { running: false };
+    onMixChange();
+    win.QueuePanel.setNowPlaying('A', null);
+    win.QueuePanel.setNowPlaying('B', null);
+
+    // Entrée à venir : celle que le bandeau Playlist des decks annonce.
+    ok(win.QueuePanel.upcoming() && win.QueuePanel.upcoming().title === 'Alpha',
+      'upcoming() : première entrée cochée quand rien ne joue');
+    win.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'vid00000000' });
+    ok(win.QueuePanel.upcoming() && win.QueuePanel.upcoming().title === 'Beta',
+      'upcoming() : la piste qui suit celle chargée sur la voie A');
+    const noticesBefore = countNotices;
+    win.QueuePanel.setNowPlaying('A', { src: 'sc', id: 'vid00000002' });
+    ok(countNotices > noticesBefore, 'un changement de morceau notifie le bandeau des decks');
+    ok(win.QueuePanel.upcoming() === null, 'upcoming() : plus rien après la dernière entrée');
+    win.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'horsPlaylist' });
+    ok(win.QueuePanel.upcoming() && win.QueuePanel.upcoming().title === 'Alpha',
+      'upcoming() : piste étrangère à la liste → première entrée cochée');
+
+    // La fenêtre playlist suit le morceau en cours : sa ligne est amenée à l'écran.
+    const scrolled = [];
+    win.Element.prototype.scrollIntoView = function () { scrolled.push(this.dataset.position); };
+    win.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'vid00000001' });
+    ok(scrolled.length === 1 && scrolled[0] === '1', 'la ligne du morceau en cours est amenée à l’écran');
+    win.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'vid00000001' });
+    ok(scrolled.length === 1, 'même morceau : la liste n’est pas replacée');
+    win.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'vid00000000' });
+    ok(scrolled.length === 2 && scrolled[1] === '0', 'nouveau morceau : la liste le rejoint');
+    delete win.Element.prototype.scrollIntoView;
+    win.QueuePanel.setNowPlaying('A', null);
+    win.QueuePanel.setNowPlaying('B', null);
+  }
+
   // --- Retrait de la 2e ligne (index 1) --------------------------------
   const getsBefore = calls.get;
   rows[1].querySelector('.queue-del').click();
@@ -351,6 +419,15 @@ async function waitFor(predicate, label) {
   ok(afterRows[1].querySelector('.queue-title').textContent === 'Gamma', 'l’entrée suivante remonte d’un cran');
   ok(afterRows[1].querySelector('.queue-del').dataset.index === '1', 'index de suppression recalculé');
   ok(badge.textContent === '2', 'badge après retrait');
+
+  // --- invalidate() : lignes reconstruites (fichier réécrit) --------------
+  {
+    const staleRow = win.document.querySelectorAll('.queue-row')[1];
+    await win.QueuePanel.invalidate();
+    await waitFor(() => win.document.querySelectorAll('.queue-row')[1] !== staleRow,
+      'invalidate() reconstruit les lignes même à données identiques');
+    ok(win.document.querySelectorAll('.queue-row').length === 2, 'même nombre de lignes après reconstruction');
+  }
 
   // --- Fermeture par Échap ----------------------------------------------
   win.document.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape' }));
@@ -1112,6 +1189,25 @@ async function waitFor(predicate, label) {
       && rWin.QueuePanel.items()[0].included === false
       && rWin.QueuePanel.items()[1586].id === 'Q0000001585',
       'la playlist complète et ses cues sont restaurés après redémarrage de la WebView');
+    // Mêmes comportements que sur le desktop, sur la playlist embarquée :
+    // suivre le morceau en cours, annoncer l'entrée à venir, forcer un rendu.
+    rWin.QueuePanel.open();
+    await waitFor(() => rWin.document.querySelectorAll('.queue-row').length === 1587, 'rendu de la playlist mobile');
+    const mobileScrolled = [];
+    rWin.Element.prototype.scrollIntoView = function () { mobileScrolled.push(this.dataset.position); };
+    rWin.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'Q0000001585' });
+    ok(mobileScrolled.length === 1 && mobileScrolled[0] === '1586',
+      'mobile : la fenêtre playlist rejoint le morceau en cours');
+    ok(rWin.QueuePanel.upcoming() === null, 'mobile : plus rien à venir après la dernière entrée');
+    rWin.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'Q0000000000' });
+    ok(rWin.QueuePanel.upcoming() && rWin.QueuePanel.upcoming().id === 'Q0000000001',
+      'mobile : le bandeau des decks annonce l’entrée suivante');
+    delete rWin.Element.prototype.scrollIntoView;
+    const mobileStale = rWin.document.querySelectorAll('.queue-row')[0];
+    await rWin.QueuePanel.invalidate();
+    await waitFor(() => rWin.document.querySelectorAll('.queue-row')[0] !== mobileStale,
+      'mobile : invalidate() reconstruit les lignes sans serveur');
+    rWin.QueuePanel.setNowPlaying('A', null);
     await rWin.QueuePanel.clearAll();
     ok(rWin.localStorage.getItem(mobileQueueKey) === null, 'Vider supprime aussi la playlist persistée');
     restarted.dom.window.close();

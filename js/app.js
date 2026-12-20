@@ -1890,26 +1890,28 @@
       var queueEl = bar.querySelector('.deck-queue-btn');
       var labelEl = bar.querySelector('.deck-msg-label');
 
-      // La playlist persistée prime ; sinon la barre affiche un message reçu.
+      // Le bandeau suit la playlist : il montre l'entrée À VENIR (celle que
+      // joueront « >> » et le mix), pas la tête figée de la file. À défaut, un
+      // message reçu. Rien à venir et aucun message : le bandeau disparaît.
       // Le libellé distingue les deux files, que le popup playlist ne mélange pas.
-      var top = window.QueuePanel && typeof window.QueuePanel.top === 'function'
-        ? window.QueuePanel.top()
+      var upcoming = window.QueuePanel && typeof window.QueuePanel.upcoming === 'function'
+        ? window.QueuePanel.upcoming()
         : null;
-      if (labelEl) labelEl.textContent = top ? 'Playlist' : 'Message';
-      if (!top && !head) {
+      if (labelEl) labelEl.textContent = upcoming ? 'Playlist' : 'Message';
+      if (!upcoming && !head) {
         bar.hidden = true;
         return;
       }
       bar.hidden = false;
       btn.hidden = false;
       btn.disabled = false;
-      if (top) {
-        var tcue = Number(top.cueAt) || 0;
-        var tend = Number(top.cueEndAt) || 0;
-        titleEl.textContent = top.title || '(piste)';
+      if (upcoming) {
+        var tcue = Number(upcoming.cueAt) || 0;
+        var tend = Number(upcoming.cueEndAt) || 0;
+        titleEl.textContent = upcoming.title || '(piste)';
         cueEl.textContent = formatTime(tcue)
           + (tend > tcue ? ' → ' + formatTime(tend) : '')
-          + (Number(top.duration) > 0 ? ' / ' + formatTime(top.duration) : '');
+          + (Number(upcoming.duration) > 0 ? ' / ' + formatTime(upcoming.duration) : '');
         if (window.I18n) window.I18n.bindAttribute(btn, 'title', 'tooltips.playlist.loadCue', { deck: deck, cue: formatTime(tcue) });
         countEl.hidden = true;
       } else {
@@ -1942,24 +1944,24 @@
 
       btn.addEventListener('click', function () {
         var QP = window.QueuePanel;
-        var top = QP && typeof QP.top === 'function' ? QP.top() : null;
-        if (top) {
-          // Dépiler la playlist : charger la tête dans cette voie, en pause au
-          // cue, puis la retirer de la file (l'entrée suivante remonte).
+        var entry = QP && typeof QP.upcoming === 'function' ? QP.upcoming() : null;
+        if (entry) {
+          // Charger l'entrée affichée (celle à venir) dans cette voie, en pause
+          // au cue, puis la retirer de la file : l'entrée suivante monte.
           btn.setAttribute('aria-busy', 'true');
           btn.disabled = true;
-          loadQueueItemOnDeck(deck, top).then(function (loaded) {
+          loadQueueItemOnDeck(deck, entry).then(function (loaded) {
             if (!loaded) {
               btn.removeAttribute('aria-busy');
               btn.disabled = false;
               return;
             }
             var mirror = DM.head();
-            if (mirror && mirror.track && mirror.track.id === top.id) {
+            if (mirror && mirror.track && mirror.track.id === entry.id) {
               DM.claim(mirror.id, deck).catch(function () { /* déjà pris ailleurs */ });
             }
             if (typeof QP.take === 'function') {
-              return QP.take(top.index).then(function () { btn.removeAttribute('aria-busy'); });
+              return QP.take(entry.index).then(function () { btn.removeAttribute('aria-busy'); });
             }
             btn.removeAttribute('aria-busy');
           }).catch(function (err) {

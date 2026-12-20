@@ -46,6 +46,8 @@
       "includeVisible": "Check or uncheck displayed tracks",
       "includeVisibleAria": "Check or uncheck displayed playlist tracks",
       "mixStop": "Stop automatic playlist playback",
+      "next": "Skip to the next track in the playlist, with a crossfade between decks",
+      "nextAria": "Skip to the next track in the playlist",
       "searchClear": "Clear the search"
     },
     "deck": {

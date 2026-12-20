@@ -31,11 +31,14 @@
     totalsBase: '',
     // Clé de l'entrée chargée sur chaque voie : sert à surligner sa ligne.
     nowPlaying: { A: null, B: null },
+    // Position déjà amenée à l'écran : évite de replacer la liste à chaque tick.
+    followPosition: -1,
     signature: null,
     listeners: [],
   };
   var els = { root: null, body: null, totals: null, openBtn: null, openCount: null,
     search: null, searchClear: null, searchCount: null, includeVisible: null,
+    next: null,
     infoModal: null, infoList: null, infoSubtitle: null, infoDescription: null, infoDescriptionBody: null,
     infoIdentify: null };
   var infoState = { token: 0, item: null };
@@ -175,16 +178,24 @@
       els.openCount.hidden = state.count <= 0;
       els.openCount.textContent = String(state.count);
     }
+    // Le bouton « >> » et le bandeau des decks dépendent de l'entrée à venir :
+    // une lecture en cours change, la liste aussi (rechargement du popup fermé).
+    syncNextButton();
   }
 
   function signatureOf(items) {
     var parts = [];
     for (var i = 0; i < items.length; i++) {
       var item = items[i];
+      // `path`, `uploader` et `thumbnailUrl` changent lors d'une identification
+      // (renommage, tags) : ils font partie de la signature, sinon la ligne
+      // garde l'ancien titre, l'ancien artiste et l'ancienne vignette.
       parts.push(item.index + ':' + item.id + ':' + item.src + ':' + item.status + ':'
         + (item.progress && item.progress.percent) + ':' + item.ready + ':'
         + item.cueAt + ':' + item.cueEndAt + ':' + item.title + ':'
-        + (item.included === false ? 0 : 1) + ':' + (item.cueFit === true ? 1 : 0));
+        + (item.included === false ? 0 : 1) + ':' + (item.cueFit === true ? 1 : 0) + ':'
+        + (item.path || '') + ':' + (item.uploader || '') + ':' + (item.thumbnailUrl || '') + ':'
+        + (Number(item.duration) || 0));
     }
     return parts.join('|');
   }
@@ -290,6 +301,21 @@
     return state.inflight;
   }
 
+  // Relit la playlist et force le rendu : un fichier réécrit (tags, pochette)
+  // peut avoir les mêmes champs visibles mais d'autres octets — la ligne doit
+  // être reconstruite pour relire la vignette.
+  function invalidate() {
+    state.signature = null;
+    state.followPosition = -1;
+    // Android : la playlist vit dans la WebView (aucune route /api/queue), il
+    // n'y a rien à relire — le rendu est simplement forcé.
+    if (state.ephemeral) {
+      if (state.open) render();
+      return Promise.resolve();
+    }
+    return refresh();
+  }
+
   function el(tag, className, text) {
     var node = document.createElement(tag);
     if (className) node.className = className;
@@ -333,6 +359,23 @@
     var key = track ? entryKey(track.src, track.id, track.path) : '';
     state.nowPlaying[deck] = key ? { key: key } : null;
     applyNowPlaying();
+    // La piste en cours change l'entrée « à venir » : le bandeau Playlist des
+    // decks se rafraîchit par le même canal que le compteur.
+    notify();
+  }
+
+  // Suit le morceau en cours : la ligne mise en avant est amenée dans la zone
+  // visible quand elle change, jamais à chaque passage (re-rendu, tick du mix).
+  // `-1` = aucune piste de la playlist en cours.
+  function followPlayingRow(position) {
+    var pos = Number.isInteger(position) ? position : -1;
+    if (state.followPosition === pos) return;
+    state.followPosition = pos;
+    if (pos < 0 || !state.open || !els.body) return;
+    var row = els.body.querySelector('.queue-row[data-position="' + pos + '"]');
+    // Une ligne filtrée par la recherche n'est pas amenée à l'écran.
+    if (!row || row.hidden || typeof row.scrollIntoView !== 'function') return;
+    row.scrollIntoView({ block: 'nearest' });
   }
 
   // Passe légère sur les lignes déjà rendues : pas de re-rendu complet (une
@@ -341,10 +384,12 @@
   // règle CSS nouvelle. Pendant le mix, c'est `renderMixUi()` qui commande.
   function applyNowPlaying() {
     if (!els.body) return;
+    syncNextButton();
     var M = mix();
     var st = M && typeof M.status === 'function' ? M.status() : null;
     if (st && st.running) return;
     var rows = els.body.querySelectorAll('.queue-row');
+    var shown = -1;
     for (var i = 0; i < rows.length; i++) {
       var row = rows[i];
       var item = state.items[Number(row.dataset.position)];
@@ -353,7 +398,9 @@
       var onDeck = !!(key && ((state.nowPlaying.A && state.nowPlaying.A.key === key)
         || (state.nowPlaying.B && state.nowPlaying.B.key === key)));
       row.classList.toggle('is-mixing', onDeck);
+      if (onDeck && shown < 0) shown = Number(row.dataset.position);
     }
+    followPlayingRow(shown);
   }
 
   // ===== Vignettes des MP3 locaux (js/playlist-covers.js) =====
@@ -692,6 +739,8 @@
     if (coverObserver) coverObserver.disconnect();
     state.signature = signatureOf(state.items);
     state.keys = state.items.map(searchKey);
+    // Liste neuve : la piste en cours doit être ramenée à l'écran une fois.
+    state.followPosition = -1;
 
     var totals = state.totals;
     state.totalsBase = (totals && state.items.length)
@@ -708,6 +757,79 @@
     els.body.appendChild(list);
     applyFilter();
     renderMixUi();
+  }
+
+  // ===== Morceau suivant (bouton « >> ») =====
+
+  // Une voie joue-t-elle ? 1 = PLAYING, même valeur pour le lecteur YouTube et
+  // pour l'élément <audio> (js/audio-player.js expose la même API).
+  function isPlaying(deck) {
+    var players = window.state && window.state.players ? window.state.players : null;
+    var p = players ? players[deck] : null;
+    return !!(p && typeof p.getPlayerState === 'function' && Number(p.getPlayerState()) === 1);
+  }
+
+  // Position dans la playlist du morceau réellement en cours : la tête du mix
+  // quand il tourne, sinon l'entrée chargée sur une voie (une voie qui joue
+  // passe avant une voie en pause). -1 quand rien n'est chargé.
+  function playingPosition() {
+    var M = mix();
+    var st = M && typeof M.status === 'function' ? M.status() : null;
+    if (st && st.running) return currentPosition(st);
+    var decks = ['A', 'B'];
+    var paused = -1;
+    for (var d = 0; d < decks.length; d += 1) {
+      var info = state.nowPlaying[decks[d]];
+      if (!info || !info.key) continue;
+      var position = -1;
+      for (var i = 0; i < state.items.length; i += 1) {
+        if (itemKey(state.items[i]) === info.key) { position = i; break; }
+      }
+      if (position < 0) continue;
+      if (isPlaying(decks[d])) return position;
+      if (paused < 0) paused = position;
+    }
+    return paused;
+  }
+
+  // Première entrée cochée après `position` : c'est « le morceau suivant ».
+  // Aucune position connue : la playlist démarre sur sa première entrée cochée.
+  function nextPosition(position) {
+    var from = Number.isInteger(position) ? position + 1 : 0;
+    for (var i = from; i < state.items.length; i += 1) {
+      if (state.items[i] && state.items[i].included !== false) return i;
+    }
+    return -1;
+  }
+
+  // Même chemin que ▶ sur une ligne (`onPlayItem`) : la voie libre est chargée,
+  // le crossfader glisse sur la durée du fondu, la piste sortante est mise en
+  // pause. Aucun enchaînement parallèle n'est écrit ici.
+  function playNext() {
+    var index = nextPosition(playingPosition());
+    if (index < 0 || typeof state.onPlayItem !== 'function') return Promise.resolve(false);
+    var item = state.items[index];
+    if (!item) return Promise.resolve(false);
+    var result;
+    try { result = state.onPlayItem(item); } catch (err) { result = Promise.reject(err); }
+    return Promise.resolve(result).catch(function (err) {
+      if (window.console) console.warn('queue-panel: morceau suivant impossible — ' + (err && err.message ? err.message : err));
+      return false;
+    });
+  }
+
+  // Inactif quand il n'y a plus rien après la piste en cours.
+  function syncNextButton() {
+    if (!els.next) return;
+    els.next.disabled = nextPosition(playingPosition()) < 0;
+  }
+
+  // Entrée à venir de la playlist : la prochaine piste cochée après celle qui
+  // joue (mix ou voie), sinon la première cochée. C'est ce que montre le
+  // bandeau Playlist des decks ; `null` quand la liste est vide ou terminée.
+  function upcoming() {
+    var index = nextPosition(playingPosition());
+    return index < 0 ? null : state.items[index] || null;
   }
 
   // ===== Mix automatique (js/playlist-mix.js) =====
@@ -761,9 +883,14 @@
       // `index` compte les seules entrées cochées.
       rows[i].classList.toggle('is-mixing', running && pos === currentPosition(st));
       rows[i].classList.toggle('is-next', running && pos === st.nextPosition);
+      // Le mix avance : sa ligne courante est ramenée à l'écran.
+      if (running && pos === currentPosition(st)) followPlayingRow(pos);
     }
     // Mix arrêté : c'est le morceau chargé sur une voie qui est surligné.
     applyNowPlaying();
+    // La tête du mix avance sans toujours changer la piste d'une voie : le
+    // bandeau Playlist des decks doit suivre la même position.
+    notify();
   }
 
   // Ajout d'une entrée (bouton « Envoyer ») : doublons autorisés — une même
@@ -1428,6 +1555,7 @@
     els.searchClear = document.getElementById('queue-search-clear');
     els.searchCount = document.getElementById('queue-search-count');
     els.includeVisible = document.getElementById('queue-include-visible');
+    els.next = document.getElementById('queue-next');
     els.infoModal = document.getElementById('queue-info-modal');
     els.infoList = document.getElementById('queue-info-list');
     els.infoSubtitle = document.getElementById('queue-info-subtitle');
@@ -1521,6 +1649,7 @@
           if (M.isRunning()) M.stop(); else M.start();
         });
       }
+      if (els.next) els.next.addEventListener('click', function () { playNext(); });
       if (loadBtn && fileInput) {
         loadBtn.addEventListener('click', function () {
           fileInput.value = '';
@@ -1560,6 +1689,7 @@
     open: open,
     close: close,
     refresh: refresh,
+    invalidate: invalidate,
     add: add,
     top: top,
     take: take,
@@ -1575,6 +1705,7 @@
     openTrackInfo: openTrackInfo,
     showFolderAssociation: showFolderAssociation,
     setNowPlaying: setNowPlaying,
+    upcoming: upcoming,
     setCues: setCues,
     setQuery: setQuery,
     normalizeSearch: normalizeSearch,

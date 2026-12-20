@@ -2379,6 +2379,9 @@ body.mode-iframe .deck-scratch { display: none; }
 
 /* ===== Popup file d'attente ===== */
 .queue-modal .modal-content { max-width: 760px; }
+/* L'en-tête de la playlist porte cinq actions, le compteur et « >> » : plutôt
+   que de pousser la croix hors du cadre, les éléments passent à la ligne. */
+.queue-modal .modal-header { flex-wrap: wrap; row-gap: 6px; }
 .queue-file-btn {
   margin-left: 6px;
   padding: 3px 8px;
@@ -2392,6 +2395,15 @@ body.mode-iframe .deck-scratch { display: none; }
 }
 .queue-file-btn:hover { background: #272d3b; color: #fff; }
 .queue-file-btn[hidden] { display: none; }
+/* « >> » : morceau suivant de la playlist, avec le fondu entre les voies.
+   Icône seule, donc pas de largeur minimale héritée d'un libellé. */
+.queue-next-btn {
+  margin-left: 0;
+  padding: 3px 8px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.5px;
+}
+.queue-next-btn:disabled { opacity: 0.45; cursor: default; }
 /* Clear : action destructrice, teinte rouge au survol comme la poubelle des lignes. */
 .queue-clear-btn:hover { background: #7f1d1d; border-color: #b91c1c; color: #fff; }
 .queue-mix-btn[aria-pressed="true"] {

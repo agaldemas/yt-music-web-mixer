@@ -46,6 +46,8 @@
       "includeVisible": "Cocher ou décocher les morceaux affichés",
       "includeVisibleAria": "Cocher ou décocher les morceaux affichés de la playlist",
       "mixStop": "Arrêter l’enchaînement automatique de la playlist",
+      "next": "Passer au morceau suivant de la playlist, avec un fondu entre les voies",
+      "nextAria": "Passer au morceau suivant de la playlist",
       "searchClear": "Effacer la recherche"
     },
     "deck": {

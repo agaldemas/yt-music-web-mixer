@@ -109,6 +109,12 @@ function createDom(url, fileMode) {
     const mixStopText = win.document.createElement('span');
     win.document.body.appendChild(mixStopText);
     win.I18n.bindText(mixStopText, 'playlist.mixStop');
+    // Bouton « >> » de la playlist : infobulle et nom accessible viennent des
+    // catalogues, jamais du HTML (icône seule).
+    const nextTooltip = win.document.createElement('button');
+    win.document.body.appendChild(nextTooltip);
+    win.I18n.bindAttribute(nextTooltip, 'title', 'tooltips.playlist.next');
+    win.I18n.bindAttribute(nextTooltip, 'aria-label', 'tooltips.playlist.nextAria');
     assert.equal(win.document.documentElement.lang, 'fr');
     assert.equal(win.document.querySelector('#settings').textContent, 'Paramètres');
     assert.equal(win.document.querySelector('#tooltip-help').getAttribute('data-tooltip'), 'Aide');
@@ -119,6 +125,8 @@ function createDom(url, fileMode) {
     assert.equal(muteEnabledText.textContent, 'Son activé');
     assert.equal(pipedText.textContent, '🟢 Recherche Piped');
     assert.equal(mixStopText.textContent, 'Arrêter le mix');
+    assert.equal(nextTooltip.title, 'Passer au morceau suivant de la playlist, avec un fondu entre les voies');
+    assert.equal(nextTooltip.getAttribute('aria-label'), 'Passer au morceau suivant de la playlist');
     assert.equal(win.document.querySelector('#playlist').title, 'Ouvrir la playlist');
     assert.equal(win.document.querySelector('#language-select').getAttribute('aria-label'), 'Langue');
     win.document.querySelector('#language-select').value = 'en';
@@ -134,6 +142,8 @@ function createDom(url, fileMode) {
     assert.equal(muteEnabledText.textContent, 'Sound on');
     assert.equal(pipedText.textContent, '🟢 Piped search');
     assert.equal(mixStopText.textContent, 'Stop mix');
+    assert.equal(nextTooltip.title, 'Skip to the next track in the playlist, with a crossfade between decks');
+    assert.equal(nextTooltip.getAttribute('aria-label'), 'Skip to the next track in the playlist');
     assert.equal(win.document.querySelector('#playlist').title, 'Open playlist');
     assert.equal(win.localStorage.getItem('ytwm.language'), 'en');
     dom.window.close();
