@@ -664,10 +664,43 @@
     else if (fileName) player.lastLocalTitle = fileName;
     if (tags.artist) player.lastLocalArtist = tags.artist;
     if (artwork && artwork.data && artwork.mimeType) {
-      if (player.lastLocalCover) { try { URL.revokeObjectURL(player.lastLocalCover); } catch (_) {} }
+      if (player.lastLocalCover && player.lastLocalCover.indexOf('blob:') === 0) {
+        try { URL.revokeObjectURL(player.lastLocalCover); } catch (_) {}
+      }
       player.lastLocalCover = 'data:' + artwork.mimeType + ';base64,' + artwork.data;
+    } else if (artwork && artwork.url) {
+      // Pochette fournie par URL (https) : l'URL elle-même sert de miniature.
+      if (player.lastLocalCover && player.lastLocalCover.indexOf('blob:') === 0) {
+        try { URL.revokeObjectURL(player.lastLocalCover); } catch (_) {}
+      }
+      player.lastLocalCover = String(artwork.url);
     }
     if (typeof window.updateNowPlaying === 'function') window.updateNowPlaying(deck);
+  }
+
+  // Voies qui lisent ce fichier, par chemin : le deck peut le tenir de la file
+  // (`localQueuePaths`) ou de son dernier chargement (`lastLocalPath`).
+  // Une seule sortie après une sauvegarde : toute voie qui lit le fichier
+  // réécrit prend le nouveau titre, l'artiste et la pochette ; la vignette en
+  // cache est oubliée (js/playlist-covers.js) et la playlist relit ses lignes
+  // (`invalidate()` reconstruit la ligne, pochette comprise).
+  function afterSave(previousPath, savedPath, tags, fileName, localFile, artwork) {
+    var state = window.state;
+    ['A', 'B'].forEach(function (deck) {
+      var player = state && state.players && state.players[deck];
+      if (!player) return;
+      var path = String(player.lastLocalPath || (state.localQueuePaths && state.localQueuePaths[deck]) || '');
+      if (!path || (path !== previousPath && path !== savedPath)) return;
+      updateDeckMetadata(tags, deck, fileName, savedPath, localFile, artwork);
+    });
+    var covers = window.PlaylistCovers;
+    if (covers && typeof covers.forget === 'function') {
+      covers.forget(previousPath);
+      covers.forget(savedPath);
+    }
+    var QP = window.QueuePanel;
+    if (!QP) return Promise.resolve();
+    return typeof QP.invalidate === 'function' ? QP.invalidate() : Promise.resolve();
   }
 
   function updateQueuePath(oldPath, newPath, tags, size) {
@@ -732,7 +765,6 @@
       return Promise.resolve(false);
     }
     var savedCurrent = current;
-    var savedDeck = current.deck || '';
     var recordingId = current.recordingId;
     setBusy(true);
     setStatus('saving');
@@ -742,8 +774,8 @@
     return artworkPromise.then(function (artwork) {
       if (current !== savedCurrent) return false;
       return current.source.kind === 'path'
-        ? saveLibraryTrack(tags, effectiveTags, fileName, artwork, recordingId, savedDeck, savedCurrent)
-        : saveBrowserTrack(tags, effectiveTags, fileName, artwork, recordingId, savedDeck, savedCurrent);
+        ? saveLibraryTrack(tags, effectiveTags, fileName, artwork, recordingId, savedCurrent)
+        : saveBrowserTrack(tags, effectiveTags, fileName, artwork, recordingId, savedCurrent);
     }).catch(function (error) {
       if (current === savedCurrent) setStatus(errorKey(error));
       return false;
@@ -754,7 +786,7 @@
 
   // MP3 du dossier musique : le serveur écrit le nouveau fichier, met la
   // playlist à jour, puis supprime l'ancien (server/routes/identify.js).
-  function saveLibraryTrack(tags, effectiveTags, fileName, artwork, recordingId, savedDeck, savedCurrent) {
+  function saveLibraryTrack(tags, effectiveTags, fileName, artwork, recordingId, savedCurrent) {
     return window.LocalAPI.fetch('/api/identify/save', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -768,13 +800,12 @@
       return response.json();
     }).then(function (result) {
       if (current !== savedCurrent) return false;
+      var previousPath = current.source.path;
       current.readyToSave = false;
       current.source.path = result.path || current.source.path;
       current.source.name = result.fileName || fileName;
-      if (savedDeck) updateDeckMetadata(effectiveTags, savedDeck, result.fileName || fileName, result.path || '', null, artwork);
-      var refresh = !savedDeck && window.QueuePanel && typeof window.QueuePanel.refresh === 'function'
-        ? window.QueuePanel.refresh() : Promise.resolve();
-      return Promise.resolve(refresh).then(function () {
+      return afterSave(previousPath, current.source.path, effectiveTags,
+        result.fileName || fileName, null, artwork).then(function () {
         if (current !== savedCurrent) return false;
         addProcess('saved');
         setStatus('saved');
@@ -786,7 +817,7 @@
   // Fichier choisi dans le navigateur : le serveur renvoie le MP3 retagué,
   // puis le navigateur le réécrit sous le nouveau nom et retire l'ancien.
   // Une image fournie voyage dans un corps encadré (pas de limite d'en-tête).
-  function saveBrowserTrack(tags, effectiveTags, fileName, artwork, recordingId, savedDeck, savedCurrent) {
+  function saveBrowserTrack(tags, effectiveTags, fileName, artwork, recordingId, savedCurrent) {
     var folder = window.FolderLibrary;
     var handlePath = current.source.path;
     var headers = {
@@ -839,7 +870,8 @@
       }
       current.source.path = result.renamed.path;
       current.source.file = result.renamed.file;
-      updateDeckMetadata(effectiveTags, savedDeck, fileName, result.renamed.path, result.renamed.file, artwork);
+      afterSave(handlePath, result.renamed.path, effectiveTags,
+        fileName, result.renamed.file, artwork);
       addProcess('saved');
       setStatus(result.queueOk ? 'saved' : 'playlistNotUpdated');
       return true;

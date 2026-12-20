@@ -209,7 +209,7 @@ assert('un MP3 local de plus de 30 minutes se charge sans erreur de durée',
  pPlaylist._getAudioElement()._emit('loadedmetadata');
  await new Promise(resolve => setTimeout(resolve, 10));
  assert('une piste de playlist récupère ses octets en Range pour le tracé',
-   traceCalls.length === 1
+   traceCalls.filter(([, range]) => range === 'bytes=0-').length === 1
    && traceCalls[0][0] === '/api/library/file?path=Album%2F01%20-%20Titre.mp3&t=jeton'
    && traceCalls[0][1] === 'bytes=0-');
  assert('une piste de playlist transmet ses pics au transport de sa voie',
@@ -236,7 +236,8 @@ assert('un MP3 local de plus de 30 minutes se charge sans erreur de durée',
  pBig._getAudioElement()._emit('loadedmetadata');
  await new Promise(resolve => setTimeout(resolve, 10));
  assert('un fichier trop gros est écarté du tracé sans bloquer la lecture',
-   traceCalls.length === 1 && !(waveforms.E instanceof Float32Array)
+   traceCalls.filter(([, range]) => range === 'bytes=0-').length === 1
+   && !(waveforms.E instanceof Float32Array)
    && pBig._getAudioElement().src.indexOf('/api/library/file?path=Gros') === 0);
 
  // Budget mémoire piloté par la machine : 40 Mio passent sur une machine de
@@ -277,7 +278,44 @@ assert('un MP3 local de plus de 30 minutes se charge sans erreur de durée',
  setDeviceMemory(0);
  fetchImpl = defaultFetch;
 
- // Décodage périmé : la piste a changé avant la fin du décodage.
+ // Une piste servie par le serveur (bibliothèque, dossier Android) lit son
+// en-tête ID3 : le deck montre le titre, l'artiste et la pochette enregistrés,
+// pas le nom de fichier avec la note ♪.
+{
+  const tagCalls = [];
+  fetchImpl = (url, opts) => {
+    tagCalls.push([url, opts && opts.headers && opts.headers.Range]);
+    return Promise.resolve({
+      ok: true, status: 206, headers: { get: () => null },
+      arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2, 3]).buffer),
+    });
+  };
+  window.extractCoverImage = () => 'blob:cover-url';
+  const repainted = [];
+  window.updateNowPlaying = (deck) => { repainted.push(deck); };
+  const pTags = AP.createAudioPlayer('I', {});
+  window.state.players.I = pTags;
+  await pTags.loadLocalFile('/api/library/file?path=Tag%2Fpiste.mp3&t=jeton');
+  assert('le nom du fichier s’affiche tout de suite sur une piste servie par le serveur',
+    window.state.players.I.lastLocalTitle === 'piste.mp3');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert('la piste servie par le serveur prend le titre et l’artiste ID3',
+    window.state.players.I.lastLocalTitle === 'Titre ID3'
+    && window.state.players.I.lastLocalArtist === 'Artiste ID3');
+  assert('la pochette ID3 remplace la note du deck',
+    window.state.players.I.lastLocalCover === 'blob:cover-url');
+  assert('le bandeau du deck est redessiné après lecture des tags',
+    repainted.indexOf('I') !== -1);
+  assert('les tags sont lus dans une seule plage bornée du fichier servi',
+    tagCalls.filter(([, range]) => range === 'bytes=0-4194303').length === 1);
+  assert('la plage des tags vise bien la piste chargée',
+    tagCalls.some(([url]) => url === '/api/library/file?path=Tag%2Fpiste.mp3&t=jeton'));
+  window.extractCoverImage = () => null;
+  delete window.updateNowPlaying;
+  fetchImpl = defaultFetch;
+}
+
+// Décodage périmé : la piste a changé avant la fin du décodage.
  let resolveOldTrace;
  controlledDecodes.push(new Promise(resolve => { resolveOldTrace = resolve; }));
  await pLocal.loadLocalFile(localMockFile);

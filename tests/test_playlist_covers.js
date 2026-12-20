@@ -226,6 +226,20 @@ function serverStub(context, buffers) {
     ok(again !== url, 'après clear(), la pochette est relue');
   }
 
+  // --- 7 bis. forget() après réécriture du fichier (tags, pochette) -----
+  {
+    const ctx = makeContext();
+    const server = serverStub(ctx, { 'a.mp3': WITH_COVER });
+    const url = await ctx.covers.get('a.mp3');
+    ok(ctx.covers.forget('a.mp3') === true, 'forget() signale l’entrée oubliée');
+    ok(ctx.revoked.indexOf(url) !== -1, 'forget() révoque l’object URL');
+    ok(ctx.covers.forget('a.mp3') === false, 'forget() sans entrée : rien à faire');
+    ok(ctx.covers.forget('') === false, 'forget() sans chemin : rien à faire');
+    const again = await ctx.covers.get('a.mp3');
+    ok(again !== url && again && again.indexOf('blob:') === 0, 'la pochette est relue après forget()');
+    ok(server.calls.length === 2, 'une seconde lecture du fichier réécrit');
+  }
+
   console.log('\nPlaylist covers : ' + pass + ' vérifications passées, ' + fail + ' échec(s).');
   if (fail) process.exit(1);
 })();

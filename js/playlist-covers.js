@@ -147,6 +147,17 @@
     return promise;
   }
 
+  // Oublie le chemin : le fichier a été réécrit (tags, pochette, nom), la
+  // vignette en cache ne correspond plus. Un rendu ultérieur la relira.
+  function forget(path) {
+    var key = String(path || '');
+    if (!key || !cache.has(key)) return false;
+    revoke(cache.get(key));
+    cache.delete(key);
+    pending.delete(key);
+    return true;
+  }
+
   // Libère les object URLs (tests, changement de dossier).
   function clear() {
     cache.forEach(function (url) { revoke(url); });
@@ -155,5 +166,5 @@
     waiting = [];
   }
 
-  window.PlaylistCovers = { get: get, clear: clear, youtubeThumb: youtubeThumb };
+  window.PlaylistCovers = { get: get, forget: forget, clear: clear, youtubeThumb: youtubeThumb };
 })();

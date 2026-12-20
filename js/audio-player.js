@@ -397,6 +397,40 @@
     // largement un tag, y compris une pochette.
     var META_READ_BYTES = 4 * 1024 * 1024;
 
+    // Tags et pochette d'une piste servie par le backend (`/api/library/file`,
+    // `/api/mobile-folder/file`) : le nom du fichier ne dit pas le titre. Une
+    // lecture bornée de l'en-tête ID3 suffit, comme pour un fichier choisi dans
+    // le navigateur ; sans elle le deck reste sur « nom de fichier + ♪ ».
+    function readUrlTags(url, operation) {
+      var generation = operation && operation.generation;
+      var fetcher = (window.LocalAPI && window.LocalAPI.fetch) ? window.LocalAPI.fetch : fetch;
+      if (typeof window.extractAudioMetadata !== 'function' || typeof fetcher !== 'function') {
+        return Promise.resolve(null);
+      }
+      return Promise.resolve().then(function () {
+        return fetcher(url, {
+          cache: 'no-store',
+          headers: { Range: 'bytes=0-' + (META_READ_BYTES - 1) },
+          signal: operation && operation.signal,
+        });
+      }).then(function (res) {
+        if (!res || !res.ok || !isCurrent(generation)) return null;
+        return res.arrayBuffer();
+      }).then(function (buffer) {
+        if (!buffer || !isCurrent(generation)) return null;
+        var playerObj = window.state && window.state.players ? window.state.players[deckId] : null;
+        if (!playerObj) return null;
+        var meta = window.extractAudioMetadata(buffer, 'audio/mpeg', playerObj.lastLocalFileName) || {};
+        // Un tag absent ne doit pas effacer le nom de fichier déjà affiché.
+        playerObj.lastLocalTitle = meta.title || playerObj.lastLocalFileName || playerObj.lastLocalTitle;
+        playerObj.lastLocalArtist = meta.artist || '';
+        playerObj.lastLocalCover = window.extractCoverImage
+          ? window.extractCoverImage(buffer, 'audio/mpeg') : null;
+        if (typeof window.updateNowPlaying === 'function') window.updateNowPlaying(deckId);
+        return meta;
+      }).catch(function () { return null; });
+    }
+
     function decodeTraceFromUrl(url, operation) {
       var AE = window.AudioEngine;
       if (!AE || !(AE.decodePeaksProgressive || AE.decodePeaksBuffer)) return Promise.resolve(null);
@@ -859,6 +893,9 @@
           // Tracé du morceau : le fichier est servi par le serveur, on décode
           // ses pics pour le transport (lecture non bloquée).
           decodeTraceFromUrl(file, operation);
+          // Puis l'en-tête ID3 : titre, artiste et pochette remplacent le nom
+          // du fichier dès que la lecture bornée répond.
+          readUrlTags(file, operation);
           return Promise.resolve();
         }
         const operation = beginLoad('local', 'local', false);

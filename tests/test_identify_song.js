@@ -102,12 +102,14 @@ win.FolderLibrary = {
 };
 let updateCalls = 0;
 let playlistRefreshes = 0;
+let playlistInvalidations = 0;
 let playlistSaveRequest = null;
 const playlistItem = { src: 'local', id: 'Album/piste.mp3', path: 'Album/piste.mp3', title: 'piste' };
 const queueItems = [playlistItem];
 win.QueuePanel = {
   items: () => queueItems,
   refresh: () => { playlistRefreshes += 1; return Promise.resolve(); },
+  invalidate: () => { playlistRefreshes += 1; playlistInvalidations += 1; return Promise.resolve(); },
 };
 win.updateNowPlaying = () => { updateCalls += 1; };
 win.eval(fs.readFileSync(path.join(ROOT, 'js/identify-song.js'), 'utf8'));
@@ -182,6 +184,8 @@ win.IdentifySong.init();
   assert.strictEqual(win.state.players.A.lastLocalTitle, 'Titre corrigé par l’utilisateur');
   assert.strictEqual(win.state.localQueuePaths.A, '__picked__/one/Artiste déjà présent-Titre corrigé par l’utilisateur.mp3');
   assert.strictEqual(updateCalls, 1, 'le nom affiché du deck est rafraîchi après écriture');
+  assert.strictEqual(playlistRefreshes, 1,
+    'la sauvegarde depuis un deck relit aussi la playlist : nouveau titre et nouvelle pochette');
 
   win.state.sourceKind.A = 'youtube';
 
@@ -194,12 +198,27 @@ win.IdentifySong.init();
   assert.strictEqual(win.document.getElementById('identify-song-status').textContent, 'identify.review');
   const playlistSaveButton = win.document.getElementById('identify-song-save');
   assert.strictEqual(playlistSaveButton.disabled, false, 'la sauvegarde de la piste playlist est disponible après aperçu');
+  // Le même fichier est chargé sur la voie A : elle doit suivre la sauvegarde.
+  win.state.players.A.lastLocalPath = 'Album/piste.mp3';
+  win.state.players.A.lastLocalTitle = 'piste';
+  win.state.players.A.lastLocalCover = null;
+  win.state.localQueuePaths.A = 'Album/piste.mp3';
+  const updatesBeforeSave = updateCalls;
   playlistSaveButton.click();
   await wait();
   assert.strictEqual(playlistSaveRequest.path, 'Album/piste.mp3', 'l’écriture vise le fichier local de la playlist');
   assert.strictEqual(playlistSaveRequest.fileName, 'Artiste déjà présent-Titre Shazam.mp3');
-  assert.strictEqual(playlistRefreshes, 1, 'la playlist est relue après le renommage');
-  assert.strictEqual(updateCalls, 1, 'l’identification depuis la playlist ne modifie pas le deck');
+  assert.strictEqual(playlistRefreshes, 2, 'la playlist est relue après chaque renommage');
+  assert.strictEqual(playlistInvalidations, 2,
+    'chaque sauvegarde force le rendu des lignes (vignette relue, pas seulement les champs)');
+  // Deck qui lit le fichier réécrit : titre, chemin et pochette suivent.
+  assert.strictEqual(win.state.players.A.lastLocalTitle, playlistSaveRequest.tags.title,
+    'le deck qui joue le fichier prend le nouveau titre');
+  assert.strictEqual(win.state.players.A.lastLocalPath, 'Album/Artiste Shazam-Titre Shazam.mp3',
+    'le deck suit le fichier renommé');
+  assert.strictEqual(win.state.players.A.lastLocalCover, 'data:image/jpeg;base64,AAECAw==',
+    'le deck prend la nouvelle pochette enregistrée');
+  assert.strictEqual(updateCalls, updatesBeforeSave + 1, 'le bandeau du deck est redessiné une fois');
   assert.strictEqual(win.document.getElementById('identify-song-status').textContent, 'identify.saved');
   assert.strictEqual(identifyPanel.previousElementSibling.id, 'queue-info-identify',
     'les résultats d’identification restent sous les informations connues et son bouton');
@@ -303,6 +322,7 @@ win.IdentifySong.init();
   assert.strictEqual(win.document.getElementById('identify-tag-title').value, 'Titre Shazam', 'les métadonnées trouvées restent affichées');
   assert.strictEqual(win.document.getElementById('identify-file-name').parentElement.hidden, true, 'aucun renommage proposé hors MP3');
   assert.strictEqual(win.document.getElementById('identify-song-save').disabled, true, 'pas d’enregistrement de tags hors MP3');
+
 
   win.IdentifySong.identify('A');
   await wait();
