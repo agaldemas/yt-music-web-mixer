@@ -1321,6 +1321,10 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 66 | 28.15 | Lancer le mix démarre sur le morceau déjà en lecture quand il appartient à la playlist (A ou B), sinon sur la première entrée cochée | 🟡 Machine à états du mix | ✅ |
 | 67 | 28.16 | Aucune limite de durée pour un fichier local : le validateur `loadedmetadata` de 30 minutes est retiré, l'album de 48 minutes se charge | 🟢 Client (lecteur local) | ✅ |
 | 68 | 28.17 | En-tête des fenêtres fixe pendant le défilement : titre et ✕ toujours visibles sur une longue fiche de métadonnées | 🟢 Interface | ✅ |
+| 69 | 42.1 | Détection des points de montage mémorisée 30 s : `detectRoot()`/`rootForPaths()` ne relancent plus un scan de `/Volumes`, `/media`, `/run/media`, `/mnt` à chaque requête | 🟢 Back-end (cache mémoire) | ✅ |
+| 70 | 42.2 | Helpers `lsGet`/`lsSet`/`lsRemove` + `byId()` mémorisé dans `js/app.js` : fin du motif try/catch localStorage dupliqué et des `querySelector` répétés des contrôles d'en-tête | 🟢 Interface (refactor) | ✅ |
+| 71 | 42.3 | Règles de chemin (`server/paths.js`) et table MIME (`AUDIO_MIME` dans `server/media.js`) partagées par `library.js` et `queue-store.js` | 🟢 Back-end (refactor DRY) | ✅ |
+| 72 | 42.4 | Écritures de `cache/queue.json` regroupées (50 ms) : une rafale de mutations produit une seule écriture atomique | 🟡 Back-end (persistance) | ✅ |
 
 ---
 
@@ -3182,6 +3186,132 @@ en cache affiche la raison, avec la durée annoncée.
       fiche d'un MP3 en cache passe par le repli par plage puisque `LocalServer.kt` n'a pas
       `/api/audio-info`. La playlist de l'application reste vide tant que `/api/queue` n'est pas
       persisté côté natif : la popup n'a donc pas encore de ligne à ouvrir sur le téléphone.
+
+---
+
+## 42. Revue web / serveur — factorisation et optimisations (2026-12-21)
+
+**Origine.** Revue complète de `js/` et `server/` demandée sur trois axes : duplication réalisable,
+optimisations à faible risque, bugs ou motifs risqués. Quatre chantiers en sont sortis, classés par
+rapport bénéfice/risque ; tous livrés, les points écartés sont listés en §42.6.
+
+### 42.1 Points de montage mémorisés — `server/library.js` [x]
+
+**Constat.** `detectRoot()` et `rootForPaths()` appellent `mountRoots()`, qui scanne `/Volumes`,
+`/media`, `/run/media` et `/mnt` avec `fs.readdirSync` + `fs.statSync`. Chaque requête `/api/library`
+ou `/api/library/file` (donc chaque lecture d'un MP3 local de la playlist, chaque pochette ID3, chaque
+fiche technique) repayait ces scans sur le thread principal — coût visible si un partage réseau monté
+répond lentement.
+
+- [x] `mountRoots()` mémorise son résultat **30 s** (`mountRootsCache`), `computeMountRoots()` porte le
+      parcours. Un disque branché ou retiré est vu au plus tard 30 s après, ce qui suffit pour un usage
+      domestique ; aucun nom de volume n'est codé en dur.
+- [x] Mesure : `GET /api/library` **28 ms** au premier appel, **17 ms** aux suivants (playlist réelle de
+      1 308 entrées, racine `MUSIC_DIV3`).
+- [x] `node -e` de contrôle : `mountRoots()` renvoie 4 racines, `mimeFor('a.mp3')` → `audio/mpeg`,
+      `safeRelative('../x.mp3')` → `null`.
+
+### 42.2 Helpers de persistance et de DOM — `js/app.js` [x]
+
+**Constat.** Deux motifs se répétaient : l'accès `localStorage` sous `try/catch` (une dizaine de
+fonctions de chargement/sauvegarde : `persistVideoId`, `getPersistedVideoId`, `loadPlayerMode`,
+`persistPlayerMode`, `load/persistEq`, `load/persistDjFilter`, `load/persistPitch`, `load/persistGain`,
+`load/persistCuePoint`, `load/persistLoopMarker`) et le `document.getElementById(...)` refait à chaque
+rafraîchissement d'UI sur des nœuds qui ne sont jamais recréés.
+
+- [x] `lsGet(key, fallback)` (retourne `null` si la clé est absente), `lsSet(key, value)` (convertit en
+      chaîne), `lsRemove(key)` : le `try/catch` n'existe plus qu'une fois.
+- [x] `byId(id)` mémorise les éléments à identifiant stable dans une `Map`. **Un `null` n'est jamais
+      mémorisé** (DOM pas encore prêt au premier appel) — piège à ne pas rouvrir.
+- [x] `byId` utilisé par `updateModeButton`, `syncSettingsModeSelect`, `showPipedFallbackAlert`,
+      `hidePipedFallbackAlert` : les quatre fonctions que le rafraîchissement d'état rappelle.
+- [x] Les ~40 autres accès `localStorage` (réglages ponctuels : clés AcoustID, crossfade, voice-over) et
+      les autres `querySelector` restent tels quels : les convertir n'apportait rien de mesurable, et un
+      refactor plus large appartient au découpage d'`app.js` (§42.6).
+- [x] Vérifié en navigateur (http://127.0.0.1:5410) : page chargée, 2 decks, bouton `DJ ▾`, 0 erreur JS.
+      Fader EQ de la voie A à −3 → clé `eqLowA` écrite ; rechargement → fader restauré à −3 (chemin
+      `loadEqValue` → `lsGet`). Clic sur mute A → libellé « Son activé » (chemin `updateMuteButtonUI`).
+      Clés de test supprimées après la passe.
+- **Comportement inchangé et non corrigé** : au boot, le libellé dB d'une bande EQ affiche `+0.0 dB`
+  alors que le fader est restauré à −3. Le libellé n'est rafraîchi que par `applyEq()` (donc à l'`input`
+  ou via `restoreAudioSettings()` quand le moteur audio est prêt), pas par la restauration initiale du
+  fader. C'est le comportement d'avant ce refactor, pas une régression.
+
+### 42.3 Règles de chemin et table MIME partagées — `server/paths.js`, `server/media.js` [x]
+
+**Constat.** Deux validations de chemin quasi identiques (`safeRelative` dans `library.js:135`,
+`normalizePath` dans `queue-store.js:31`) et deux tables MIME (`.mp3/.m4a/…` dans `library.js`,
+`mimeForExt` dans `media.js`). Une règle de sécurité dupliquée est une règle qui divergera.
+
+- [x] **`server/paths.js`** (nouveau) : `normalizeRelative(raw)` — jamais absolu, jamais remontant,
+      pas de lecteur `C:`, pas de séparateur Windows, pas de caractère de contrôle, 500 caractères max.
+      Retourne `''` si le chemin est douteux. **Aucune normalisation silencieuse** : un chemin douteux
+      est refusé, jamais « réparé ».
+- [x] `queue-store.js` : `normalizePath` devient l'alias de `normalizeRelative` (aucun changement de
+      comportement, `''` = ligne rejetée).
+- [x] `library.js` : `safeRelative` = `normalizeRelative` **plus** l'exigence d'une extension audio ;
+      elle continue de renvoyer `null` (contrat attendu par `routes/identify.js` et `tests/test_library.js`).
+- [x] `server/media.js` : table `AUDIO_MIME` unique. `mimeForExt(ext)` garde son défaut `audio/mpeg`
+      (c'est ce que produit le cache) ; **`mimeForFile(file)`** (nouveau) sert la bibliothèque avec un
+      défaut `application/octet-stream`. `.opus` → `audio/ogg` (fichier Ogg Opus), `webm` → `audio/webm`.
+- [x] `library.js` : `mimeFor` devient l'alias de `mimeForFile` ; `server/library.js` importe désormais
+      `./media` (module feuille, aucune boucle de dépendance).
+- [x] Vérifié : `mimeFor('a.mp3')` → `audio/mpeg`, `mimeFor('a.FLAC')` → `audio/flac`,
+      `mimeFor('a.bin')` → `application/octet-stream`, `mimeForFile('a.opus')` → `audio/ogg` ;
+      `safeRelative('Sub/02.flac')` accepté, `'Sub/../x.mp3'` et `'/etc/passwd'` → `null`.
+
+### 42.4 Écritures de la playlist regroupées — `server/queue-store.js` [x]
+
+**Constat.** Chaque mutation (`add`, `setIncluded`, `setIncludedMany`, `setCues`, `removeAt`,
+`renameLocalPath`, `clear`) réécrivait **tout** `cache/queue.json` : `JSON.stringify` de la liste
+complète + fichier temporaire + `rename`. Le mix automatique en produit une par ligne ajustée (§28.12.7),
+soit plusieurs centaines de réécritures d'un fichier de plusieurs centaines de Ko pendant une mesure.
+
+- [x] La mutation marque l'état **sale** ; une seule écriture part **50 ms** après la dernière
+      (`FLUSH_DELAY_MS`), avec un timer `unref()` qui ne retient pas le processus.
+- [x] Le JSON est sérialisé **au moment de l'écriture**, pas de l'appel : une rafale écrit donc le
+      dernier état, jamais un état intermédiaire.
+- [x] L'écriture reste **atomique** (tmp + `rename`) et **sérialisée** (`writeChain`) : deux POST
+      simultanés ne peuvent pas s'entrelacer, un échec disque ne laisse pas le `.tmp` derrière lui.
+- [x] `flush()` (asynchrone) et `flushSync()` (synchrone) sont exposés sur le store. Un hook
+      `process.on('exit')` **unique** vide les stores sales en synchrone : un `SIGTERM` ne perd pas la
+      dernière mutation. Le hook est installé une seule fois, pas un par store (les tests en créent
+      plusieurs).
+- [x] Aucun changement de contrat : les routes répondent sur l'état en mémoire, comme avant ; le fichier
+      est à jour au plus tard 50 ms après la réponse.
+- [x] **Nouveau `tests/test_queue_batching.js`** (enregistré dans `tests/run-all.js`) : 200 `setCues`
+      d'affilée → **une seule** écriture (compteur sur `fs.promises.writeFile`), fichier relu = dernier
+      état, `flush()` écrit sans attendre le délai, une mutation postée juste après un flush n'est pas
+      perdue. 5 assertions.
+- [x] Live sur le serveur (port 5410, playlist réelle de 1 308 entrées) : 5 `POST /api/queue` en rafale
+      → `201`, API à 1 313, disque à 1 313 ; puis `DELETE /api/queue/:index` sur les 5 entrées de test →
+      retour exact à 1 308 (API et disque). Arrêt du serveur par PID, port libéré.
+- ⚠️ **Ce qui a été écarté** : passer à SQLite. Inutile tant que la playlist reste sous quelques milliers
+  d'entrées ; le regroupement supprime déjà le coût réel (N écritures → 1). À reconsidérer seulement si
+  une playlist de dizaines de milliers d'entrées devient un cas d'usage.
+
+### 42.5 Validation d'ensemble
+
+- [x] `npm run check:syntax` : **132/132** fichiers valides.
+- [x] `npm test` : **53/53** fichiers de tests.
+- [x] Contrôles `node -e` sur `library.js`, `media.js`, `paths.js` et `node --check` sur `js/app.js`.
+- [x] Passe navigateur sur l'app réelle (serveur de test 5410, arrêté ensuite) : chargement, persistance
+      EQ, bouton mute, 0 erreur JS.
+- [x] `GET /api/library` 28 ms → 17 ms après la première requête (cache des points de montage).
+
+### 42.6 Points de la revue laissés ouverts
+
+- [ ] **Découpage de `js/app.js`** (3 338 lignes) : extraire `state`, la persistance et le rendu d'UI des
+      contrôles d'en-tête. Nécessite un filet de tests navigateur ; à faire par étapes, jamais d'un bloc.
+- [ ] **`fs.statSync` / `readdirSync`** restants dans `library.js:151` (et `cache-manager.js:16`) :
+      passage à `fs.promises` souhaitable, mais le cache de 30 s retire déjà le cas chaud.
+- [ ] **`youtube-meta.js` / `youtube-description.js`** : deux requêtes distinctes pour des données que
+      `/api/meta/:id` enrichit déjà. Fusion à étudier sans casser le cache disque 24 h de §19.2.
+- [ ] **`queues.js` `_drain()`** : `while` + `Promise.resolve().then()` — `this.active` est mis à jour
+      dans le callback, donc la limite de concurrence n'est pas strictement atomique sous forte rafale.
+      Non reproduit en pratique ; à instrumenter avant de toucher.
+- [x] **`progress.js` sans TTL** : faux positif de la revue. Les deux chemins d'extraction (YouTube
+      `extract.js`, SoundCloud `routes/audio.js`) appellent déjà `clearProgress()` dans un `finally`.
 
 ---
 
