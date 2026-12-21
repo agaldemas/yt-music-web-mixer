@@ -24,22 +24,13 @@
 
 const fs = require('fs');
 const path = require('path');
+const { normalizeRelative } = require('./paths');
+const { mimeForFile } = require('./media');
 
 const AUDIO_RE = /\.(mp3|m4a|wav|ogg|flac|aac|opus)$/i;
 
-const MIME = {
-  '.mp3': 'audio/mpeg',
-  '.m4a': 'audio/mp4',
-  '.aac': 'audio/aac',
-  '.wav': 'audio/wav',
-  '.ogg': 'audio/ogg',
-  '.opus': 'audio/ogg',
-  '.flac': 'audio/flac',
-};
-
-function mimeFor(file) {
-  return MIME[String(path.extname(file)).toLowerCase()] || 'application/octet-stream';
-}
+// Table MIME partagée avec le reste du serveur (`media.js`).
+const mimeFor = mimeForFile;
 
 function isDir(dir) {
   try { return fs.statSync(dir).isDirectory(); } catch (_) { return false; }
@@ -140,14 +131,11 @@ function queuedLocalPaths(limit) {
 }
 
 // Chemin relatif valide et sûr, ou null. Aucune normalisation silencieuse :
-// un chemin douteux est refusé, jamais « réparé ».
+// un chemin douteux est refusé, jamais « réparé ». Règles communes dans
+// `server/paths.js` ; ici on exige en plus une extension audio.
 function safeRelative(rel) {
-  const value = typeof rel === 'string' ? rel.trim() : '';
-  if (!value || value.length > 500) return null;
-  if (value.indexOf(String.fromCharCode(92)) !== -1 || /^[A-Za-z]:/.test(value)) return null;
-  if (value.startsWith('/') || value.split('/').some((part) => !part || part === '.' || part === '..')) return null;
-  if (/[\u0000-\u001f]/.test(value)) return null;
-  if (!AUDIO_RE.test(value)) return null;
+  const value = normalizeRelative(rel);
+  if (!value || !AUDIO_RE.test(value)) return null;
   return value;
 }
 

@@ -20,6 +20,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { normalizeRelative } = require('./paths');
 
 const MAX_ENTRIES = 5000; // garde-fou mémoire, pas une limite d'usage
 
@@ -28,15 +29,9 @@ const MAX_ENTRIES = 5000; // garde-fou mémoire, pas une limite d'usage
 const SRC_KINDS = ['yt', 'sc', 'local'];
 
 // Chemin relatif au dossier de la playlist : jamais absolu, jamais remontant.
-// Renvoie '' si le chemin est suspect, l'appelant décide alors de rejeter.
-function normalizePath(raw) {
-  const p = typeof raw === 'string' ? raw.trim() : '';
-  if (!p || p.length > 500) return '';
-  if (p.indexOf(String.fromCharCode(92)) !== -1 || /^[A-Za-z]:/.test(p)) return '';
-  if (p.startsWith('/') || p.startsWith('\\') || p.split('/').some((part) => !part || part === '.' || part === '..')) return '';
-  if (/[\u0000-\u001f]/.test(p)) return '';
-  return p;
-}
+// Règles partagées avec la bibliothèque (`server/paths.js`) ; '' = rejeté,
+// l'appelant décide alors de rejeter la ligne.
+const normalizePath = normalizeRelative;
 
 // Champs communs à `load()` et `add()`, pour qu'un fichier relu après
 // redémarrage soit identique à ce que la session courante vient d'écrire.

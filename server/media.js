@@ -26,14 +26,31 @@ function fmtBytes(n) {
   return n + ' o';
 }
 
-// Content-Type selon l'extension réelle du fichier servi.
+// Table MIME unique du serveur : extensions audio → Content-Type.
+// `.opus` désigne un fichier Ogg Opus (convention la plus courante) ; le
+// conteneur WebM est couvert par `webm`.
+const AUDIO_MIME = {
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  mp4: 'audio/mp4',
+  mp4a: 'audio/mp4',
+  aac: 'audio/aac',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  opus: 'audio/ogg',
+  flac: 'audio/flac',
+  webm: 'audio/webm',
+};
+
+// Content-Type d'un fichier du cache (défaut MP3 : c'est ce qu'on y produit).
 function mimeForExt(ext) {
-  const e = String(ext || '').toLowerCase();
-  if (e === 'mp3') return 'audio/mpeg';
-  if (e === 'm4a' || e === 'mp4' || e === 'mp4a') return 'audio/mp4';
-  if (e === 'opus' || e === 'webm') return 'audio/webm';
-  if (e === 'aac') return 'audio/aac';
-  return 'audio/mpeg';
+  return AUDIO_MIME[String(ext || '').toLowerCase()] || 'audio/mpeg';
+}
+
+// Content-Type d'un fichier servi depuis la bibliothèque : pas de défaut
+// audio, un type inconnu reste neutre.
+function mimeForFile(file) {
+  return AUDIO_MIME[extOf(file).toLowerCase()] || 'application/octet-stream';
 }
 
 function extOf(file) {
@@ -573,7 +590,7 @@ function buildLoopStamp(info) {
 }
 
 module.exports = {
-  fmtBytes, mimeForExt, extOf,
+  fmtBytes, mimeForExt, mimeForFile, AUDIO_MIME, extOf,
   runFfmpeg, embedThumbnail, cutAudioSegment,
   parseId3v2, readId3TextTags, readId3Comments, hasMetaStamp, setCommentJson,
   rewriteId3Tags, rewriteMissingId3Tags, writeAtomicMp3, writeId3Tags, writeMissingId3Tags, buildLoopStamp,
