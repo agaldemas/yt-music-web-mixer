@@ -8,8 +8,9 @@
  *
  * Persistée dans ./cache/queue.json (hors de cache/audio, donc jamais
  * élaguée par le cacheManager) : un redémarrage du serveur ne perd pas la
- * playlist. Écriture atomique (tmp + rename) et sérialisée, sinon deux POST
- * simultanés peuvent s'entrelacer et corrompre le fichier.
+ * playlist. Écriture atomique (tmp + rename), sérialisée, et GROUPÉE : une
+ * rafale de mutations n'écrit le fichier qu'une fois, 50 ms après la
+ * dernière. Deux POST simultanés ne peuvent pas s'entrelacer.
  *
  * L'index est la POSITION dans la liste, pas un identifiant stable : il
  * décale dès qu'on retire un élément, ce qui est exactement ce qu'attend une
@@ -72,12 +73,31 @@ function pickFields(row) {
   };
 }
 
+// Écritures groupées : une rafale de mutations (mesure du mix sur 100 lignes,
+// décochage en masse) ne doit pas produire 100 réécritures complètes du
+// fichier. On marque l'état sale et on écrit UNE fois la version courante
+// après un court délai. Les stores sales encore en attente sont écrits en
+// synchrone à la sortie du processus.
+const FLUSH_DELAY_MS = 50;
+const pendingStores = new Set();
+let exitHookInstalled = false;
+
+function installExitHook() {
+  if (exitHookInstalled) return;
+  exitHookInstalled = true;
+  process.on('exit', () => {
+    for (const store of pendingStores) store.flushSync();
+  });
+}
+
 function createQueueStore(options) {
   const opts = options || {};
   const file = opts.file;
   let entries = [];
   let writeChain = Promise.resolve();
   let loaded = false;
+  let dirty = false;
+  let flushTimer = null;
 
   function load() {
     if (loaded) return;
@@ -97,14 +117,21 @@ function createQueueStore(options) {
     }
   }
 
-  // Sérialisation : une écriture ne commence qu'après la précédente, et un
-  // échec disque ne laisse jamais le tmp derrière lui.
-  function persist() {
-    const snapshot = JSON.stringify({ version: 1, entries }, null, 2);
+  function snapshot() {
+    return JSON.stringify({ version: 1, entries }, null, 2);
+  }
+
+  // Le contenu est sérialisé au moment de l'écriture, pas au moment de
+  // l'appel : une rafale écrit donc le dernier état, une seule fois.
+  function flush() {
+    if (!dirty) return writeChain;
+    dirty = false;
+    pendingStores.delete(store);
+    const body = snapshot();
     writeChain = writeChain.then(async () => {
       const tmp = file + '.' + process.pid + '.tmp';
       try {
-        await fs.promises.writeFile(tmp, snapshot, 'utf8');
+        await fs.promises.writeFile(tmp, body, 'utf8');
         await fs.promises.rename(tmp, file);
       } catch (err) {
         try { await fs.promises.unlink(tmp); } catch (_) {}
@@ -112,6 +139,23 @@ function createQueueStore(options) {
       }
     });
     return writeChain;
+  }
+
+  // Écriture synchrone de dernier recours (sortie du processus).
+  function flushSync() {
+    if (!dirty) return;
+    dirty = false;
+    pendingStores.delete(store);
+    try { fs.writeFileSync(file, snapshot(), 'utf8'); } catch (_) {}
+  }
+
+  function persist() {
+    dirty = true;
+    if (flushTimer) return;
+    installExitHook();
+    pendingStores.add(store);
+    flushTimer = setTimeout(() => { flushTimer = null; void flush(); }, FLUSH_DELAY_MS);
+    if (flushTimer.unref) flushTimer.unref();
   }
 
   function list() {
@@ -259,7 +303,8 @@ function createQueueStore(options) {
     return { removed: count, count: 0 };
   }
 
-  return { list, add, removeAt, setIncluded, setIncludedMany, setCues, renameLocalPath, clear, find, path: file };
+  const store = { list, add, removeAt, setIncluded, setIncludedMany, setCues, renameLocalPath, clear, find, flush, flushSync, path: file };
+  return store;
 }
 
 module.exports = { createQueueStore, MAX_ENTRIES };

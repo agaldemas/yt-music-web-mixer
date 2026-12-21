@@ -33,6 +33,7 @@ const TESTS = [
   'test_loop_export.js',
   'test_messages.js',
   'test_queue_playlist.js',
+  'test_queue_batching.js',
   'test_queue_routes.js',
   'test_queue_rename.js',
   'test_queue_panel.js',
