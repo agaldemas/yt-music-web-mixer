@@ -69,21 +69,32 @@ voit qu'en navigateur, à la main — donc chaque refactor était un pari, et le
 
 ---
 
-## Étape 0 — Filet de tests avant tout [ ]
+## Étape 0 — Filet de tests avant tout [x]
 
 Aucune ligne de production déplacée. Sans ce filet, les étapes suivantes sont invérifiables.
 
-- [ ] `tests/test_app_boot.js` (enregistré dans `tests/run-all.js`) : jsdom, charge `index.html` puis
+- [x] `tests/test_app_boot.js` (enregistré dans `tests/run-all.js`) : jsdom, charge `index.html` puis
       chaque `<script>` de la page **dans l'ordre du document**, laisse `init()` s'exécuter, puis vérifie :
-      aucune exception, `document.querySelectorAll('.deck').length === 2`, `window.state` défini,
-      `window.updateNowPlaying` est une fonction, `window.YTMixerApp` expose les sept entrées attendues.
-- [ ] Le test couvre aussi la **présence d'un écouteur** sur les points critiques (bouton de mode,
-      crossfader, bouton playlist) : un `addEventListener` silencieusement perdu par un déplacement est
-      exactement le risque de ce chantier.
-- [ ] Le test liste les fichiers `js/*.js` et échoue s'il en existe un qui n'est ni chargé par
-      `index.html` ni par une page du dépôt : c'est le garde-fou contre le « module déplacé mais oublié
-      dans le HTML ».
-- [ ] `npm run check:syntax` et `npm test` verts.
+      aucune exception, aucune promesse rejetée non gérée, `document.querySelectorAll('.deck').length === 2`,
+      `window.state` défini, `window.updateNowPlaying` est une fonction, `window.YTMixerApp` expose les sept
+      entrées attendues, et `state.playerMode` est résolu.
+- [x] Le test vérifie la **présence d'un écouteur** sur les six points critiques : bouton de mode,
+      crossfader, bouton Paramètres, bouton micro, mute de la voie A, ouverture de la playlist. Un
+      `addEventListener` silencieusement perdu par un déplacement fait rougir le test.
+- [x] Le test liste les fichiers `js/*.js` et échoue s'il en existe un absent de `index.html` **et** de
+      `sequencer.html` : garde-fou contre le « module déplacé mais oublié dans le HTML ».
+- [x] `npm run check:syntax` **133/133** et `npm test` **54/54** verts.
+
+**Non-vacuité prouvée deux fois.**
+1. `wireModeButton();` commenté dans `init()` → `FAIL : écouteur sur le bouton de mode` (1 vérification en
+   échec). Restauré, vert.
+2. `<script src="js/config.js">` retiré d'`index.html` → `FAIL : aucun js/*.js orphelin (non chargés :
+   config.js)`, plus deux exceptions de chargement (`search.js` lit `CFG.PIPED_INSTANCES`, `app.js` lit
+   `CFG.PLAYER_MODE_DEFAULT`) et les trois vérifications d'API publique. Restauré, vert.
+
+**Ce que le test ne couvre pas, et qu'aucune étape ne doit prétendre couvrir** : le rendu réel, la lecture
+audio, les permissions de dossier et les canvas. Ceux-là restent vérifiés en navigateur, comme le veut la
+règle du projet.
 
 ---
 
