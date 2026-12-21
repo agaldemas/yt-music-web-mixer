@@ -3303,6 +3303,7 @@ soit plusieurs centaines de réécritures d'un fichier de plusieurs centaines de
 
 - [ ] **Découpage de `js/app.js`** (3 338 lignes) : extraire `state`, la persistance et le rendu d'UI des
       contrôles d'en-tête. Nécessite un filet de tests navigateur ; à faire par étapes, jamais d'un bloc.
+      Plan détaillé (mesures, 6 étapes, cible 1 100–1 300 lignes) : [`improve-app.js.md`](improve-app.js.md).
 - [ ] **`fs.statSync` / `readdirSync`** restants dans `library.js:151` (et `cache-manager.js:16`) :
       passage à `fs.promises` souhaitable, mais le cache de 30 s retire déjà le cas chaud.
 - [ ] **`youtube-meta.js` / `youtube-description.js`** : deux requêtes distinctes pour des données que

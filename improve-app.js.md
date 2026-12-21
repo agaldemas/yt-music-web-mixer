@@ -1,0 +1,228 @@
+# Réduire `js/app.js` — plan de découpage
+
+> Référence : `CLAUDE.md` (architecture, conventions), `piped-enhancement-tasks-list.md` §42 (revue
+> web/serveur dont ce chantier est le point 5, laissé ouvert).
+
+## Constat
+
+Le découpage déjà réalisé a été fait **par capacité** : un module par responsabilité technique
+(`audio-engine`, `audio-player`, `bpm-detector`, `scratch`, `mixer`, `queue-panel`, `playlist-mix`,
+`track-silence`, `id3`, `audio-info`, `i18n`…). Ce qui est resté dans `js/app.js`, c'est tout ce qui
+**relie** ces modules : le bootstrap, l'état global et le câblage des interfaces.
+
+Mesures sur `js/app.js` du 2026-12-21 :
+
+```
+3 338 lignes · 129 fonctions de premier niveau
+310 accès state.*          107 document.*        64 addEventListener
+ 53 accès CFG.*             41 localStorage        12 setTimeout/setInterval
+```
+
+Répartition par concernement (mesurée sur les bornes de fonctions) :
+
+| Lignes | Fonctions | Concernement | Plus grosses fonctions |
+|-------:|----------:|--------------|------------------------|
+| 797 | 44 | Contrôles DJ (EQ, gain, pitch, filtre, cue, loop, BPM) | `wireDeckCueLoop` 128, `wireDeckDj` 116, `wireSyncBpmButton` 113 |
+| 506 | 26 | Init et divers | `init` 106, `onSearchSelect` 94, `byId` 57 |
+| 492 | 11 | Réglages et crossfade | `initSettingsModal` 265, `initStepControls` 71, `wireSettingsModeSelect` 51 |
+| 450 | 7 | Messages DJ | `wireMessageSendButtons` 242, `initDeckMessages` 132 |
+| 435 | 14 | Mode et lecteurs | `createDeckPlayer` 136, `doSwitchMode` 114, `wireModeButton` 43 |
+| 193 | 5 | Playlist → deck | `playQueueItem` 87, `loadQueueItemOnDeck` 41, `chooseQueuePlayHandoff` 29 |
+| 192 | 12 | Voice-over | `initVoiceOver` 114 |
+| 174 | 6 | Bandeau now-playing | `updateNowPlaying` 84 |
+| 69 | 4 | Persistance | `lsGet`/`lsSet`/`lsRemove`, `persist*` |
+
+### Deux causes précises
+
+1. **Chaque fonctionnalité livrée depuis a posé sa fenêtre modale et son câblage ici.** `initSettingsModal`
+   (265 lignes) et `wireMessageSendButtons` (242 lignes) sont deux boîtes de dialogue autonomes :
+   507 lignes qui n'ont rien à faire dans un bootstrap.
+2. **Le point de partage est la fermeture sur `state`, et il est déjà public.** `window.state = state`
+   (`js/app.js:3241`) est lu par six modules : `scratch` (11×), `audio-player` (7×), `identify-song`
+   (7×), `playlist-mix` (6×), `local-save` (4×), `local-load` (2×). Extraire ne demande donc **aucune
+   architecture nouvelle** : c'est un déplacement de code, avec le même contrat que les modules existants.
+
+### Pourquoi le refactor n'a jamais été fait
+
+Rien ne teste ce fichier. Un seul test le charge (`tests/test_queue_row_play.js`, via `vm`, pour lire
+`win.state`) et aucun ne vérifie qu'un écouteur est réellement posé. Une régression de câblage ne se
+voit qu'en navigateur, à la main — donc chaque refactor était un pari, et le fichier a grossi.
+
+---
+
+## Décisions de cadrage (à ne pas rouvrir en cours de route)
+
+1. **Un fichier = une surface.** Une fenêtre modale, un panneau ou une barre de contrôles a son propre
+   module. `app.js` garde le bootstrap, `init()`, la sélection depuis la recherche et l'attache des
+   visualiseurs.
+2. **Aucune nouvelle architecture.** Pas de bundler, pas d'ESM, pas de framework (interdits par
+   `CLAUDE.md`). Chaque module est une IIFE qui lit `window.state` et les modules `window.*` existants,
+   exactement comme `queue-panel.js` ou `playlist-mix.js`.
+3. **Le contrat public ne bouge pas.** `window.state`, `window.updateNowPlaying` et les sept entrées de
+   `window.YTMixerApp` restent identiques, y compris pendant la migration.
+4. **Une étape = un commit = une passe verte.** Pas d'étape « en cours » laissée derrière soi. Si une
+   étape ne passe pas, elle est annulée, pas rafistolée.
+5. **Ordre = rapport gain/risque décroissant.** Les surfaces les moins couplées d'abord, la glue DJ en
+   dernier. Le filet de tests (étape 0) précède tout.
+
+**Cible : `app.js` ≈ 1 100–1 300 lignes**, soit environ 2 100–2 300 lignes déplacées.
+
+---
+
+## Étape 0 — Filet de tests avant tout [ ]
+
+Aucune ligne de production déplacée. Sans ce filet, les étapes suivantes sont invérifiables.
+
+- [ ] `tests/test_app_boot.js` (enregistré dans `tests/run-all.js`) : jsdom, charge `index.html` puis
+      chaque `<script>` de la page **dans l'ordre du document**, laisse `init()` s'exécuter, puis vérifie :
+      aucune exception, `document.querySelectorAll('.deck').length === 2`, `window.state` défini,
+      `window.updateNowPlaying` est une fonction, `window.YTMixerApp` expose les sept entrées attendues.
+- [ ] Le test couvre aussi la **présence d'un écouteur** sur les points critiques (bouton de mode,
+      crossfader, bouton playlist) : un `addEventListener` silencieusement perdu par un déplacement est
+      exactement le risque de ce chantier.
+- [ ] Le test liste les fichiers `js/*.js` et échoue s'il en existe un qui n'est ni chargé par
+      `index.html` ni par une page du dépôt : c'est le garde-fou contre le « module déplacé mais oublié
+      dans le HTML ».
+- [ ] `npm run check:syntax` et `npm test` verts.
+
+---
+
+## Étape 1 — `js/settings-modal.js` (~460 lignes sorties) [ ]
+
+La surface la moins couplée : aucune fonction ne touche aux decks en lecture.
+
+- [ ] Déplacer `initSettingsModal` (265), `wireSettingsModeSelect` (51), `initStepControls` (71),
+      `loadStepOptions` (16), `saveStepOptions` (9), `initAutoXf` (12), `loadAutoXf` (10), `saveAutoXf` (8).
+- [ ] Contrat du module : `window.SettingsModal = { init }`. Dépendances reçues en argument ou lues sur
+      `window` : `SEARCH.getApiKey`, `window.I18n`, `state.searches`, `window.Mixer`, `window.PlaylistMix`.
+- [ ] `app.js` : remplacer les appels par `SettingsModal.init(...)` dans `init()`.
+- [ ] `index.html` : `<script src="js/settings-modal.js">` avant `js/app.js`.
+- [ ] Tests : `tests/test_app_boot.js` toujours vert ; un test dédié n'est pas nécessaire si le boot
+      vérifie l'ouverture de la fenêtre (clic sur `#settings-btn` → `#settings-modal` visible).
+- [ ] Vérifier en navigateur : clé API YouTube enregistrée/effacée, clés AcoustID, mode de lecture,
+      palier/intervalle du crossfade, case Auto XF.
+
+---
+
+## Étape 2 — `js/message-send.js` (~442 lignes) [ ]
+
+Déjà quasi isolée : le module ne communique avec le reste que par `DeckMessages`, `QueuePanel.add` et
+`state.cue`.
+
+- [ ] Déplacer `wireMessageSendButtons` (242), `initDeckMessages` (132), `queueItemFromMessage` (24),
+      `applyMessageToDeck` (19), `queueTopToMessage` (15), `syncMessageSendButton` (10).
+- [ ] Contrat : `window.MessageSend = { init }`. `applyMessageToDeck` reste appelé depuis `app.js` (le
+      chargement d'un message sur un deck touche `pendingCue`) → l'exposer explicitement.
+- [ ] Attention : `initDeckMessages` redessine les barres de voie et lit la tête de playlist
+      (`QueuePanel.top()`). Garder ce comportement à l'identique, c'est ce que couvre
+      `tests/test_queue_panel.js` et `tests/test_messages.js`.
+- [ ] Tests : boot vert, `test_messages.js` et `test_queue_panel.js` verts.
+- [ ] Vérifier en navigateur : « + ajout » depuis A et B, vignette + curseurs de cue et de fin, envoi
+      dans la même fenêtre et dans un second onglet.
+
+---
+
+## Étape 3 — `js/deck-mode.js` (~400 lignes) [ ]
+
+Première étape qui touche l'état des decks. `createDeckPlayer` concentre 42 accès à `state` : la
+déplacer demande de garder la même signature et le même ordre d'effets.
+
+- [ ] Déplacer `createDeckPlayer` (136), `doSwitchMode` (114), `wireModeButton` (43), `teardownPlayer` (29),
+      `resetPlayerDiv` (18), `probePiped` (19), `fetchIFrameVideoInfo` (15), `updateModeButton` (11),
+      `syncSettingsModeSelect` (11), `applyModeBodyClass` (9), `showPipedFallbackAlert` (7),
+      `hidePipedFallbackAlert` (7), `loadPlayerMode` (6), `persistPlayerMode` (13).
+      (`switchResolvedMode` reste dans `app.js` : c'est le point d'entrée public de bascule.)
+- [ ] Contrat : `window.DeckMode = { init, createDeckPlayer, teardownPlayer, switchTo, updateButton }`.
+- [ ] ⚠️ `createDeckPlayer` et `teardownPlayer` doivent rester **synchrones dans leur ordre d'effets** :
+      détruire la chaîne audio (`AudioEngine.destroyDeckChain`) avant de recréer l'élément `<audio>`,
+      sinon on crée un second `MediaElementAudioSourceNode` sur le même élément (interdit par `CLAUDE.md`).
+- [ ] Vérifier en navigateur : bascule DJ ↔ YouTube ↔ SoundCloud avec un morceau chargé sur chaque voie
+      (position et état de lecture restaurés), alerte de repli Piped, bouton désactivé quand Piped est
+      injoignable.
+
+---
+
+## Étape 4 — `js/deck-dj-controls.js` (~780 lignes) [ ]
+
+Le plus gros gain, la plus forte glue. À traiter seulement quand les étapes 1 à 3 ont montré que le
+filet détecte réellement une régression.
+
+- [ ] Déplacer `wireDeckDj` (116), `wireDeckCueLoop` (128), `wireSyncBpmButton` (113),
+      `startBpmDisplayLoop` (47), `setBeatLoop` (32), `updateCueLoopUI` (26), `startLoopWatch` (23),
+      `stopLoopWatch` (14), `applyEq` (16), `applyGain` (18), `applyPitch` (23), `applyDjFilter` (17),
+      `loadEqValue`/`persistEq`, `loadGainValue`/`persistGain`, `loadPitchValue`/`persistPitch`,
+      `loadDjFilterValue`/`persistDjFilter`, `loadCuePoint`/`persistCuePoint`,
+      `loadLoopMarker`/`persistLoopMarker`, `restoreDeckDj`, `restoreAudioSettings`.
+- [ ] Contrat : `window.DeckDj = { init, applyPitch }` — `applyPitch` est déjà dans `window.YTMixerApp`,
+      ne pas la dupliquer.
+- [ ] ⚠️ `startLoopWatch` / `startBpmDisplayLoop` utilisent une seule `requestAnimationFrame` pour les
+      deux voies, avec des handles dans `state` (`bpmRafId`, `loopRafId`). Conserver ce partage : deux
+      boucles concurrentes par voie coûteraient le double et casseraient l'arrêt sur bascule de mode.
+- [ ] ⚠️ Les valeurs restaurées au boot doivent continuer de passer par `lsGet` (déjà centralisé) et
+      `restoreDeckDj` doit rester appelée au `onReady` du lecteur, pas seulement à l'init.
+- [ ] Vérifier en navigateur : EQ/mute/gain/pitch/filtre sur A et B, persistance après rechargement,
+      cue/IN/OUT/loop N beats, bouton ↺, badge BPM (rouge → orange → vert).
+
+---
+
+## Étape 5 — `js/deck-playback.js` (~210 lignes) [ ]
+
+- [ ] Déplacer `playQueueItem` (87), `loadQueueItemOnDeck` (41), `chooseQueuePlayHandoff` (29),
+      `fadeCrossfaderToDeck` (27), `cueTrackOnDeck` (26), `loadLocalFileOnDeck`, `loadLocalUrlOnDeck`,
+      `loadQueuedLocalFileOnDeck`.
+- [ ] Contrat : `window.DeckPlayback = {...}`, et `window.YTMixerApp` doit continuer d'exposer
+      `loadLocalFile`, `loadLocalUrl`, `loadQueuedLocalFile`, `playQueueItem`, `cueTrack` — c'est le
+      contrat consommé par `playlist-mix.js` et `queue-panel.js`. `app.js` réexporte, il ne réimplémente
+      pas.
+- [ ] ⚠️ `tests/test_queue_row_play.js` charge `js/app.js` seul dans un `vm` et attend `handoff`/`adopt`/
+      `release` : il devra charger `js/deck-playback.js` dans le **même sandbox**, sinon il casse. C'est
+      le seul test existant qui dépend de la forme interne d'`app.js` — le mettre à jour dans le même
+      commit que l'étape.
+- [ ] Vérifier en navigateur : ▶ d'une ligne de playlist (fondu vers la voie libre, mix maintenu),
+      chargement d'un MP3 local, mix ▶/■ toujours fonctionnel.
+
+---
+
+## Étape 6 — Extractions optionnelles (~366 lignes) [ ]
+
+À ne faire que si `app.js` reste au-dessus de ~1 300 lignes après l'étape 5.
+
+- [ ] `js/voiceover-ui.js` : `initVoiceOver` (114), `load/saveVoiceOverEnabled`, `load/saveVoiceOverBalance`,
+      `loadVoiceOverEffect`/`persistVoiceOverEffect`, pitch et distorsion (~192 lignes au total).
+- [ ] `js/now-playing-ui.js` : `updateNowPlaying` (84), `updateMuteButtonUI`, `showCueReadyBanner`,
+      `clearDeckError`/`showDeckError` (~174 lignes). ⚠️ `window.updateNowPlaying` doit rester exposé :
+      `search.js` et `deck-controls.js` l'appellent.
+
+---
+
+## Règles pour arrêter la repousse
+
+- [ ] Une fenêtre modale ou un panneau = **son** fichier. `app.js` ne contient plus aucun
+      `wire*`/`init*` de plus de ~40 lignes.
+- [ ] `app.js` ne fait que : créer les joueurs, appeler les `init()` des modules, router la sélection
+      depuis la recherche, attacher les visualiseurs.
+- [ ] Tout nouveau `document.getElementById` dans `app.js` passe par `byId()` (déjà en place) ; tout
+      nouveau réglage persistant passe par `lsGet`/`lsSet`/`lsRemove`.
+- [ ] Le test de boot de l'étape 0 reste le garde-fou : un module oublié dans `index.html` fait échouer
+      `npm test`, pas la démo.
+
+---
+
+## Validation par étape
+
+Chaque étape se termine par, dans cet ordre :
+
+- [ ] `npm run check:syntax` (le fichier compte passe de 132 à 133, 134…).
+- [ ] `npm test` (le total passe de 53 à 54 avec `test_app_boot.js`).
+- [ ] `npm run i18n:check` si des libellés ont bougé (aucune étape ne devrait en ajouter).
+- [ ] Passe navigateur ciblée sur la surface déplacée (points listés dans chaque étape), sur un serveur
+      de test démarré pour l'occasion et arrêté par PID.
+- [ ] Un commit par étape, message `refactor(app): …` avec le delta de lignes.
+
+## Hors périmètre
+
+- Passer les modules en ES modules ou introduire un bundler (interdit par `CLAUDE.md`).
+- Découper `js/audio-player.js` (996 lignes) ou `js/queue-panel.js` (1 715 lignes) : autre chantier,
+  autre risque, à traiter seulement si ces fichiers deviennent le nouveau point de douleur.
+- Réécrire le modèle d'état. `window.state` reste tel quel : le rendre réactif n'est pas nécessaire pour
+  ce découpage et multiplierait les risques.
