@@ -25,6 +25,27 @@
   const BPMDetector = window.BPMDetector;
   const Scratch = window.Scratch;
 
+  // ===== Helpers persistance / DOM (KISS, sans framework) =====
+  // localStorage : les 57 accès du fichier suivent le même motif try/catch.
+  function lsGet(key, fallback) {
+    try { var v = localStorage.getItem(key); return v === null ? fallback : v; } catch (e) { return fallback; }
+  }
+  function lsSet(key, value) {
+    try { localStorage.setItem(key, String(value)); } catch (e) { /* ignore */ }
+  }
+  function lsRemove(key) {
+    try { localStorage.removeItem(key); } catch (e) { /* ignore */ }
+  }
+  // getElementById mémorisé : les boutons d'en-tête ne sont jamais recréés,
+  // inutile de refaire le querySelector à chaque refresh UI.
+  const elCache = new Map();
+  function byId(id) {
+    if (elCache.has(id)) return elCache.get(id);
+    const el = document.getElementById(id);
+    if (el) elCache.set(id, el); // ne pas mémoriser un null (DOM pas encore prêt)
+    return el;
+  }
+
   // État global
   const state = {
     players: { A: null, B: null },       // wrappers lecteur (Piped ou IFrame)
@@ -546,42 +567,36 @@
   // Sauvegarde le dernier videoId chargé pour une voie
   function persistVideoId(deck, videoId) {
     const key = (deck === 'A') ? CFG.STORAGE_KEYS.LAST_VIDEO_A : CFG.STORAGE_KEYS.LAST_VIDEO_B;
-    try {
-      if (videoId) localStorage.setItem(key, videoId);
-      else localStorage.removeItem(key);
-    } catch (e) { /* ignore */ }
+    if (videoId) lsSet(key, videoId);
+    else lsRemove(key);
   }
 
   // Lit le dernier videoId persisté pour une voie (ou '' si absent)
   function getPersistedVideoId(deck) {
     const key = (deck === 'A') ? CFG.STORAGE_KEYS.LAST_VIDEO_A : CFG.STORAGE_KEYS.LAST_VIDEO_B;
-    try {
-      var stored = localStorage.getItem(key) || '';
-      // Nettoie les anciennes valeurs issues du parsing permissif des requêtes
-      // (ex. « africando » enregistré comme videoId).
-      var validId = SEARCH && typeof SEARCH.extractVideoId === 'function'
-        ? SEARCH.extractVideoId(stored)
-        : null;
-      // Défense supplémentaire contre les anciennes valeurs corrompues
-      // (ex. la requête "groundation" enregistrée comme videoId).
-      if (validId && /^[a-z]+$/.test(validId)) validId = null;
-      if (validId) return validId;
-      if (stored) localStorage.removeItem(key);
-    } catch (e) { /* ignore */ }
+    var stored = lsGet(key, '');
+    // Nettoie les anciennes valeurs issues du parsing permissif des requêtes
+    // (ex. « africando » enregistré comme videoId).
+    var validId = SEARCH && typeof SEARCH.extractVideoId === 'function'
+      ? SEARCH.extractVideoId(stored)
+      : null;
+    // Défense supplémentaire contre les anciennes valeurs corrompues
+    // (ex. la requête "groundation" enregistrée comme videoId).
+    if (validId && /^[a-z]+$/.test(validId)) validId = null;
+    if (validId) return validId;
+    if (stored) lsRemove(key);
     return '';
   }
 
   // Mode de lecture persisté ('auto' | 'piped' | 'iframe'), défaut CFG.PLAYER_MODE_DEFAULT
   function loadPlayerMode() {
-    try {
-      var m = localStorage.getItem(CFG.STORAGE_KEYS.PLAYER_MODE);
-      if (m === 'auto' || Object.hasOwn(modeLabels, m)) return m;
-    } catch (e) { /* ignore */ }
+    var m = lsGet(CFG.STORAGE_KEYS.PLAYER_MODE, null);
+    if (m === 'auto' || Object.hasOwn(modeLabels, m)) return m;
     return CFG.PLAYER_MODE_DEFAULT || 'auto';
   }
 
   function persistPlayerMode(mode) {
-    try { localStorage.setItem(CFG.STORAGE_KEYS.PLAYER_MODE, mode); } catch (e) { /* ignore */ }
+    lsSet(CFG.STORAGE_KEYS.PLAYER_MODE, mode);
   }
 
   // ===== Mode de lecture (dual mode) =====
@@ -622,7 +637,7 @@
   // Désactivé quand on est en IFrame ET que Piped est injoignable (bascule
   // impossible vers Piped). En Piped, on peut toujours revenir en IFrame.
   function updateModeButton() {
-    var btn = document.getElementById('player-mode-btn');
+    var btn = byId('player-mode-btn');
     if (!btn) return;
     btn.textContent = modeLabels[state.resolvedMode] + ' ▾';
     document.querySelectorAll('#player-mode-menu [data-mode]').forEach(function (item) {
@@ -633,7 +648,7 @@
 
   // Synchronise le <select> de la modal Paramètres avec l'état courant.
   function syncSettingsModeSelect() {
-    var sel = document.getElementById('player-mode-select');
+    var sel = byId('player-mode-select');
     if (sel) {
       const soundcloud = sel.querySelector('option[value="soundcloud"]');
       if (soundcloud) soundcloud.hidden = soundcloud.disabled = !state.soundCloudAvailable;
@@ -646,12 +661,12 @@
   function showPipedFallbackAlert() {
     // Ne s'affiche qu'en mode Piped (sinon on est déjà en IFrame).
     if (state.resolvedMode !== 'piped') return;
-    var el = document.getElementById('piped-fallback-alert');
+    var el = byId('piped-fallback-alert');
     if (el) el.hidden = false;
   }
 
   function hidePipedFallbackAlert() {
-    var el = document.getElementById('piped-fallback-alert');
+    var el = byId('piped-fallback-alert');
     if (el) el.hidden = true;
   }
 
@@ -1279,35 +1294,27 @@
 
   // Lit la valeur persistée d'une bande d'EQ (number, défaut 0).
   function loadEqValue(deck, band) {
-    try {
-      var v = localStorage.getItem(eqStorageKey(deck, band));
-      if (v !== null) return parseFloat(v) || 0;
-    } catch (e) { /* ignore */ }
+    var v = lsGet(eqStorageKey(deck, band), null);
+    if (v !== null) return parseFloat(v) || 0;
     return 0;
   }
 
   function loadDjFilterValue(deck) {
-    try {
-      var v = localStorage.getItem(djFilterStorageKey(deck));
-      if (v !== null) return (parseFloat(v) || 0) / 100; // stocké en -100..+100
-    } catch (e) { /* ignore */ }
+    var v = lsGet(djFilterStorageKey(deck), null);
+    if (v !== null) return (parseFloat(v) || 0) / 100; // stocké en -100..+100
     return 0;
   }
 
   function loadPitchValue(deck) {
-    try {
-      var v = localStorage.getItem(pitchStorageKey(deck));
-      if (v !== null) return parseFloat(v) || 0;
-    } catch (e) { /* ignore */ }
+    var v = lsGet(pitchStorageKey(deck), null);
+    if (v !== null) return parseFloat(v) || 0;
     return 0;
   }
 
   // Lit le gain de voie persisté (dB, défaut 0 = neutre).
   function loadGainValue(deck) {
-    try {
-      var v = localStorage.getItem(gainStorageKey(deck));
-      if (v !== null) return Math.max(-gainRangeDb(), Math.min(gainRangeDb(), parseFloat(v) || 0));
-    } catch (e) { /* ignore */ }
+    var v = lsGet(gainStorageKey(deck), null);
+    if (v !== null) return Math.max(-gainRangeDb(), Math.min(gainRangeDb(), parseFloat(v) || 0));
     return CFG.GAIN_DEFAULT_DB || 0;
   }
 
@@ -1394,19 +1401,19 @@
   }
 
   function persistEq(deck, band, value) {
-    try { localStorage.setItem(eqStorageKey(deck, band), String(value)); } catch (e) { /* ignore */ }
+    lsSet(eqStorageKey(deck, band), value);
   }
 
   function persistDjFilter(deck, position) {
-    try { localStorage.setItem(djFilterStorageKey(deck), String(Math.round(position * 100))); } catch (e) { /* ignore */ }
+    lsSet(djFilterStorageKey(deck), Math.round(position * 100));
   }
 
   function persistPitch(deck, value) {
-    try { localStorage.setItem(pitchStorageKey(deck), String(value)); } catch (e) { /* ignore */ }
+    lsSet(pitchStorageKey(deck), value);
   }
 
   function persistGain(deck, value) {
-    try { localStorage.setItem(gainStorageKey(deck), String(value)); } catch (e) { /* ignore */ }
+    lsSet(gainStorageKey(deck), value);
   }
 
   function wireDeckDj(deck) {
@@ -1559,35 +1566,27 @@
   function loopOutStorageKey(deck) { return CFG.STORAGE_KEYS['LOOP_OUT_' + deck]; }
 
   function loadCuePoint(deck) {
-    try {
-      var v = localStorage.getItem(cueStorageKey(deck));
-      if (v !== null) { var f = parseFloat(v); if (isFinite(f) && f >= 0) return f; }
-    } catch (e) { /* ignore */ }
+    var v = lsGet(cueStorageKey(deck), null);
+    if (v !== null) { var f = parseFloat(v); if (isFinite(f) && f >= 0) return f; }
     return null;
   }
 
   function loadLoopMarker(deck, which) {
     var key = (which === 'in') ? loopInStorageKey(deck) : loopOutStorageKey(deck);
-    try {
-      var v = localStorage.getItem(key);
-      if (v !== null) { var f = parseFloat(v); if (isFinite(f) && f >= 0) return f; }
-    } catch (e) { /* ignore */ }
+    var v = lsGet(key, null);
+    if (v !== null) { var f = parseFloat(v); if (isFinite(f) && f >= 0) return f; }
     return null;
   }
 
   function persistCuePoint(deck, sec) {
-    try {
-      if (sec == null) localStorage.removeItem(cueStorageKey(deck));
-      else localStorage.setItem(cueStorageKey(deck), String(sec));
-    } catch (e) { /* ignore */ }
+    if (sec == null) lsRemove(cueStorageKey(deck));
+    else lsSet(cueStorageKey(deck), sec);
   }
 
   function persistLoopMarker(deck, which, sec) {
     var key = (which === 'in') ? loopInStorageKey(deck) : loopOutStorageKey(deck);
-    try {
-      if (sec == null) localStorage.removeItem(key);
-      else localStorage.setItem(key, String(sec));
-    } catch (e) { /* ignore */ }
+    if (sec == null) lsRemove(key);
+    else lsSet(key, sec);
   }
 
   // Met à jour l'aspect visuel des boutons cue/loop selon l'état.
