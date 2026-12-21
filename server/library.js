@@ -50,7 +50,16 @@ function readDirNames(dir) {
 }
 
 // Points de montage des supports amovibles, sans nom de volume particulier.
+// Mémorisé 30 s : detectRoot()/rootForPaths() le recalculent à chaque requête,
+// et les scans disque sont le coût dominant du chemin.
+let mountRootsCache = { at: 0, roots: null };
 function mountRoots() {
+  if (mountRootsCache.roots && Date.now() - mountRootsCache.at < 30000) return mountRootsCache.roots;
+  const roots = computeMountRoots();
+  mountRootsCache = { at: Date.now(), roots };
+  return roots;
+}
+function computeMountRoots() {
   const bases = ['/Volumes', '/media', '/run/media', '/mnt'];
   const out = [];
   const push = (dir) => { if (dir && !out.includes(dir) && isDir(dir)) out.push(dir); };
