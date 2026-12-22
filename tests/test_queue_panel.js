@@ -920,11 +920,31 @@ async function waitFor(predicate, label) {
   ok(visible().length === 3 && searchInput.value === '' && searchClear.hidden === true,
     '✕ efface la requête et masque le bouton');
 
+  // Le filtre survit à la fermeture de la fenêtre : il revient à la réouverture.
   sWin.QueuePanel.setQuery('beta');
+  ok(sWin.localStorage.getItem('ytwm.queueQuery.v1') === 'beta', 'le filtre en cours est mémorisé');
   sWin.QueuePanel.close();
   sWin.QueuePanel.open();
   await waitFor(() => sRows().length === 3, 'réouverture');
-  ok(searchInput.value === '' && visible().length === 3, 'réouverture repart sans filtre');
+  ok(searchInput.value === 'beta' && visible().length === 1 && visible()[0].querySelector('.queue-title').textContent === 'Beta',
+    'réouverture : le filtre et la liste filtrée reviennent');
+  ok(sWin.document.getElementById('queue-search-clear').hidden === false, '✕ reste visible avec le filtre rétabli');
+
+  // Effacer la requête est la seule façon de l'oublier.
+  sWin.QueuePanel.setQuery('');
+  ok(sWin.localStorage.getItem('ytwm.queueQuery.v1') === null, 'un champ vidé supprime la mémoire du filtre');
+  sWin.QueuePanel.setQuery('salif');
+  sWin.QueuePanel.close();
+  sWin.QueuePanel.setQuery('');
+  sWin.QueuePanel.open();
+  await waitFor(() => sRows().length === 3, 'réouverture sans filtre');
+  ok(searchInput.value === '' && visible().length === 3, 'sans mémoire : réouverture sur la liste complète');
+
+  // Rechargement de la page : init() relit la valeur mémorisée avant tout rendu.
+  sWin.localStorage.setItem('ytwm.queueQuery.v1', 'wend');
+  sWin.QueuePanel.init();
+  ok(searchInput.value === 'wend', 'init() restaure le filtre mémorisé dans le champ');
+  ok(sWin.localStorage.getItem('ytwm.queueQuery.v1') === 'wend', 'le filtre mémorisé survit à une réinitialisation');
   sWin.QueuePanel.close();
   await tick();
   await tick();

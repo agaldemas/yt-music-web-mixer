@@ -13,6 +13,10 @@
 
   var POLL_MS = 3000;
   var MOBILE_QUEUE_STORAGE_KEY = 'ytwm.mobileQueue.v1';
+  // Le filtre de recherche survit à la fermeture de la popup : il est relu à
+  // l'initialisation puis à chaque ouverture, et n'est jamais remis à zéro
+  // sans que l'utilisateur efface lui-même le champ (✕ ou Échap).
+  var QUERY_STORAGE_KEY = 'ytwm.queueQuery.v1';
   var state = {
     items: [],
     count: 0,
@@ -157,10 +161,28 @@
     return shown;
   }
 
-  function setQuery(value) {
+  // Filtre mémorisé : une chaîne vide est une absence de filtre, pas une valeur
+  // à conserver — la clé est donc supprimée plutôt que stockée vide.
+  function readStoredQuery() {
+    try {
+      var raw = window.localStorage.getItem(QUERY_STORAGE_KEY);
+      return raw === null ? '' : String(raw);
+    } catch (_) { return ''; }
+  }
+
+  function storeQuery(value) {
+    try {
+      if (value) window.localStorage.setItem(QUERY_STORAGE_KEY, value);
+      else window.localStorage.removeItem(QUERY_STORAGE_KEY);
+    } catch (_) { /* stockage refusé ou plein : le filtre reste en mémoire */ }
+  }
+
+  // `persist: false` réapplique un filtre déjà mémorisé sans le réécrire.
+  function setQuery(value, options) {
     var next = String(value === undefined || value === null ? '' : value);
     state.query = next;
     if (els.search && els.search.value !== next) els.search.value = next;
+    if (!options || options.persist !== false) storeQuery(next);
     return applyFilter();
   }
 
@@ -1518,7 +1540,8 @@
     if (!els.root) return;
     state.open = true;
     els.root.hidden = false;
-    setQuery('');
+    // Le filtre de la dernière visite est réappliqué tel quel.
+    setQuery(state.query, { persist: false });
     render();
     refresh();
     startTimer();
@@ -1556,6 +1579,13 @@
     els.searchCount = document.getElementById('queue-search-count');
     els.includeVisible = document.getElementById('queue-include-visible');
     els.next = document.getElementById('queue-next');
+    // Filtre de recherche restauré dès l'initialisation : la popup rouverte
+    // montre la liste filtrée de la fois précédente.
+    var storedQuery = readStoredQuery();
+    if (storedQuery) {
+      state.query = storedQuery;
+      if (els.search) els.search.value = storedQuery;
+    }
     els.infoModal = document.getElementById('queue-info-modal');
     els.infoList = document.getElementById('queue-info-list');
     els.infoSubtitle = document.getElementById('queue-info-subtitle');
