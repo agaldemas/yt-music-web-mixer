@@ -168,6 +168,19 @@ function hasListener(win, selector, type) {
   ok(hasListener(win, '.deck-mute-btn[data-deck="A"]', 'click'), 'écouteur sur le mute de la voie A');
   ok(hasListener(win, '#queue-open-btn', 'click'), 'écouteur sur l\'ouverture de la playlist');
 
+  // --- Surfaces déjà extraites (étape 1 de improve-app.js.md) --------------
+  // La fenêtre Paramètres doit s'ouvrir réellement, pas seulement écouter.
+  const settingsModal = win.document.getElementById('settings-modal');
+  win.document.getElementById('settings-btn').click();
+  await new Promise((r) => setTimeout(r, 20));
+  ok(!!settingsModal && settingsModal.hidden === false, 'la fenêtre Paramètres s\'ouvre au clic');
+
+  // Réglages de crossfade : valeurs initiales poussées dans les contrôles.
+  const stepPercent = win.document.getElementById('xf-step-percent');
+  ok(!!stepPercent && stepPercent.value !== '' && hasListener(win, '#xf-step-percent', 'input'),
+    'réglages du crossfade câblés (palier)');
+  ok(hasListener(win, '#auto-xf', 'change'), 'case Auto XF câblée');
+
   process.removeListener('unhandledRejection', onRejection);
   dom.window.close();
 

@@ -98,20 +98,43 @@ règle du projet.
 
 ---
 
-## Étape 1 — `js/settings-modal.js` (~460 lignes sorties) [ ]
+## Étape 1 — `js/settings-modal.js` (~460 lignes sorties) [x]
 
 La surface la moins couplée : aucune fonction ne touche aux decks en lecture.
 
-- [ ] Déplacer `initSettingsModal` (265), `wireSettingsModeSelect` (51), `initStepControls` (71),
-      `loadStepOptions` (16), `saveStepOptions` (9), `initAutoXf` (12), `loadAutoXf` (10), `saveAutoXf` (8).
-- [ ] Contrat du module : `window.SettingsModal = { init }`. Dépendances reçues en argument ou lues sur
-      `window` : `SEARCH.getApiKey`, `window.I18n`, `state.searches`, `window.Mixer`, `window.PlaylistMix`.
-- [ ] `app.js` : remplacer les appels par `SettingsModal.init(...)` dans `init()`.
-- [ ] `index.html` : `<script src="js/settings-modal.js">` avant `js/app.js`.
-- [ ] Tests : `tests/test_app_boot.js` toujours vert ; un test dédié n'est pas nécessaire si le boot
-      vérifie l'ouverture de la fenêtre (clic sur `#settings-btn` → `#settings-modal` visible).
-- [ ] Vérifier en navigateur : clé API YouTube enregistrée/effacée, clés AcoustID, mode de lecture,
-      palier/intervalle du crossfade, case Auto XF.
+- [x] Déplacer `initSettingsModal` (265), `initStepControls` (71), `initPlaylistMixFade` (11),
+      `loadStepOptions` (15), `saveStepOptions` (8), `initAutoXf` (11), `loadAutoXf` (9), `saveAutoXf` (7).
+      **402 lignes supprimées d'`app.js`** (3 338 → 2 936 au moment du commit).
+- [x] `wireSettingsModeSelect` **n'a pas été déplacé** : il dépend de `probePiped`, `updateModeButton`,
+      `switchResolvedMode` et `syncSettingsModeSelect`, qui partent à l'étape 3. Il reste dans `app.js`
+      avec le mode de lecture — c'est un ajustement du plan initial, pas un oubli.
+- [x] Contrat du module : `window.SettingsModal = { init }`, où `init(deps)` reçoit
+      `{ syncModeSelect }`. Le `<select>` de mode de lecture reste dans `app.js` (il appartient au mode) ;
+      la fenêtre l'appelle à l'ouverture via ce callback.
+- [x] `init()` du module enchaîne lui-même les quatre câblages dans l'ordre d'origine :
+      fenêtre → palier/intervalle → Auto XF → durée du fondu du mix.
+- [x] `index.html` : `<script src="js/settings-modal.js">` juste après `i18n.js`.
+- [x] `CLAUDE.md` : ligne ajoutée à l'arborescence `js/`.
+- [x] Tests : `tests/test_app_boot.js` étendu — la fenêtre doit **s'ouvrir** au clic sur `#settings-btn`
+      (pas seulement avoir un écouteur), le slider de palier doit porté une valeur et son `input` être
+      câblé, la case Auto XF doit avoir son `change`. Trois assertions de plus, toutes vertes.
+- [x] `npm run check:syntax` **134/134**, `npm test` **54/54**, `npm run i18n:check` OK.
+- [x] Vérifié en navigateur (serveur 5410, arrêté ensuite) : `window.SettingsModal` est un objet, la
+      fenêtre s'ouvre, deux onglets présents, palier 100 / intervalle 0 / Auto XF décochée / fondu 4 s
+      au boot. Interaction réelle : palier → 42 (champ numérique synchronisé, `crossfadeStepPercent`
+      écrit), intervalle → 250 (`crossfadeStepIntervalMs`), Auto XF → `autoXf=1`, onglet Serveur →
+      `cfg-max-duration` = 14400 et `cfg-ytdlp-timeout` = 600000 lus depuis `GET /api/config`. Réglages
+      de test supprimés après la passe.
+
+**Piège découvert, à retenir pour les étapes 2 à 5.** Deux tests chargent `js/app.js` dans un sandbox
+en n'important que la liste de modules dont ils ont besoin (`tests/test_soundcloud_modes.js`,
+`tests/test_now_playing.js`). Dès qu'`init()` appelle un nouveau module, ces tests lèvent
+`Cannot read properties of undefined` et **cassent en dehors du test de boot**. Il faut donc ajouter le
+nouveau fichier à leur liste `for (const name of [...])`, avant `'app'`. C'est ce qui a produit les deux
+échecs de la première passe (52/54), corrigés dans le même commit.
+
+**Non-vacuité.** `initStepControls();` commenté dans `initAll` → `FAIL : réglages du crossfade câblés
+(palier)`. Restauré, vert.
 
 ---
 

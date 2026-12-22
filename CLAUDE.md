@@ -58,6 +58,7 @@ yt-music-web-mixer/
 ├── server/server.js             # Express backend: static files + yt-dlp extraction + audio relay
 └── js/
     ├── app.js                   # Bootstrap, mode detection, global state, persistence
+    ├── settings-modal.js        # Settings modal: API keys, server limits, crossfade step, auto-XF
     ├── config.js                # Constants, API endpoints, Piped instances, audio defaults
     ├── youtube.js               # YouTube IFrame API wrapper (fallback mode)
     ├── audio-player.js          # HTML5 <audio> player + Web Audio integration (DSP mode)
