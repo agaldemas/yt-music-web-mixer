@@ -276,27 +276,55 @@ suite en parallèle d'une vérification navigateur sur cette machine.
 
 ---
 
-## Étape 5 — `js/deck-playback.js` (~210 lignes) [ ]
+## Étape 5 — `js/deck-playback.js` (~210 lignes) [x]
 
-- [ ] Déplacer `playQueueItem` (87), `loadQueueItemOnDeck` (41), `chooseQueuePlayHandoff` (29),
-      `fadeCrossfaderToDeck` (27), `cueTrackOnDeck` (26), `loadLocalFileOnDeck`, `loadLocalUrlOnDeck`,
-      `loadQueuedLocalFileOnDeck`.
-- [ ] Contrat : `window.DeckPlayback = {...}`, et `window.YTMixerApp` doit continuer d'exposer
-      `loadLocalFile`, `loadLocalUrl`, `loadQueuedLocalFile`, `playQueueItem`, `cueTrack` — c'est le
-      contrat consommé par `playlist-mix.js` et `queue-panel.js`. `app.js` réexporte, il ne réimplémente
-      pas.
-- [ ] ⚠️ `tests/test_queue_row_play.js` charge `js/app.js` seul dans un `vm` et attend `handoff`/`adopt`/
-      `release` : il devra charger `js/deck-playback.js` dans le **même sandbox**, sinon il casse. C'est
-      le seul test existant qui dépend de la forme interne d'`app.js` — le mettre à jour dans le même
-      commit que l'étape.
-- [ ] Vérifier en navigateur : ▶ d'une ligne de playlist (fondu vers la voie libre, mix maintenu),
-      chargement d'un MP3 local, mix ▶/■ toujours fonctionnel.
+- [x] Déplacer `playQueueItem` (81), `loadQueueItemOnDeck` (40), `chooseQueuePlayHandoff` (28),
+      `fadeCrossfaderToDeck` (26), `cueTrackOnDeck` (9), `loadLocalFileOnDeck` (21), `loadLocalUrlOnDeck` (18),
+      `loadQueuedLocalFileOnDeck` (19), `otherDeck` (1) et la variable `manualQueuePlayGeneration`.
+      **180 lignes sorties** : `app.js` 1 201 → 951.
+- [x] Contrat : `window.DeckPlayback = { init, playQueueItem, loadQueueItemOnDeck, cueTrack, loadLocalFile,
+      loadLocalUrl, loadQueuedLocalFile }`. `window.YTMixerApp` **réexporte** ces six entrées vers les
+      fonctions du module (avec la bonne arité) — `playlist-mix.js` et `queue-panel.js` ne changent pas.
+- [x] Dépendances injectées : 3 (`showDeckError`, `startStopAtWatch`, `updateNowPlaying`). Globals relus
+      par `bind()` : `YT_CONFIG`, `STATE`, `Mixer`, `AudioEngine`, `DeckTransport`, `BPMDetector`.
+- [x] ⚠️ `loadQueueItemOnDeck` continue de passer par `window.YTMixerApp.loadQueuedLocalFile` /
+      `loadLocalUrl` et **non** par ses propres fonctions : c'est le point d'indirection où
+      `tests/test_queue_row_play.js` branche ses espions. Documenté en tête du module pour éviter qu'une
+      « simplification » future ne le casse.
+- [x] Piège corrigé pendant l'extraction : la variable de génération a été renommée `playGeneration`
+      (le `var generation = ++…` local de `playQueueItem` l'éclipsait et donnait `NaN`, donc un fondu
+      jamais rendu). Détecté par `test_queue_row_play.js`, pas par la syntaxe.
+- [x] `index.html` : `<script src="js/deck-playback.js">` après `deck-dj-controls.js`.
+- [x] `tests/test_queue_row_play.js` : charge `js/deck-playback.js` puis `js/app.js` dans le **même**
+      sandbox `vm`, appelle `DeckPlayback.init({...})` à la main (le boot ne tourne pas dans ce test) et
+      ajoute une assertion : un chargement manuel raté **signale l'erreur sur la voie** via le
+      `showDeckError` injecté.
+- [x] `tests/test_soundcloud_modes.js` et `tests/test_now_playing.js` : module ajouté à leur liste.
+- [x] `tests/test_app_boot.js` : `window.DeckPlayback` exposé, `YTMixerApp` réexporte `playQueueItem`,
+      `loadLocalUrl` et `cueTrack`.
+- [x] `npm run check:syntax` **138/138**, `npm test` **54/54**, `npm run i18n:check` OK.
+- [x] Vérifié en navigateur (serveur 5410, arrêté ensuite) : `DeckPlayback` expose ses 7 entrées,
+      `YTMixerApp` ses 7 également. Playlist réelle de **1 308 lignes** ouverte, ▶ de la première ligne
+      intercepté → `DeckPlayback.playQueueItem` reçoit exactement
+      `{id: '…(256k).mp3', src: 'local', cueAt: 0}`, `0` erreur console. **Non reproduit** :
+      la lecture réelle du MP3 local — le profil navigateur n'a pas de dossier associé
+      (`FolderLibrary.hasFolder() === false`) et je n'ai pas ouvert de sélecteur de dossier pendant le
+      test. Ce chemin reste couvert par les assertions de `test_queue_row_play.js` (voie libre, fondu,
+      bascule de moteur, repli bibliothèque serveur, échec → `release()` du mix).
+
+**Non-vacuité.** Deux sabotages distincts :
+- `playQueueItem` neutralisé dans le module (`if (true) return Promise.resolve(false);`) →
+  `test_queue_row_play.js` échoue sur la première assertion (aucun chargement, aucun fondu) ;
+- `playQueueItem` retiré de `window.YTMixerApp` → `FAIL : window.YTMixerApp complet (manquants :
+  playQueueItem)` + `FAIL : YTMixerApp réexporte le module de lecture`.
+Restaurés, verts.
 
 ---
 
-## Étape 6 — Extractions optionnelles (~366 lignes) [ ]
+## Étape 6 — Extractions optionnelles (~366 lignes) [non déclenchée]
 
-À ne faire que si `app.js` reste au-dessus de ~1 300 lignes après l'étape 5.
+`app.js` est à **951 lignes** après l'étape 5 : la condition ci-dessous (> ~1 300) n'est pas remplie, ces
+extractions ne sont pas nécessaires. Le découpage demandé s'arrête à l'étape 5.
 
 - [ ] `js/voiceover-ui.js` : `initVoiceOver` (114), `load/saveVoiceOverEnabled`, `load/saveVoiceOverBalance`,
       `loadVoiceOverEffect`/`persistVoiceOverEffect`, pitch et distorsion (~192 lignes au total).

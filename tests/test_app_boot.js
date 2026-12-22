@@ -210,6 +210,14 @@ function hasListener(win, selector, type) {
   ok(win.document.querySelectorAll('.dj-bpm .dj-reset').length === 2,
     'deux boutons « ↺ » de recalcul BPM créés');
 
+  // --- Étape 5 : lecture (ligne de playlist, fichiers locaux, cue) ----------
+  ok(typeof win.DeckPlayback === 'object'
+    && typeof win.DeckPlayback.playQueueItem === 'function'
+    && typeof win.DeckPlayback.loadQueuedLocalFile === 'function', 'window.DeckPlayback exposé');
+  ok(typeof win.YTMixerApp.playQueueItem === 'function'
+    && typeof win.YTMixerApp.loadLocalUrl === 'function'
+    && typeof win.YTMixerApp.cueTrack === 'function', 'YTMixerApp réexporte le module de lecture');
+
   process.removeListener('unhandledRejection', onRejection);
   dom.window.close();
 

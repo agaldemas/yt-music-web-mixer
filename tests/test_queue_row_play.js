@@ -7,7 +7,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..');
-const calls = { loads: [], plays: [], pauses: [], ramps: [], crossfades: [], resumes: [], adopts: [], releases: 0, takes: 0, folderAssociation: 0, localProbes: 0, serverLoads: 0 };
+const calls = { loads: [], plays: [], pauses: [], ramps: [], crossfades: [], resumes: [], adopts: [], deckErrors: [], stopAtWatches: 0, releases: 0, takes: 0, folderAssociation: 0, localProbes: 0, serverLoads: 0 };
 const win = {
   YT_CONFIG: { PLAYER_MODE_DEFAULT: 'piped', STORAGE_KEYS: {} },
   YTWrapper: { STATE: { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 } },
@@ -35,7 +35,16 @@ const doc = {
 };
 const sandbox = { window: win, document: doc, console, Promise, Date, Math, Number, String, Array, Object, setTimeout, clearTimeout };
 vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/deck-playback.js'), 'utf8'), sandbox);
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8'), sandbox);
+
+// `app.js` n'appelle `init()` que sur DOMContentLoaded (jamais ici) : le module
+// de lecture reçoit donc ses dépendances à la main, comme le ferait le boot.
+win.DeckPlayback.init({
+  showDeckError(deck, message) { calls.deckErrors.push({ deck, message }); },
+  startStopAtWatch() { calls.stopAtWatches += 1; },
+  updateNowPlaying() {},
+});
 
 const state = win.state;
 function fakePlayer(deck, status) {
@@ -136,6 +145,8 @@ win.YTMixerApp.loadQueuedLocalFile = function (deck, file, filePath, cueAt) {
     assert.strictEqual(failed, 'lecture impossible');
     assert.strictEqual(calls.releases, 1, 'un chargement manuel raté rend la main au mix');
     assert.deepStrictEqual(calls.adopts, [], 'aucune adoption sur un chargement raté');
+    assert.strictEqual(calls.deckErrors.at(-1).message, 'lecture impossible',
+      'l’échec est signalé sur la voie (showDeckError du boot)');
   }
 
   console.log('Playlist row play: deck selection, crossfade, automatic resume, and local-file fallback verified.');

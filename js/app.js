@@ -86,7 +86,6 @@
   };
 
   const decks = ['A', 'B'];
-  var manualQueuePlayGeneration = 0;
 
   // ===== Helpers UI =====
 
@@ -563,190 +562,10 @@
       onCountChange: function () {
         if (window.MessageSend) window.MessageSend.renderBars();
       },
-      onPlayItem: function (item) { return playQueueItem(item); },
+      onPlayItem: function (item) { return window.DeckPlayback.playQueueItem(item); },
     });
   }
 
-  function loadQueueItemOnDeck(deck, item) {
-    if (!item || item.src !== 'local') {
-      window.MessageSend.applyToDeck(deck, window.MessageSend.queueTopToMessage(item));
-      return Promise.resolve(true);
-    }
-    var FL = window.FolderLibrary;
-    var ML = window.MusicLibrary;
-    // Le backend sert déjà les MP3 du dossier : ne pas redemander au navigateur
-    // l'accès au dossier (invite « Voir et modifier vos fichiers »).
-    var serverReady = !!(ML && typeof ML.available === 'function' && ML.available());
-    var resolveFile = FL && typeof FL.resolve === 'function'
-      ? Promise.resolve(FL.ensureAccess ? FL.ensureAccess({ allowPrompt: !serverReady }) : true).then(function () { return FL.resolve(item.path); })
-      : Promise.resolve(null);
-    return resolveFile.then(function (file) {
-      if (file && window.YTMixerApp && typeof window.YTMixerApp.loadQueuedLocalFile === 'function') {
-        return window.YTMixerApp.loadQueuedLocalFile(deck, file, item.path, item.cueAt);
-      }
-      if (ML && ML.available() && window.YTMixerApp && typeof window.YTMixerApp.loadLocalUrl === 'function') {
-        return ML.playableUrl(item.path).then(function (url) {
-          return window.LocalAPI.fetch(url, { method: 'HEAD' }).then(function (res) {
-            if (!res.ok) {
-              var name = ML.folderName && ML.folderName();
-              var err = new Error(res.status === 404
-                ? 'Fichier absent de ' + (name || 'la bibliothèque locale') + '. Associez le dossier de la playlist.'
-                : 'Vérification du fichier local impossible (HTTP ' + res.status + ').');
-              if (res.status === 404) err.code = 'library-no-file';
-              throw err;
-            }
-            return window.YTMixerApp.loadLocalUrl(deck, url, String(item.path || '').split('/').pop());
-          });
-        }).then(function () {
-          var player = state.players[deck];
-          if (player && player.pauseVideo) player.pauseVideo();
-          if (Number(item.cueAt) > 0 && player && player.seekTo) player.seekTo(Number(item.cueAt));
-          return true;
-        });
-      }
-      throw new Error('Fichier local introuvable ou accès au fichier refusé.');
-    });
-  }
-
-  function otherDeck(deck) { return deck === 'A' ? 'B' : 'A'; }
-
-  function chooseQueuePlayHandoff() {
-    var M = window.PlaylistMix;
-    var status = M && typeof M.status === 'function' ? M.status() : null;
-    // Mix en cours : on ne le désarme pas (§28.14). La voie libre est prêtée
-    // pour le morceau demandé, puis `adopt()` fait suivre la tête de liste.
-    if (status && status.running && M && typeof M.handoff === 'function') {
-      var handoff = M.handoff();
-      if (handoff) return handoff;
-    }
-    var playing = ['A', 'B'].filter(function (deck) {
-      var player = state.players[deck];
-      if (!player || typeof player.getPlayerState !== 'function') return false;
-      var playerState = player.getPlayerState();
-      return playerState === STATE.PLAYING || playerState === STATE.BUFFERING;
-    });
-    var from = null;
-    if (playing.length === 1) from = playing[0];
-    else if (playing.length > 1) {
-      var slider = document.getElementById('crossfade');
-      from = Number(slider && slider.value) >= 50 ? 'B' : 'A';
-    }
-    return {
-      from: from,
-      to: from ? otherDeck(from) : 'A',
-      fadeSec: M && typeof M.getFadeSec === 'function' ? M.getFadeSec() : 4,
-      fading: false,
-    };
-  }
-
-  function fadeCrossfaderToDeck(deck, seconds, generation) {
-    var target = deck === 'B' ? 1 : 0;
-    var targetPercent = target * 100;
-    var duration = Math.max(0, Number(seconds) || 0);
-    if (state.resolvedMode === 'piped' && AudioEngine && typeof AudioEngine.rampCrossfade === 'function') {
-      AudioEngine.rampCrossfade(target, duration);
-      if (Mixer && typeof Mixer.setCrossfade === 'function') Mixer.setCrossfade(targetPercent, { apply: false });
-      return new Promise(function (resolve) {
-        window.setTimeout(function () { resolve(generation === manualQueuePlayGeneration); }, duration * 1000);
-      });
-    }
-    var slider = document.getElementById('crossfade');
-    var from = Math.max(0, Math.min(100, Number(slider && slider.value) || 0));
-    var steps = Math.max(1, Math.ceil(duration * 25));
-    var step = 0;
-    return new Promise(function (resolve) {
-      (function tick() {
-        if (generation !== manualQueuePlayGeneration) return resolve(false);
-        step += 1;
-        var value = from + (targetPercent - from) * Math.min(1, step / steps);
-        if (Mixer && typeof Mixer.setCrossfade === 'function') Mixer.setCrossfade(value);
-        if (step >= steps) return resolve(true);
-        window.setTimeout(tick, duration * 1000 / steps);
-      })();
-    });
-  }
-
-  function playQueueItem(item) {
-    if (!item) return Promise.resolve(false);
-    var generation = ++manualQueuePlayGeneration;
-    var handoff = chooseQueuePlayHandoff();
-    var from = handoff.from;
-    var deck = handoff.to;
-    var fadeSec = Math.max(0, Number(handoff.fadeSec) || 4);
-    if (from) state.stopAt[from] = null;
-
-    // Unlock DSP in the click stack before directory access or source loading awaits.
-    var unlock = state.resolvedMode === 'piped' || item.src === 'local'
-      ? (AudioEngine && typeof AudioEngine.resume === 'function' ? AudioEngine.resume() : Promise.resolve())
-      : Promise.resolve();
-    if (handoff.fading && from && AudioEngine && typeof AudioEngine.rampCrossfade === 'function') {
-      var sourceP = from === 'B' ? 1 : 0;
-      AudioEngine.rampCrossfade(sourceP, 0.12);
-      if (Mixer && typeof Mixer.setCrossfade === 'function') Mixer.setCrossfade(sourceP * 100, { apply: false });
-    } else if (!from && Mixer && typeof Mixer.setCrossfade === 'function') {
-      Mixer.setCrossfade(deck === 'B' ? 100 : 0);
-    }
-
-    state.stopAt[deck] = null;
-    state.playbackErrors[deck] = null;
-    return Promise.resolve(unlock)
-      .then(function () { return loadQueueItemOnDeck(deck, item); })
-      .then(function (loaded) {
-        if (!loaded) throw new Error('La piste n’a pas pu être chargée.');
-        var player = state.players[deck];
-        if (!player || typeof player.playVideo !== 'function') throw new Error('Lecteur indisponible.');
-        var cueStart = Number(item.cueAt) || 0;
-        var cueEnd = Number(item.cueEndAt) || 0;
-        state.stopAt[deck] = cueEnd > cueStart ? cueEnd : null;
-        if (state.stopAt[deck]) startStopAtWatch();
-        // On demande la lecture sans attendre qu'elle démarre : un échec est
-        // signalé par onError (bandeau de la voie), jamais par un blocage.
-        return Promise.resolve(player.playVideo()).catch(function (err) {
-          if (generation === manualQueuePlayGeneration) {
-            showDeckError(deck, (err && err.message) || 'La piste ne démarre pas.');
-          }
-          return false;
-        });
-      })
-      .then(function () {
-        if (generation !== manualQueuePlayGeneration) return false;
-        if (!from) return true;
-        return fadeCrossfaderToDeck(deck, fadeSec, generation).then(function (faded) {
-          if (faded && generation === manualQueuePlayGeneration) {
-            var outgoing = state.players[from];
-            if (outgoing && typeof outgoing.pauseVideo === 'function') outgoing.pauseVideo();
-            var playlistMix = window.PlaylistMix;
-            if (handoff.keepMix && playlistMix && typeof playlistMix.adopt === 'function') {
-              // Le mix n'a jamais été arrêté : la tête de liste suit le morceau
-              // demandé et l'enchaînement reprend au suivant.
-              if (playlistMix.adopt(item, deck)) return true;
-            }
-            if (playlistMix && typeof playlistMix.resumeFrom === 'function') {
-              return Promise.resolve(playlistMix.resumeFrom(item, deck)).then(function (status) {
-                if (!status) throw new Error('Le mix automatique n’a pas pu reprendre après cette piste.');
-                return true;
-              });
-            }
-          }
-          return faded;
-        });
-      })
-      .catch(function (err) {
-        // Le chargement manuel a échoué : le mix reprend son cours au lieu de
-        // rester figé sur une prise de main qui n'aboutira jamais.
-        var mixModule = window.PlaylistMix;
-        if (mixModule && typeof mixModule.release === 'function') mixModule.release();
-        if (generation === manualQueuePlayGeneration) {
-          showDeckError(deck, (err && err.message) || 'Impossible de lire cette piste de la playlist.');
-          var FL = window.FolderLibrary;
-          if (item.src === 'local' && !(FL && typeof FL.hasFolder === 'function' && FL.hasFolder())
-            && window.QueuePanel && typeof window.QueuePanel.showFolderAssociation === 'function') {
-            window.QueuePanel.showFolderAssociation();
-          }
-        }
-        throw err;
-      });
-  }
 
   // ===== Cue de fin (playlist) — pause automatique =====
   // Une seule boucle pour les deux voies, démarrée à la demande et arrêtée dès
@@ -977,6 +796,12 @@
     wireDeckTransport('A');
     wireDeckTransport('B');
     window.DeckDj.init({ lsGet: lsGet, lsSet: lsSet, lsRemove: lsRemove });
+    // Lecture : ligne de playlist, fichiers locaux, cue (js/deck-playback.js).
+    window.DeckPlayback.init({
+      showDeckError: showDeckError,
+      startStopAtWatch: startStopAtWatch,
+      updateNowPlaying: updateNowPlaying,
+    });
     wireSearch('A');
     wireSearch('B');
     // Barres de voie + fenêtre « + ajout » (js/message-send.js). Avant la popup
@@ -987,7 +812,7 @@
       onSearchSelect: onSearchSelect,
       clearCueReadyBanner: clearCueReadyBanner,
       startStopAtWatch: startStopAtWatch,
-      loadQueueItemOnDeck: loadQueueItemOnDeck,
+      loadQueueItemOnDeck: window.DeckPlayback.loadQueueItemOnDeck,
     });
     initQueuePanel();
     // Fenêtre Paramètres + réglages de crossfade (js/settings-modal.js).
@@ -1105,92 +930,17 @@
   window.state = state;
   // Exposé pour que bpm-detector.js puisse reporter le pitch résultant d'un
   // sync BPM vers le slider de l'UI (applyPitch est défini dans la closure).
-  async function loadLocalFileOnDeck(deck, file, fileHandle) {
-    if (state.resolvedMode !== 'piped') {
-      const switched = await window.DeckMode.switchTo('piped', { localOnly: true });
-      if (!switched) throw new Error('Impossible d’activer le moteur audio local.');
-    }
-    const player = state.players[deck];
-    if (!player || typeof player.loadLocalFile !== 'function') throw new Error('Lecteur audio local indisponible.');
-    window.DeckMode.rememberCurrent(deck);
-    state.sourceKind[deck] = 'local';
-    state.videoIds[deck] = '';
-    state.videoInfo[deck] = null;
-    state.localFiles[deck] = file;
-    state.localQueuePaths[deck] = '';
-    const result = await player.loadLocalFile(file);
-    const FL = window.FolderLibrary;
-    if (FL && typeof FL.registerPickedFile === 'function') {
-      state.localQueuePaths[deck] = await FL.registerPickedFile(fileHandle || null, file) || '';
-    }
-    updateNowPlaying(deck);
-    return result;
-  }
 
-  // Charge une piste locale servie par le backend (`/api/library/file`) : le
-  // lecteur accepte une URL directe (streaming + Range, pas de copie mémoire).
-  async function loadLocalUrlOnDeck(deck, url, name) {
-    if (state.resolvedMode !== 'piped') {
-      const switched = await window.DeckMode.switchTo('piped', { localOnly: true });
-      if (!switched) throw new Error('Impossible d’activer le moteur audio local.');
-    }
-    const player = state.players[deck];
-    if (!player || typeof player.loadLocalFile !== 'function') throw new Error('Lecteur audio local indisponible.');
-    window.DeckMode.rememberCurrent(deck);
-    state.sourceKind[deck] = 'local';
-    state.videoIds[deck] = '';
-    state.videoInfo[deck] = null;
-    // Le mix vérifie que la voie joue toujours la bonne entrée via ce nom.
-    state.localFiles[deck] = { name: name || String(url || '').split('/').pop() };
-    state.localQueuePaths[deck] = '';
-    const result = await player.loadLocalFile(url);
-    updateNowPlaying(deck);
-    return result;
-  }
-
-  // Charge une entrée locale de la playlist en pause, en conservant son chemin
-  // persistant (ne pas la convertir en URL/ID YouTube).
-  async function loadQueuedLocalFileOnDeck(deck, file, path, cueAt) {
-    if (state.resolvedMode !== 'piped') {
-      const switched = await window.DeckMode.switchTo('piped', { localOnly: true });
-      if (!switched) throw new Error('Impossible d’activer le moteur audio local.');
-    }
-    const player = state.players[deck];
-    if (!player || typeof player.loadLocalFile !== 'function') throw new Error('Lecteur audio local indisponible.');
-    window.DeckMode.rememberCurrent(deck);
-    state.sourceKind[deck] = 'local';
-    state.videoIds[deck] = '';
-    state.videoInfo[deck] = null;
-    state.localFiles[deck] = file;
-    state.localQueuePaths[deck] = path;
-    await player.loadLocalFile(file);
-    if (typeof player.pauseVideo === 'function') player.pauseVideo();
-    if (Number(cueAt) > 0 && typeof player.seekTo === 'function') player.seekTo(Number(cueAt));
-    updateNowPlaying(deck);
-    return true;
-  }
-
-  // Charge une piste en PAUSE au cue, sur le chemin déjà utilisé par les
-  // messages DJ (pendingCue one-shot, pas pendingRestore). Utilisé par le mix
-  // de playlist pour précharger la piste suivante sur l'autre voie.
-  function cueTrackOnDeck(deck, track, cueAt) {
-    if (!track) return Promise.resolve(false);
-    window.MessageSend.applyToDeck(deck, {
-      track: track,
-      cueAt: Math.max(0, Number(cueAt) || 0),
-      cueEndAt: 0, // le mix gère ses propres bornes, pas state.stopAt
-    });
-    return Promise.resolve(true);
-  }
-
+  // Contrat public consommé par playlist-mix.js et queue-panel.js : app.js
+  // réexporte les modules, il ne réimplémente rien.
   window.YTMixerApp = {
     applyPitch: function (deck, value) { window.DeckDj.applyPitch(deck, value); },
-    loadLocalFile: loadLocalFileOnDeck,
-    loadLocalUrl: loadLocalUrlOnDeck,
-    loadQueuedLocalFile: loadQueuedLocalFileOnDeck,
-    playQueueItem: playQueueItem,
+    loadLocalFile: function (deck, file, handle) { return window.DeckPlayback.loadLocalFile(deck, file, handle); },
+    loadLocalUrl: function (deck, url, name) { return window.DeckPlayback.loadLocalUrl(deck, url, name); },
+    loadQueuedLocalFile: function (deck, file, path, cueAt) { return window.DeckPlayback.loadQueuedLocalFile(deck, file, path, cueAt); },
+    playQueueItem: function (item) { return window.DeckPlayback.playQueueItem(item); },
     switchResolvedMode: function (target, options) { return window.DeckMode.switchTo(target, options); },
-    cueTrack: cueTrackOnDeck,
+    cueTrack: function (deck, track, cueAt) { return window.DeckPlayback.cueTrack(deck, track, cueAt); },
   };
 
   if (document.readyState === 'loading') {
