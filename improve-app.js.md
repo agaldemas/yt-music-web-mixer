@@ -138,21 +138,43 @@ nouveau fichier à leur liste `for (const name of [...])`, avant `'app'`. C'est 
 
 ---
 
-## Étape 2 — `js/message-send.js` (~442 lignes) [ ]
+## Étape 2 — `js/message-send.js` (~442 lignes) [x]
 
-Déjà quasi isolée : le module ne communique avec le reste que par `DeckMessages`, `QueuePanel.add` et
-`state.cue`.
+Déjà quasi isolée : le module ne communique avec le reste que par `DeckMessages`, `QueuePanel` et
+quelques rappels d'`app.js`.
 
-- [ ] Déplacer `wireMessageSendButtons` (242), `initDeckMessages` (132), `queueItemFromMessage` (24),
-      `applyMessageToDeck` (19), `queueTopToMessage` (15), `syncMessageSendButton` (10).
-- [ ] Contrat : `window.MessageSend = { init }`. `applyMessageToDeck` reste appelé depuis `app.js` (le
-      chargement d'un message sur un deck touche `pendingCue`) → l'exposer explicitement.
-- [ ] Attention : `initDeckMessages` redessine les barres de voie et lit la tête de playlist
-      (`QueuePanel.top()`). Garder ce comportement à l'identique, c'est ce que couvre
-      `tests/test_queue_panel.js` et `tests/test_messages.js`.
-- [ ] Tests : boot vert, `test_messages.js` et `test_queue_panel.js` verts.
-- [ ] Vérifier en navigateur : « + ajout » depuis A et B, vignette + curseurs de cue et de fin, envoi
-      dans la même fenêtre et dans un second onglet.
+- [x] Déplacer `initDeckMessages` (132), `wireMessageSendButtons` (249), `queueItemFromMessage` (24),
+      `applyMessageToDeck` (19), `queueTopToMessage` (15), `syncMessageSendButton` (10) et la variable
+      `msgSendDeck`. **447 lignes sorties** : `app.js` 2 942 → 2 495.
+- [x] Contrat : `window.MessageSend = { init, initBars, initSendModal, applyToDeck, syncSendButton,
+      renderBars, queueItemFromMessage, queueTopToMessage }`.
+- [x] Dépendances injectées une fois par `init(deps)` : `formatTime`, `showDeckError`, `onSearchSelect`,
+      `clearCueReadyBanner`, `startStopAtWatch`, `loadQueueItemOnDeck`. Ce sont exactement les fonctions
+      qui partiront aux étapes 3 à 5 — `app.js` les recomposera dans le même objet à ce moment-là.
+- [x] `messageBarsRender` (variable partagée entre les barres et la popup playlist) disparaît au profit
+      de `MessageSend.renderBars()`. `initQueuePanel()` l'appelle depuis `onCountChange`.
+- [x] Ordre du boot préservé : barres + fenêtre d'envoi **avant** la popup playlist, qui redessine les
+      barres quand son compte change. Inverser l'ordre ne casse rien (l'appel est tardif), mais on garde
+      celui d'origine.
+- [x] `index.html` : `<script src="js/message-send.js">` après `queue-panel.js`.
+- [x] `tests/test_soundcloud_modes.js` et `tests/test_now_playing.js` : `message-send` ajouté à leur
+      liste de modules (piège documenté à l'étape 1).
+- [x] `tests/test_app_boot.js` : `window.MessageSend` exposé, écouteurs sur `.deck-msg-send[data-deck="A"]`
+      et `.deck-msg-btn[data-deck="A"]`, et « + ajout » désactivé tant qu'aucune piste n'est chargée.
+- [x] `npm run check:syntax` **135/135**, `npm test` **54/54**, `npm run i18n:check` OK.
+- [x] Vérifié en navigateur (serveur 5410, arrêté ensuite) : `MessageSend` objet, `init`/`applyToDeck`
+      fonctions, « + ajout » désactivé au boot, barre de voie présente, modale fermée. Clic sans piste →
+      message d'erreur de voie, modale fermée, 0 erreur console. Avec une piste simulée (durée 245 s,
+      position 37 s) : modale ouverte, titre « 📨 Envoyer la piste », curseur départ `37/245`, fin
+      `245/245`, lecture `0:37`, bouton « Envoyer » ; fermeture par `data-close-modal` OK.
+
+**Non-vacuité.** `initSendModal();` commenté dans `init` → `FAIL : écouteur sur « + ajout » de la voie A`.
+Restauré, vert.
+
+**Note d'exécution.** La découpe programmatique des blocs a mordu sur `loadQueueItemOnDeck` (frontières
+de commentaires partagées entre deux blocs adjacents) : `node --check` l'a signalé immédiatement et la
+signature a été rétablie dans le même travail. Toute étape suivante doit revalider `node --check` après la
+suppression des blocs, avant de lancer les tests.
 
 ---
 

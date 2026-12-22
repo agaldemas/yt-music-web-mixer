@@ -64,6 +64,7 @@ yt-music-web-mixer/
     ├── audio-player.js          # HTML5 <audio> player + Web Audio integration (DSP mode)
     ├── audio-engine.js          # Web Audio graph: EQ, filter, gain, analyser
     ├── deck-controls.js         # Per-deck transport bar, now-playing, identify button
+    ├── message-send.js          # Deck message bars + "+ ajout" modal (playlist / DJ messages)
     ├── piped-streams.js         # Stream client: local backend priority + Piped fallback cascade
     ├── visualizer.js            # Canvas spectrum & waveform visualizer via AnalyserNode
     ├── bpm-detector.js          # Real-time BPM detection (bass band energy peaks)

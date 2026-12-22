@@ -49,7 +49,7 @@ function setup(hasBackend, scPreviewBatch = 0) {
       return { ok: true, json: async () => url.includes('/resolve') ? { track: sc } : { results: [sc] } };
     },
   };
-  for (const name of ['search', 'mixer', 'settings-modal', 'app']) w.eval(read('js/' + name + '.js'));
+  for (const name of ['search', 'mixer', 'settings-modal', 'message-send', 'app']) w.eval(read('js/' + name + '.js'));
   return { w, delayed: () => delayed(), finishFlags: () => flagsResponse() };
 }
 

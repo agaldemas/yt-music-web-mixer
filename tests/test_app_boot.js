@@ -181,6 +181,15 @@ function hasListener(win, selector, type) {
     'réglages du crossfade câblés (palier)');
   ok(hasListener(win, '#auto-xf', 'change'), 'case Auto XF câblée');
 
+  // --- Étape 2 : barres de voie et fenêtre « + ajout » ---------------------
+  ok(typeof win.MessageSend === 'object' && typeof win.MessageSend.applyToDeck === 'function',
+    'window.MessageSend exposé');
+  ok(hasListener(win, '.deck-msg-send[data-deck="A"]', 'click'), 'écouteur sur « + ajout » de la voie A');
+  ok(hasListener(win, '.deck-msg-btn[data-deck="A"]', 'click'), 'écouteur sur la barre de la voie A');
+  // La fenêtre d'envoi s'ouvre sur une piste chargée ; sans piste, elle refuse.
+  const sendBtn = win.document.querySelector('.deck-msg-send[data-deck="A"]');
+  ok(!!sendBtn && sendBtn.disabled === true, '« + ajout » désactivé sans piste chargée');
+
   process.removeListener('unhandledRejection', onRejection);
   dom.window.close();
 
