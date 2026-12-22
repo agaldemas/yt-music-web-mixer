@@ -36,7 +36,7 @@ win.LocalAPI = {
     ? { ok: url === '/api/video-info/' + firstId, json: async () => ({ title: 'Frank Zappa (oEmbed)' }) }
     : win.fetch(url, options),
 };
-for (const name of ['config', 'id3', 'audio-info', 'youtube', 'deck-controls', 'search', 'mixer', 'settings-modal', 'message-send', 'deck-mode', 'app']) win.eval(read('js/' + name + '.js'));
+for (const name of ['config', 'id3', 'audio-info', 'youtube', 'deck-controls', 'search', 'mixer', 'settings-modal', 'message-send', 'deck-mode', 'deck-dj-controls', 'app']) win.eval(read('js/' + name + '.js'));
 win.localStorage.setItem(win.YT_CONFIG.STORAGE_KEYS.LAST_VIDEO_A, firstId);
 
 (async function () {

@@ -227,26 +227,52 @@ vérifié identique sur `HEAD` via `git stash` : échec **antérieur**, hors pé
 
 ---
 
-## Étape 4 — `js/deck-dj-controls.js` (~780 lignes) [ ]
+## Étape 4 — `js/deck-dj-controls.js` (~780 lignes) [x]
 
-Le plus gros gain, la plus forte glue. À traiter seulement quand les étapes 1 à 3 ont montré que le
-filet détecte réellement une régression.
+Le plus gros gain, la plus forte glue.
 
-- [ ] Déplacer `wireDeckDj` (116), `wireDeckCueLoop` (128), `wireSyncBpmButton` (113),
-      `startBpmDisplayLoop` (47), `setBeatLoop` (32), `updateCueLoopUI` (26), `startLoopWatch` (23),
-      `stopLoopWatch` (14), `applyEq` (16), `applyGain` (18), `applyPitch` (23), `applyDjFilter` (17),
-      `loadEqValue`/`persistEq`, `loadGainValue`/`persistGain`, `loadPitchValue`/`persistPitch`,
-      `loadDjFilterValue`/`persistDjFilter`, `loadCuePoint`/`persistCuePoint`,
-      `loadLoopMarker`/`persistLoopMarker`, `restoreDeckDj`, `restoreAudioSettings`.
-- [ ] Contrat : `window.DeckDj = { init, applyPitch }` — `applyPitch` est déjà dans `window.YTMixerApp`,
-      ne pas la dupliquer.
-- [ ] ⚠️ `startLoopWatch` / `startBpmDisplayLoop` utilisent une seule `requestAnimationFrame` pour les
-      deux voies, avec des handles dans `state` (`bpmRafId`, `loopRafId`). Conserver ce partage : deux
-      boucles concurrentes par voie coûteraient le double et casseraient l'arrêt sur bascule de mode.
-- [ ] ⚠️ Les valeurs restaurées au boot doivent continuer de passer par `lsGet` (déjà centralisé) et
-      `restoreDeckDj` doit rester appelée au `onReady` du lecteur, pas seulement à l'init.
-- [ ] Vérifier en navigateur : EQ/mute/gain/pitch/filtre sur A et B, persistance après rechargement,
-      cue/IN/OUT/loop N beats, bouton ↺, badge BPM (rouge → orange → vert).
+- [x] Déplacer `wireDeckDj` (109), `wireDeckCueLoop` (126), `wireSyncBpmButton` (106), `startBpmDisplayLoop` (46),
+      `stopBpmDisplayLoop` (6), `startBpmDetection` (8), `stopBpmDetection` (12), `setBeatLoop` (29),
+      `setLoopActive` (5), `clearLoop` (10), `updateCueLoopUI` (23), `startLoopWatch` (22), `stopLoopWatch` (6),
+      `flashLoopStatus` (9), `applyEq` (15), `applyDjFilter` (15), `applyGain` (14), `applyPitch` (20),
+      `restoreDeckDj` (6), les couples `load*Value`/`persist*` (EQ, gain, pitch, filtre DJ, cue, marqueurs de
+      boucle) et les clés de stockage (`eqStorageKey`, `djFilterStorageKey`, `pitchStorageKey`,
+      `gainStorageKey`, `cueStorageKey`, `loopInStorageKey`, `loopOutStorageKey`, `gainRangeDb`, `EQ_BANDS`).
+      **754 lignes sorties** : `app.js` 1 962 → 1 201.
+- [x] Contrat : `window.DeckDj = { init, startBpmDetection, stopBpmDetection, applyEq, applyDjFilter,
+      applyGain, applyPitch, restoreDeckDj, updateCueLoopUI, startLoopWatch, stopLoopWatch,
+      flashLoopStatus, persistCuePoint, persistLoopMarker, loadCuePoint, loadLoopMarker, setLoopActive,
+      clearLoop }` — 18 entrées.
+- [x] `window.YTMixerApp.applyPitch` reste public, en **passerelle** vers `DeckDj.applyPitch` (contrat du
+      test de boot et de `js/bpm-detector.js`).
+- [x] Dépendances injectées : **3 seulement** (`lsGet`, `lsSet`, `lsRemove`). La surface DJ est
+      étonnamment autonome — c'était le point à vérifier avant de la déplacer, et c'est ce qui rend
+      l'étape mécanique malgré son volume. Globals relus par `bind()` : `YT_CONFIG`, `BPMDetector`,
+      `AudioEngine`.
+- [x] ⚠️ Une seule `requestAnimationFrame` par famille pour les deux voies : `state.bpmRafId` et
+      `state.loopRafId` restent partagés, exactement comme avant (pas de dédoublement par deck).
+- [x] ⚠️ `restoreDeckDj` reste appelée au `onReady` du lecteur (dépendance injectée dans `DeckMode`) et
+      après chaque bascule de mode — la ré-application des valeurs sur les nouveaux nœuds Web Audio n'a
+      pas changé de déclencheur.
+- [x] `index.html` : `<script src="js/deck-dj-controls.js">` après `deck-mode.js`.
+- [x] `tests/test_soundcloud_modes.js` et `tests/test_now_playing.js` : module ajouté à leur liste.
+- [x] `tests/test_app_boot.js` : `window.DeckDj` exposé, fader EQ low de A câblé, knob filtre de B câblé,
+      bouton SYNC BPM câblé, **deux** boutons « ↺ » de recalcul BPM créés.
+- [x] Vérifié en navigateur (serveur 5410, arrêté ensuite) : `DeckDj` avec 18 exports, 3 faders EQ par voie,
+      knob filtre, 2 boutons ↺, bloc cue/loop présents. Interaction réelle : EQ low −6 (`-6.0 dB`,
+      `eqLowA=-6`), EQ high 3.5, gain A −2 (`-2.0 dB`, `gainA=-2`), pitch B 2.5 (`+2.5 %`, `pitchB=2.5`),
+      filtre A −40 (`LP 40%`, `djFilterA=-40`). Après **rechargement** : faders restaurés à −6, 3.5, −2,
+      2.5, −40. Badge BPM à « — », 0 erreur console. Réglages de test nettoyés.
+- [x] Anomalie **antérieure** confirmée inchangée : le libellé dB de l'EQ affiche `+0.0 dB` quand le lecteur
+      n'a pas encore émis `onReady` (le libellé n'est rafraîchi que par `applyEq`, donc par `restoreDeckDj`).
+
+**Non-vacuité.** `wireSyncBpmButton();` commenté dans `DeckDj.init` → deux échecs :
+`FAIL : bouton SYNC BPM câblé` et `FAIL : deux boutons « ↺ » de recalcul BPM créés`. Restauré, vert.
+
+**Note d'exécution.** La première passe de `npm test` a paru bloquer 10 min sur
+`test_peaks_progressive.js` : ce test prend **52 s à lui seul** et tournait en concurrence avec le serveur,
+le navigateur et des tests lancés à la main. Relancé seul, il passe (9 vérifications). Ne pas lancer la
+suite en parallèle d'une vérification navigateur sur cette machine.
 
 ---
 

@@ -66,6 +66,7 @@ yt-music-web-mixer/
     ├── deck-controls.js         # Per-deck transport bar, now-playing, identify button
     ├── message-send.js          # Deck message bars + "+ ajout" modal (playlist / DJ messages)
     ├── deck-mode.js             # Playback modes: Piped probe, player lifecycle, mode switching
+    ├── deck-dj-controls.js      # Per-deck DJ: EQ, filter, trim, pitch, cue points, loops, BPM sync
     ├── piped-streams.js         # Stream client: local backend priority + Piped fallback cascade
     ├── visualizer.js            # Canvas spectrum & waveform visualizer via AnalyserNode
     ├── bpm-detector.js          # Real-time BPM detection (bass band energy peaks)

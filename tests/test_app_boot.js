@@ -199,6 +199,17 @@ function hasListener(win, selector, type) {
   ok(win.document.querySelectorAll('#player-mode-menu [data-mode]').length === 3,
     'menu de mode liste YouTube, SoundCloud et DJ');
 
+  // --- Étape 4 : contrôles DJ (EQ, gain, pitch, filtre, SYNC BPM) -----------
+  ok(typeof win.DeckDj === 'object'
+    && typeof win.DeckDj.applyPitch === 'function'
+    && typeof win.DeckDj.restoreDeckDj === 'function', 'window.DeckDj exposé');
+  ok(hasListener(win, '.deck-dj[data-deck="A"] .dj-band[data-band="low"] .dj-fader', 'input'),
+    'fader EQ low de la voie A câblé');
+  ok(hasListener(win, '.deck-dj[data-deck="B"] .dj-knob', 'input'), 'knob filtre de la voie B câblé');
+  ok(hasListener(win, '#sync-bpm', 'click'), 'bouton SYNC BPM câblé');
+  ok(win.document.querySelectorAll('.dj-bpm .dj-reset').length === 2,
+    'deux boutons « ↺ » de recalcul BPM créés');
+
   process.removeListener('unhandledRejection', onRejection);
   dom.window.close();
 
