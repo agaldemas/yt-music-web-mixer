@@ -131,6 +131,22 @@ function ok(v, m) { if (!v) throw new Error(m); pass++; }
   ok(reloaded.list()[59].cueEndAt === 195 && reloaded.list()[59].cueFit === false,
     'mise à jour partielle : seule la clé fournie change');
 
+  // Fichier AppleDouble déjà présent dans queue.json : la relecture l'écarte
+  // (c'est le cas d'une playlist importée avant le filtre), index recalculés.
+  fs.writeFileSync(file, JSON.stringify({ version: 1, entries: [
+    { id: '02 KOFFI DANGER DE MORT.mp3', src: 'local', path: '02 KOFFI DANGER DE MORT.mp3', addedAt: 1 },
+    { id: '._02 KOFFI DANGER DE MORT.mp3', src: 'local', path: '._02 KOFFI DANGER DE MORT.mp3', addedAt: 2 },
+    { id: 'Sub/._piste.mp3', src: 'local', path: 'Sub/._piste.mp3', addedAt: 3 },
+    { id: 'Sub/piste.mp3', src: 'local', path: 'Sub/piste.mp3', addedAt: 4 },
+  ] }));
+  const pruned = createQueueStore({ file });
+  ok(pruned.list().length === 2
+    && pruned.list().map((e) => e.path).join('|') === '02 KOFFI DANGER DE MORT.mp3|Sub/piste.mp3',
+    'relecture : entrées AppleDouble écartées (2 gardées sur 4)');
+  ok(pruned.list()[1].index === 1, 'index recalculés après nettoyage des AppleDouble');
+  ok(pruned.add([{ src: 'local', path: 'Sub/._reste.mp3' }]).added === 0,
+    'un import AppleDouble reste refusé après relecture');
+
   // Vidage complet.
   const cleared = reloaded.clear();
   ok(cleared.count === 0 && reloaded.list().length === 0, 'file vidée');

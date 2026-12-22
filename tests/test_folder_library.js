@@ -455,10 +455,16 @@ function loadLibrary(win) {
   ok(FLMobile.hasDirectory(), 'dossier SAF reste associé après le premier choix');
   ok((await FLMobile.scan()).length === 1 && mobileFetches[1].url === '/api/mobile-folder?refresh=1',
     'le scan Android relit le dossier, pas la liste mise en cache');
-  nativeRows = nativeRows.concat([{ path: 'CD1/02.mp3', name: '02.mp3', size: 99 }]);
+  nativeRows = nativeRows.concat([
+    { path: 'CD1/02.mp3', name: '02.mp3', size: 99 },
+    { path: 'CD1/._02.mp3', name: '._02.mp3', size: 4096 },
+    { path: '._01 - Intro.mp3', name: '._01 - Intro.mp3', size: 4096 },
+  ]);
   const refreshedRows = await FLMobile.scan();
   ok(refreshedRows.length === 2 && refreshedRows.some((row) => row.path === 'CD1/02.mp3'),
     'les nouveaux morceaux apparus dans le dossier entrent au prochain scan');
+  ok(!refreshedRows.some((row) => row.path.indexOf('._') === 0 || row.path.indexOf('/._') !== -1),
+    'les fichiers AppleDouble du dossier SAF sont écartés au scan');
   const secondMobilePick = FLMobile.pick();
   ok(nativePickRequests === 2 && JSON.parse(postedMessage).type === 'pick-folder',
     'un second appel rouvre le sélecteur SAF même avec un dossier déjà associé');

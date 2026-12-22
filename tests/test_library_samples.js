@@ -106,7 +106,21 @@ function get(port, urlPath, headers) {
     ok(missing.status === 404 && JSON.parse(missing.body.toString()).code === 'library-no-file',
       'fichier absent → code library-no-file');
 
-    // 6. Plusieurs formats de fixture cohabitent dans la racine.
+    // 6. Fichier AppleDouble : extension audio, contenu macOS. Jamais servi.
+    //    Écrit puis retiré : le dossier de fixtures reste propre dans git.
+    const appleDoubleName = '._awilo-longomba-coupe-bibamba.mp3';
+    const appleDoubleAbs = path.join(SAMPLES, appleDoubleName);
+    fs.writeFileSync(appleDoubleAbs, Buffer.alloc(4096, 0));
+    try {
+      const appleDouble = await get(port, fileUrl(appleDoubleName));
+      ok(appleDouble.status === 404, 'fichier AppleDouble (._nom.mp3) refusé (404)');
+      ok(JSON.parse(appleDouble.body.toString()).code === 'library-no-file',
+        'le refus AppleDouble ne diffuse aucun octet du resource fork');
+    } finally {
+      fs.unlinkSync(appleDoubleAbs);
+    }
+
+    // 7. Plusieurs formats de fixture cohabitent dans la racine.
     for (const name of ['papi.wav', '08-piste-8.mp3']) {
       if (!fs.existsSync(path.join(SAMPLES, name))) continue;
       const r = await get(port, fileUrl(name));

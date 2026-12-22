@@ -951,6 +951,58 @@ async function waitFor(predicate, label) {
   searchDom.dom.window.close();
 
 
+  // --- Ressource fork macOS annoncé par un serveur antérieur -------------
+  // Le filtre serveur (queue-store) écarte les « ._morceau.mp3 » ; une instance
+  // lancée avant cette règle les annonce encore. La popup ne doit jamais les
+  // afficher : ce sont des lignes impossibles à lire (« fichier introuvable »).
+  {
+    const adDom = makeDom();
+    const aWin = adDom.win;
+    const adEntries = [
+      makeEntry(0, { src: 'local', id: '02 KOFFI.mp3', path: '02 KOFFI.mp3', title: 'Koffi' }),
+      makeEntry(1, { src: 'local', id: '._02 KOFFI.mp3', path: '._02 KOFFI.mp3', title: '._02 KOFFI' }),
+      makeEntry(2, { src: 'local', id: 'Sub/._piste.mp3', path: 'Sub/._piste.mp3', title: '._piste' }),
+      makeEntry(3, { title: 'Distante' }),
+    ];
+    aWin.fetch = () => Promise.resolve({
+      ok: true, status: 200,
+      json: () => Promise.resolve({
+        ok: true, count: adEntries.length, totals: { durationSec: 0 },
+        items: adEntries.map((entry) => Object.assign({}, entry)),
+      }),
+    });
+    aWin.LocalAPI = { available: () => true, fetch: aWin.fetch };
+    aWin.I18n = win.I18n;
+    aWin.PlaylistMix = win.PlaylistMix;
+    aWin.QueuePanel.init();
+    await tick();
+    aWin.QueuePanel.open();
+    await waitFor(() => aWin.document.querySelectorAll('.queue-row').length > 0, 'rendu avec AppleDouble');
+    ok(aWin.document.querySelectorAll('.queue-row').length === 2,
+      'les lignes AppleDouble ne sont jamais affichées (2 lignes sur 4 annoncées)');
+    ok(aWin.QueuePanel.count() === 2, 'le compte affiché suit la liste nettoyée');
+    ok(aWin.QueuePanel.items().every((item) => String(item.path || item.id).indexOf('._') !== 0
+      && String(item.path || '').indexOf('/._') === -1),
+    'aucune entrée AppleDouble dans la playlist chargée');
+    aWin.QueuePanel.close();
+
+    // Même filtre pour une playlist importée dans l'app Android.
+    const aMobile = makeDom();
+    const amWin = aMobile.win;
+    amWin.ReactNativeWebView = { postMessage() {} };
+    amWin.LocalAPI = { available: () => true, fetch: () => Promise.reject(new Error('hors ligne')) };
+    amWin.PlaylistMix = { init() {}, status: () => ({ running: false }) };
+    amWin.QueuePanel.init();
+    await tick();
+    await amWin.QueuePanel.importJson(JSON.stringify({ items: [
+      { id: '._fork.mp3', src: 'local', path: '._fork.mp3', title: 'fork' },
+      { id: 'vrai.mp3', src: 'local', path: 'vrai.mp3', title: 'vrai' },
+    ] }));
+    ok(amWin.QueuePanel.items().length === 1 && amWin.QueuePanel.items()[0].path === 'vrai.mp3',
+      'un import JSON écarte les entrées AppleDouble');
+  }
+
+
   // --- Vignettes des MP3 locaux : la pochette remplace la note ♪ ---------
   {
     const coverDom = makeDom();

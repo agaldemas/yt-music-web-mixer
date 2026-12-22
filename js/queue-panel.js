@@ -99,6 +99,18 @@
     return value.split('/').pop();
   }
 
+  // Ressource fork macOS (._morceau.mp3) : extension audio, contenu jamais
+  // lisible. Le serveur les écarte déjà (server/queue-store.js) ; ce filtre
+  // couvre le cas d'un serveur lancé avant cette règle.
+  function isAppleDoublePath(value) {
+    var base = String(value || '').split('/').pop();
+    return base.indexOf('._') === 0;
+  }
+
+  function isAppleDoubleItem(item) {
+    return !!item && item.src === 'local' && isAppleDoublePath(item.path || item.id);
+  }
+
   function searchKey(item) {
     var parts = [item.title, item.uploader, item.path, item.id];
     if (item.path) parts.push(String(item.path).split('/').pop());
@@ -224,9 +236,12 @@
 
   function apply(data) {
     if (state.ephemeral) return;
-    var items = data && Array.isArray(data.items) ? data.items : [];
+    var raw = data && Array.isArray(data.items) ? data.items : [];
+    var items = raw.filter(function (item) { return !isAppleDoubleItem(item); });
+    var dropped = raw.length - items.length;
     state.items = items;
-    state.count = data && Number.isFinite(Number(data.count)) ? Number(data.count) : items.length;
+    var announced = data && Number.isFinite(Number(data.count)) ? Number(data.count) : raw.length;
+    state.count = Math.max(items.length, announced - dropped);
     state.totals = (data && data.totals) || null;
     notify();
     // Rien n'a changé : la liste garde ses lignes (et donc les pochettes déjà
@@ -256,7 +271,8 @@
 
   // Playlist créée depuis un dossier ou modifiée dans l'app Android.
   function setLocalItems(items, append) {
-    var source = append ? state.items.concat(items || []) : (items || []);
+    var incoming = (items || []).filter(function (item) { return !isAppleDoubleItem(item); });
+    var source = append ? state.items.concat(incoming) : incoming;
     state.ephemeral = true;
     state.items = source.map(function (item, index) {
       return Object.assign({
