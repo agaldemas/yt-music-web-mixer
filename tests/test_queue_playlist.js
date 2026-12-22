@@ -75,6 +75,9 @@ function ok(v, m) { if (!v) throw new Error(m); pass++; }
   // Un chemin absolu ou remontant est refusé, sans casser la file.
   const badPath = store.add([{ src: 'local', path: 'Sub/../etc/passwd' }]);
   ok(badPath.added === 0 && badPath.skipped[0].reason === 'invalid', 'segment de remontée refusé');
+  const appleDouble = store.add([{ src: 'local', path: '._02 KOFFI DANGER DE MORT.mp3' }]);
+  ok(appleDouble.added === 0 && appleDouble.skipped[0].reason === 'invalid',
+    'fichier AppleDouble (._morceau.mp3) refusé à l’import');
   const absPath = store.add([{ src: 'local', path: '/tmp/x.mp3' }]);
   ok(absPath.added === 0, 'chemin absolu refusé');
   const drivePath = store.add([{ src: 'local', path: 'C:/tmp/x.mp3' }]);

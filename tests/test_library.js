@@ -35,6 +35,9 @@ ok(detectRoot('') !== path.resolve(music) || true, 'racine vide → détection (
 
 // === Chemins ============================================================
 ok(safeRelative('01 - Intro.mp3') === '01 - Intro.mp3', 'chemin simple accepté');
+ok(safeRelative('._02 KOFFI DANGER DE MORT.mp3') === null,
+  'fichier AppleDouble (._morceau.mp3) refusé, jamais servi');
+ok(safeRelative('Sub/._piste.mp3') === null, 'AppleDouble refusé aussi en sous-dossier');
 ok(safeRelative('Sub/02.flac') === 'Sub/02.flac', 'chemin imbriqué accepté');
 ok(safeRelative('MELKIOR...WEND.mp3') === 'MELKIOR...WEND.mp3', 'points consécutifs dans un nom acceptés');
 ok(safeRelative('Sub/../01 - Intro.mp3') === null, 'segment de remontée imbriqué refusé');

@@ -168,6 +168,7 @@ function loadLibrary(win) {
     '10 - Outro.mp3': fileHandle('10 - Outro.mp3', 3000),
     '02 - Intro.mp3': fileHandle('02 - Intro.mp3', 1000),
     '.hidden.mp3': fileHandle('.hidden.mp3', 5),
+    '._02 KOFFI DANGER DE MORT-02 KOFFI DANGER DE MORT.mp3': fileHandle('._02 KOFFI DANGER DE MORT-02 KOFFI DANGER DE MORT.mp3', 4096),
     'cover.jpg': fileHandle('cover.jpg', 5),
     'Sub': sub,
     'playlist.json': fileHandle('playlist.json', 5, playlistJson),
@@ -189,13 +190,15 @@ function loadLibrary(win) {
 
   const rows = await FL.scan();
   ok(root.listCalls === 1 && sub.listCalls === 1, 'chaque répertoire listé une fois par scan');
-  ok(rows.length === 4, 'tous les morceaux audio trouvés, y compris le fichier masqué');
+  ok(rows.length === 4, 'tous les morceaux audio trouvés, hors AppleDouble');
   ok(rows.filter((r) => !r.path.startsWith('.')).map((r) => r.path).join('|') === '02 - Intro.mp3|10 - Outro.mp3|Sub/02 - Fade.mp3',
     'chemins relatifs normaux triés naturellement');
   ok(rows.every((r) => r.size === 0 && r.file === null), 'scan handle ne lit aucun fichier');
   ok(rows.some((r) => r.path === '.hidden.mp3')
     && !rows.some((r) => ['playlist.json', 'notes.txt', 'cover.jpg'].includes(r.path)),
     'playlist.json et fichiers non audio ignorés, audio caché inclus');
+  ok(!rows.some((r) => r.path.indexOf('._') === 0),
+    'les fichiers AppleDouble (._morceau.mp3) ne sont jamais listés');
 
   const rowsAgain = await FL.scan();
   ok(rowsAgain.map((r) => r.path).join('|') === rows.map((r) => r.path).join('|'),

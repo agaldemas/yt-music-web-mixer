@@ -75,7 +75,7 @@ function hasPlaylist(dir) {
 }
 
 function hasAudioAtRoot(dir) {
-  return readDirNames(dir).some((e) => e.isFile() && AUDIO_RE.test(e.name));
+  return readDirNames(dir).some((e) => e.isFile() && !hasAppleDoubleSegment(e.name) && AUDIO_RE.test(e.name));
 }
 
 // Racine effective, ou null si indéterminée (aucun volume, ou plusieurs).
@@ -133,9 +133,16 @@ function queuedLocalPaths(limit) {
 // Chemin relatif valide et sûr, ou null. Aucune normalisation silencieuse :
 // un chemin douteux est refusé, jamais « réparé ». Règles communes dans
 // `server/paths.js` ; ici on exige en plus une extension audio.
+// Un fichier AppleDouble (« ._morceau.mp3 ») porte une extension audio mais
+// contient un resource fork macOS : on le refuse plutôt que de servir des
+// octets que le décodeur rejette ensuite.
+function hasAppleDoubleSegment(value) {
+  return String(value || '').split('/').some((seg) => seg.indexOf('._') === 0);
+}
+
 function safeRelative(rel) {
   const value = normalizeRelative(rel);
-  if (!value || !AUDIO_RE.test(value)) return null;
+  if (!value || hasAppleDoubleSegment(value) || !AUDIO_RE.test(value)) return null;
   return value;
 }
 

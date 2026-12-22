@@ -34,6 +34,15 @@ const SRC_KINDS = ['yt', 'sc', 'local'];
 // l'appelant décide alors de rejeter la ligne.
 const normalizePath = normalizeRelative;
 
+// Fichier AppleDouble (« ._morceau.mp3 ») : une copie depuis un disque
+// exFAT/FAT dépose ce resource fork macOS à côté de chaque piste. L'extension
+// est audio, le contenu jamais : la ligne ne peut pas être lue et bloquait
+// l'avancée dans la playlist. Refusée à l'import comme au rechargement.
+function isAppleDoublePath(pathValue) {
+  const base = String(pathValue || '').split('/').pop() || '';
+  return base.indexOf('._') === 0;
+}
+
 // Champs communs à `load()` et `add()`, pour qu'un fichier relu après
 // redémarrage soit identique à ce que la session courante vient d'écrire.
 function pickFields(row) {
@@ -44,6 +53,7 @@ function pickFields(row) {
     : (typeof row.id === 'string' ? row.id.trim() : '');
   if (!id) return null;
   if (src === 'local' && !path) return null;
+  if (src === 'local' && isAppleDoublePath(path)) return null;
   return {
     id: id,
     src: src,

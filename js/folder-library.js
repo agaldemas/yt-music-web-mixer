@@ -305,7 +305,7 @@
       }
       var p = parts.join('/');
       if (p === PLAYLIST_FILE) { nextPlaylistFile = file; return; }
-      if (!p || !AUDIO_RE.test(p)) return;
+      if (!p || !isAudio(p)) return;
       nextFiles.set(p, file);
     });
     if (!nextFiles.size && !nextPlaylistFile) return false;
@@ -319,7 +319,17 @@
     return true;
   }
 
-  function isAudio(name) { return AUDIO_RE.test(String(name || '')); }
+  // Fichiers « AppleDouble » (._morceau.mp3) : métadonnées macOS déposées par
+  // une copie depuis un disque exFAT/FAT, jamais de l'audio. Les lister donnait
+  // une ligne de playlist illisible (« fichier local introuvable ou illisible »).
+  function isAppleDouble(name) {
+    return String(name || '').split('/').some(function (seg) { return seg.indexOf('._') === 0; });
+  }
+
+  function isAudio(name) {
+    var value = String(name || '');
+    return !!value && !isAppleDouble(value) && AUDIO_RE.test(value);
+  }
 
   function sortRows(rows) {
     return rows.sort(function (a, b) {
@@ -343,7 +353,9 @@
         return res.json();
       }).then(function (data) {
         if (!data || !data.configured) throw new Error('Dossier Android non associé');
-        mobileRows = Array.isArray(data.files) ? data.files : [];
+        mobileRows = (Array.isArray(data.files) ? data.files : []).filter(function (row) {
+          return row && isAudio(row.path);
+        });
         return sortRows(mobileRows.map(function (row) {
           return { path: row.path, name: row.name, size: Number(row.size) || 0, file: null };
         }));
