@@ -521,7 +521,38 @@ function statusOf(deck) { return roots[deck].querySelector('.platter').attrs['da
     delete win.Mp3Slice;
   }
 
-  // ===== STATE exposé =====
+  // ===== Shell Android : pas de /api/scratch → décodage du flux ============
+  // Le serveur embarqué n'expose pas `/api/scratch/:id` (501 JSON, cf.
+  // LocalServerTest). Y router le repli rendait la platine inutilisable après
+  // une tranche glissante ratée, puisque `decodeAudioData` ne décode pas du
+  // JSON. Sur mobile, le repli garde donc l'URL du flux.
+  {
+    S.invalidateBuffer('A');
+    ae.buffer.A = null;
+    drain();
+    win.ReactNativeWebView = { postMessage() {} };
+    win.LocalAPI = {
+      fetch() {
+        return Promise.resolve({
+          ok: false, status: 403,
+          headers: { get: (k) => (k === 'content-length' ? '68' : null) },
+          arrayBuffer: async () => new ArrayBuffer(68),
+        });
+      },
+    };
+    win.Mp3Slice = { findFrameStart: () => 0, sliceMp3Window: () => null };
+    await S.precache('A');
+    await tick(8);
+    const mobileDecode = lastCall('decodeDeckBuffer');
+    ok(!!mobileDecode && mobileDecode[2] === '/api/audio/vidA',
+      'mobile : le repli décode le flux, jamais /api/scratch ('
+      + (mobileDecode && mobileDecode[2]) + ')');
+    delete win.ReactNativeWebView;
+    delete win.LocalAPI;
+    delete win.Mp3Slice;
+  }
+
+  // ===== STATE exposé ====
   ok(S.STATE.IDLE === 'idle' && S.STATE.LOADING === 'loading' && S.STATE.ENGAGED === 'engaged'
     && S.STATE.ERROR === 'error', 'les états sont exposés');
 

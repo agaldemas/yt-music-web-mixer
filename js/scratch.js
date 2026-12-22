@@ -536,7 +536,14 @@ function ensureBuffer(deck) {
     var playerState = player && typeof player._getState === 'function' ? player._getState() : null;
 
     var scratchUrl = url;
-    if (/\/api\/audio\//.test(url)) {
+    // Le shell Android n'expose pas `/api/scratch/:id` (la tranche de 3 min est
+    // rejouée par ffmpeg côté desktop) : la route répond 501 avec un corps JSON,
+    // que `decodeAudioData` ne sait pas décoder — après une tranche glissante
+    // ratée, la platine restait donc en erreur au lieu de se rabattre. Sur
+    // mobile on décode le flux lui-même, borné par `Range` dans
+    // `decodeDeckBuffer`. `ReactNativeWebView` est injecté par le shell (même
+    // marqueur que `queue-panel.js` / `folder-library.js`).
+    if (!window.ReactNativeWebView && /\/api\/audio\//.test(url)) {
       var target = new URL(url.replace('/api/audio/', '/api/scratch/'), window.location.href);
       target.searchParams.set('t', Math.round(currentTime));
       scratchUrl = target.href;
