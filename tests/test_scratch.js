@@ -461,6 +461,66 @@ function statusOf(deck) { return roots[deck].querySelector('.platter').attrs['da
   win.AudioEngine = keepAE;
   ok(true, 'les helpers tolèrent un AudioEngine absent');
 
+  // ===== Tranche réseau : jeton obligatoire, erreur non bouclée =====
+  // Le relais /api/audio/:id exige X-Local-Token. Un `fetch` nu y répond 403
+  // avec un petit corps JSON : ce corps ne doit jamais servir de taille de
+  // flux, sinon on découpe du JSON, le décodage échoue et la platine
+  // relançait la tranche en boucle sans jamais s'armer.
+  {
+    S.invalidateBuffer('A');
+    ae.buffer.A = null;
+    drain();
+    win.Mp3Slice = {
+      findFrameStart: () => 0,
+      sliceMp3Window: () => ({ buffer: new Uint8Array([1, 2, 3]), sliceStartSec: 0, sliceDurationSec: 120 }),
+    };
+    const fetches = [];
+    win.LocalAPI = {
+      fetch(url, options) {
+        fetches.push({ url, headers: (options && options.headers) || {} });
+        if (/^bytes=0-0$/.test((options && options.headers && options.headers.Range) || '')) {
+          return Promise.resolve({
+            ok: true, status: 206,
+            headers: { get: (k) => (k === 'content-range' ? 'bytes 0-0/3770608' : null) },
+          });
+        }
+        return Promise.resolve({ ok: true, status: 206, arrayBuffer: async () => new ArrayBuffer(2048) });
+      },
+    };
+    win.state.videoIds.A = 'vidA';
+    win.state.sourceKind.A = 'youtube';
+    await S.precache('A');
+    await tick(6);
+    ok(fetches.length >= 2 && fetches[0].url === '/api/audio/vidA',
+      'la tranche réseau passe par LocalAPI.fetch (jeton joint)');
+    ok(/^bytes=\d+-\d+$/.test(fetches[fetches.length - 1].headers.Range || ''),
+      'la plage demandée est bornée (' + fetches[fetches.length - 1].headers.Range + ')');
+    ok(callCount('decodeDeckBuffer') === 0, 'aucun décodage complet quand la tranche réussit');
+    ok(callCount('loadDeckBufferFromBlob') === 1, 'la tranche réseau est décodée une fois');
+
+    // 403 sur le flux : taille inconnue → pas de tranche, repli unique.
+    S.invalidateBuffer('A');
+    ae.buffer.A = null;
+    drain();
+    const fetches403 = [];
+    win.LocalAPI.fetch = (url, options) => {
+      fetches403.push(url);
+      return Promise.resolve({
+        ok: false, status: 403,
+        headers: { get: (k) => (k === 'content-length' ? '68' : null) },
+        arrayBuffer: async () => new ArrayBuffer(68),
+      });
+    };
+    await S.precache('A');
+    await tick(8);
+    ok(callCount('loadDeckBufferFromBlob') === 0, 'un 403 ne produit aucune tranche');
+    ok(fetches403.length <= 2, 'un 403 ne boucle pas (' + fetches403.length + ' requête(s))');
+    ok(callCount('decodeDeckBuffer') >= 1, 'un 403 retombe sur le décodage complet, une fois');
+
+    delete win.LocalAPI;
+    delete win.Mp3Slice;
+  }
+
   // ===== STATE exposé =====
   ok(S.STATE.IDLE === 'idle' && S.STATE.LOADING === 'loading' && S.STATE.ENGAGED === 'engaged'
     && S.STATE.ERROR === 'error', 'les états sont exposés');

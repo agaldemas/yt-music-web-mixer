@@ -52,6 +52,7 @@ const TESTS = [
   'test_identify_song.js',
   'test_shazam_local.js',
   'test_music_library.js',
+  'test_library_samples.js',
   'test_deck_messages.js',
   'test_visualizer.js',
   'test_scratch.js',

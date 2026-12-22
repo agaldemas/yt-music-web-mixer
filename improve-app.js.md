@@ -311,6 +311,14 @@ suite en parallèle d'une vérification navigateur sur cette machine.
       (`FolderLibrary.hasFolder() === false`) et je n'ai pas ouvert de sélecteur de dossier pendant le
       test. Ce chemin reste couvert par les assertions de `test_queue_row_play.js` (voie libre, fondu,
       bascule de moteur, repli bibliothèque serveur, échec → `release()` du mix).
+- [x] Fixtures réelles (`tests/samples/`), après coup : `tests/test_library_samples.js` sert
+      `awilo-longomba-coupe-bibamba.mp3`, `papi.wav` et `08-piste-8.mp3` par la **vraie** route
+      (`MUSIC_ROOT=tests/samples`) — 21 vérifications : octets identiques, `Range` → 206 avec
+      `Content-Range`, jeton obligatoire, `../` et chemin absolu refusés. Ajouté à `tests/run-all.js`.
+      ⚠️ La **lecture avec son** reste impossible dans l'outillage : HeadlessChrome 159 ne joue aucun
+      média (`<audio>` sur `blob:` valide → `readyState 0`, zéro événement) alors que `fetch()` et
+      `decodeAudioData()` fonctionnent sur le même fichier (264,0 s, 2 canaux, RMS 0,208). Constat
+      consigné dans `tests/samples/README.md`.
 
 **Non-vacuité.** Deux sabotages distincts :
 - `playQueueItem` neutralisé dans le module (`if (true) return Promise.resolve(false);`) →

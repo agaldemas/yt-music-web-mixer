@@ -18,9 +18,15 @@
 const fs = require('fs');
 const path = require('path');
 
-const MP3_PATH = path.resolve(__dirname, '..', 'Mandjou_QDIUL6T5GQU.mp3');
-if (!fs.existsSync(MP3_PATH)) {
-  console.error('ERREUR : MP3 manquant → ' + MP3_PATH);
+// Fixture déplacée dans tests/samples/ : on accepte encore la racine pour ne
+// pas casser une copie de travail plus ancienne.
+const MP3_CANDIDATES = [
+  path.resolve(__dirname, 'samples', 'Mandjou_QDIUL6T5GQU.mp3'),
+  path.resolve(__dirname, '..', 'Mandjou_QDIUL6T5GQU.mp3'),
+];
+const MP3_PATH = MP3_CANDIDATES.find((p) => fs.existsSync(p));
+if (!MP3_PATH) {
+  console.error('ERREUR : MP3 manquant → ' + MP3_CANDIDATES.join(' ou '));
   process.exit(2);
 }
 

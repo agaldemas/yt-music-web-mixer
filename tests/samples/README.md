@@ -29,3 +29,20 @@ ni d'un fichier présent sur la machine.
 
 - Poids : ces six fichiers pèsent ~19 Mo. Ils sont volontairement complets
   (empreinte Chromaprint sur la durée réelle), sauf le WAV de 30 s.
+
+## Lecture réelle (voie DJ)
+
+`tests/test_library_samples.js` sert ces fixtures par la vraie route du backend
+(`MUSIC_ROOT=tests/samples`, donc `GET /api/library/file`) et vérifie : octets
+identiques au fichier, `Range` → 206 avec `Content-Range` juste, jeton exigé,
+traversée `..` et chemin absolu refusés. C'est la moitié serveur de la lecture
+locale, celle que consomme `loadLocalUrl` (`js/deck-playback.js`).
+
+⚠️ **Un navigateur sans pipeline média ne peut pas jouer ces fichiers**, même en
+`blob:`. Vérifié le 2026-12-21 sur HeadlessChrome 159 utilisé par l'outillage :
+un `<audio>` neuf, créé avec une URL `blob:` pourtant valide, reste à
+`readyState 0` et n'émet aucun événement, alors que `fetch()` sur la même route
+rend 6,9 Mo de WAV et que `AudioContext.decodeAudioData()` décode le MP3
+(264,0 s, 2 canaux, 44,1 kHz, RMS 0,208, crête 1,0). Pour une vérification de
+lecture *avec* son, il faut un navigateur en mode fenêtré.
+

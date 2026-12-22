@@ -277,10 +277,23 @@
       'color:#08e');
   }
 
+  // Le flux /api/audio/:id exige X-Local-Token, qu'un `fetch` nu n'envoie pas :
+  // sans lui la tranche recevait un 403 JSON, dont le Content-Length (68) servait
+  // de taille de morceau → découpage d'un corps d'erreur → décodage impossible →
+  // relance en boucle et aucun armement. Tout passe donc par LocalAPI.fetch, qui
+  // joint le jeton (et le rafraîchit sur 403).
+  function scratchFetch(url, options) {
+    var f = (window.LocalAPI && typeof window.LocalAPI.fetch === 'function') ? window.LocalAPI.fetch : fetch;
+    return f(url, options);
+  }
+
   /** Taille totale du flux (octets), mémorisée par URL. */
   function totalBytesOf(url) {
     if (BYTE_SIZE_CACHE[url]) return Promise.resolve(BYTE_SIZE_CACHE[url]);
-    return fetch(url, { headers: { Range: 'bytes=0-0' } }).then(function (res) {
+    return scratchFetch(url, { headers: { Range: 'bytes=0-0' } }).then(function (res) {
+      // Une réponse d'erreur n'a pas de taille de flux : son Content-Length
+      // décrit le message JSON, pas l'audio.
+      if (!res.ok && res.status !== 206) return 0;
       var range = res.headers.get('content-range') || '';
       var match = /\/(\d+)$/.exec(range);
       var total = match ? parseInt(match[1], 10) : 0;
@@ -295,7 +308,7 @@
 
   /** Télécharge une plage d'octets du flux (206 attendu). */
   function fetchByteRange(url, startByte, endByte) {
-    return fetch(url, { headers: { Range: 'bytes=' + startByte + '-' + endByte } })
+    return scratchFetch(url, { headers: { Range: 'bytes=' + startByte + '-' + endByte } })
       .then(function (res) {
         if (!res.ok && res.status !== 206) throw new Error('HTTP ' + res.status);
         return res.arrayBuffer();
@@ -309,6 +322,9 @@
     var AE = window.AudioEngine;
     var p = platters[deck];
     if (!AE || !p || !window.Mp3Slice) return null;
+    // Verrou posé après une tranche ratée : le repli complet a la main jusqu'au
+    // prochain morceau (invalidateBuffer le lève).
+    if (p.windowDisabled) return null;
 
     var player = window.state && window.state.players ? window.state.players[deck] : null;
     var playerState = player && typeof player._getState === 'function' ? player._getState() : null;
@@ -353,7 +369,11 @@
 
     // --- Flux du serveur embarqué : plage HTTP bornée ---
     var url = getStreamUrlForDeck(deck);
-    if (!url || !duration || !/\/api\/audio\//.test(url)) return null;
+    // Flux bornables servis par le backend (relais audio, bibliothèque du
+    // dossier musique, dossier mobile) : tous acceptent Range, donc tous se
+    // découpent. Les fichiers locaux choisis dans le navigateur passent par la
+    // branche « octets en mémoire » ci-dessus.
+    if (!url || !duration || !/\/api\/(audio|library\/file|mobile-folder\/file)/.test(url)) return null;
 
     var remoteStart = now();
     return totalBytesOf(url).then(function (totalBytes) {
@@ -426,12 +446,28 @@ function ensureBuffer(deck) {
       p.loading = true;
       if (p.active) setState(deck, STATE_LOADING, 'Découpage…');
       p.loadPromise = windowLoad.then(function (decoded) {
+        // Tranche impossible (taille de flux inconnue : 403, en-têtes absents) :
+        // la promesse se résout SANS buffer. Sans ce repli, la platine restait
+        // sans buffer et ne s'armait jamais.
+        if (!decoded) {
+          p.loading = false;
+          p.loadPromise = null;
+          p.windowStart = null;
+          p.windowEnd = null;
+          p.windowDisabled = true;
+          console.warn('[scratch:' + deck + '] tranche sans buffer → décodage complet de secours');
+          return ensureBuffer(deck);
+        }
         return decoded;
       }, function (err) {
         p.loading = false;
         p.loadPromise = null;
         p.windowStart = null;
         p.windowEnd = null;
+        // Une seule tentative de découpage par piste : sans ce verrou, un échec
+        // de tranche relançait ensureBuffer → loadWindow → même échec, en
+        // boucle, et la platine restait sur « Découpage… » sans jamais s'armer.
+        p.windowDisabled = true;
         console.warn('[scratch:' + deck + '] tranche échouée → décodage complet de secours:', err && err.message);
         return ensureBuffer(deck);
       });
@@ -913,6 +949,7 @@ function disengage(deck) {
     p.windowStart = null;
     p.windowEnd = null;
     p.windowVideoId = '';
+    p.windowDisabled = false;
     BYTE_SIZE_CACHE = {};
     if (window.AudioEngine && typeof window.AudioEngine.clearDeckBuffer === 'function') {
       try { window.AudioEngine.clearDeckBuffer(deck); } catch (e) {}
