@@ -1,62 +1,175 @@
 # Tests — YT Music Web Mixer
 
-Suite de tests Node.js pour les modules JS purs (sans navigateur).
-Cible : validation offline des modules Web Audio API et Piped avant
-intégration dans l'UI.
+Suite Node.js, sans navigateur : chaque fichier `test_*.js` charge le vrai
+module, lui injecte un faux DOM (`jsdom`) ou un faux graphe Web Audio, et sort
+en code 1 à la première assertion en échec. `npm test` enchaîne 55 suites
+(`tests/run-all.js`) ; un fichier ajouté doit être enregistré dans ce tableau,
+sinon il ne tourne jamais.
 
 ## Prérequis
 
-- Node.js ≥ 18 (utilise `fetch`, `AbortSignal.timeout`, top-level await-friendly)
-- Connexion Internet pour les tests Piped (interrogent les instances publiques)
+- Node.js `^22.12` ou `^24` (voir `engines` dans `package.json`)
+- `jsdom` (dépendance du projet) ; `shazamio-core` pour l'identification locale
+- Aucun réseau pour `npm test` : les suites qui interrogent Piped ou YouTube
+  sortent dans `npm run test:network`, et les fixtures audio vivent dans
+  `tests/samples/`
 
-## Lancer tous les tests
-
-```bash
-node tests/run-all.js
-```
-
-## Lancer un test individuel
+## Commandes
 
 ```bash
-# Test du module audio-engine (mock Web Audio API, 92 assertions)
-node tests/test_audio_engine.js
-
-# Test du module piped-streams (API Piped réelle)
-node tests/test_piped_streams.js
-
-# Test isolation cache + multi-vidéos Piped
-node tests/test_multi.js
-
-# Validation phase 0 : container MP4 contient une piste audio (CORS)
-node tests/test_audio_track.js
+npm test            # toute la suite (55 fichiers)
+npm run check:syntax # node --check sur js/, server/, tests/
+npm run i18n:check   # cohérence des fichiers de locale
+npm run cov          # couverture V8 ligne à ligne (outil, jamais dans npm test)
+npm run test:network # intégration Piped réelle : test_multi, test_audio_track
 ```
 
-## Couverture
+Un seul fichier : `node tests/test_playlist_mix.js`.
 
-| Fichier | Module testé | Dépendances externes |
-|---|---|---|
-| `test_audio_engine.js` | `js/audio-engine.js` | Aucune (mock Web Audio API) |
-| `test_piped_streams.js` | `js/piped-streams.js` + `js/config.js` | 1 instance Piped (`api.piped.private.coffee`) |
-| `test_multi.js` | `js/piped-streams.js` | Idem, 3 vidéos différentes |
-| `test_audio_track.js` | `js/piped-streams.js` | Idem + téléchargement MP4 (Range request) |
+## Catalogue
 
-## Notes
+### Graphe audio et transport
 
-- Les tests `test_piped_streams.js`, `test_multi.js` et `test_audio_track.js`
-  dépendent de la disponibilité de l'instance Piped publique. Si elle est
-  down, les tests échouent. Voir `js/config.js` `PIPED_INSTANCES` pour la
-  liste des instances.
-- `test_audio_engine.js` n'a aucune dépendance réseau (mock local). Il
-  peut être lancé en CI sans connectivité Internet.
-- Les chemins sont relatifs (`path.resolve(__dirname, '..')`), donc la
-  suite est portable quel que soit le répertoire de travail.
+| Fichier | Ce qu'il vérifie |
+|---|---|
+| `test_audio_engine.js` | Graphe partagé : crossfade, EQ, filtre, cycle de vie (mock Web Audio) |
+| `test_audio_engine_voice.js` | Crossfade en rampe, décodage XHR, rate/seek du scratch, chaîne voix-off |
+| `test_audio_player.js` | `AudioPlayer` : lecture, chargement local, changement de source |
+| `test_mixer.js` | Crossfader, transport, synchronisation, bascule de mode |
+| `test_bpm_detector.js` | Détection BPM et sync sur analyseurs synthétiques |
+| `test_visualizer.js` | Cycle de vie, appels de dessin, throttling des frames |
+| `test_track_waveform.js` | Génération du tracé SVG (transport DJ et séquenceur) |
+| `test_track_silence.js` | Silence de tête et vraie fin mesurés sur des signaux synthétiques |
+| `test_audio_info.js` | En-tête technique d'un fichier local (dossier, bibliothèque, URL de cache) |
+
+### Platine scratch
+
+| Fichier | Ce qu'il vérifie |
+|---|---|
+| `test_scratch.js` | Câblage de la platine, engage/release, clamp du rate, chemins de buffer |
+| `test_scratch_slice.js` | Tranche HTTP légère pour les sources supportées |
+| `test_scratch_window.js` | Géométrie de la fenêtre ±60 s et alignement des frames |
+| `test_local_scratch_e2e.js` | Fichier local : chargement du buffer, engage, release (bout en bout) |
+
+### Sources et lecteurs
+
+| Fichier | Ce qu'il vérifie |
+|---|---|
+| `test_youtube.js` | Wrapper IFrame : création, événements, destruction |
+| `test_soundcloud_player.js` | Widget SoundCloud aligné sur l'interface lecteur commune |
+| `test_soundcloud_modes.js` | Choix du catalogue SoundCloud et transitions de mode |
+| `test_piped_streams.js` | Sélection de flux Piped, cache, repli, rafraîchissement |
+
+### Backend local
+
+| Fichier | Ce qu'il vérifie |
+|---|---|
+| `test_server.js` | Isolement de l'app Express, routes API, sécurité, readiness |
+| `test_soundcloud_server.js` | Recherche SoundCloud, résolution, cache MP3, Range, auth |
+| `test_extract.js` | Cache d'extraction, dédoublonnage, arguments `yt-dlp`, classification d'erreurs |
+| `test_description_prefetch.js` | Préchargement authentifié des métadonnées : ordonnancement, dédoublonnage |
+| `test_task_queue.js` | File de tâches bornée : concurrence et ordonnancement |
+| `test_local_api.js` | Jeton de session, injection d'en-tête, reprise sur 403 |
+| `test_messages.js` | Messages DJ : FIFO, arbitrage de claim, validation, expiration, protection API |
+
+### Identification locale et ID3
+
+| Fichier | Ce qu'il vérifie |
+|---|---|
+| `test_id3.js` | Lecture et écriture des tags ID3 supportés |
+| `test_id3_write.js` | Mise à jour de texte sans toucher aux octets audio ni aux frames tierces |
+| `test_identify_routes.js` | Routes d'identification : confinement des fichiers, tags préservés |
+| `test_identify_song.js` | Fenêtre d'identification et flux de sauvegarde confirmé |
+| `test_identify_samples.js` | Formats acceptés sur les fixtures réelles (`YTWM_ONLINE_TESTS=1` pour l'appel en ligne) |
+| `test_music_recognition.js` | Signatures Shazam locales et métadonnées, sans clé |
+| `test_shazam_local.js` | Wrapper de signature dans la page et mapping du payload |
+
+### Bibliothèque locale
+
+| Fichier | Ce qu'il vérifie |
+|---|---|
+| `test_library.js` | Détection de racine, confinement des chemins, streaming local |
+| `test_music_library.js` | État de la bibliothèque servie et URLs de flux autorisées |
+| `test_library_samples.js` | Fixtures servies par la vraie route (`MUSIC_ROOT=tests/samples`) |
+| `test_folder_library.js` | Scan d'un dossier choisi, résolution, persistance, `playlist.json` |
+| `test_local_load.js` | Sélecteur de fichier, échecs de chargement, repli des helpers ID3 |
+| `test_local_save.js` | Préparation d'une piste locale, disponibilité du cache, téléchargement MP3 |
+| `test_loop_export.js` | Export MP3 complet et export de boucle borné par les cues |
+| `test_peaks_progressive.js` | Décodage progressif des pics : mémoire bornée sur piste longue |
+
+### Playlist et enchaînement
+
+| Fichier | Ce qu'il vérifie |
+|---|---|
+| `test_queue_playlist.js` | Ordre persistant, mutations, survie au redémarrage |
+| `test_queue_batching.js` | Écritures groupées : une seule écriture atomique par rafale |
+| `test_queue_routes.js` | Routes HTTP de la file, noms de fichiers pointés préservés |
+| `test_queue_rename.js` | Renommage d'une entrée : position conservée, chemin assaini |
+| `test_queue_panel.js` | Popup ♫ Playlist : recherche, coches, tête de playlist, rendu, métadonnées |
+| `test_playlist_covers.js` | Pochettes ID3 paresseuses des lignes locales |
+| `test_queue_row_play.js` | `▶` d'une ligne : voie libre et fondu vers elle |
+| `test_playlist_mix.js` | Mix automatique A→B→A : alternance, préchargement, calendrier du fondu, périmètre |
+
+### UI, démarrage, séquenceur, mobile
+
+| Fichier | Ce qu'il vérifie |
+|---|---|
+| `test_app_boot.js` | La vraie page démarre dans `jsdom` et se câble sans erreur |
+| `test_search_panel.js` | États de la recherche, repli de fournisseur, sélection, échap |
+| `test_now_playing.js` | Mise à jour du titre et réponses périmées selon le mode |
+| `test_deck_messages.js` | Client de messages inter-fenêtres : tête FIFO, claim, envoi, SSE |
+| `test_i18n.js` | Catalogues de locale statiques et rendu FR/EN sur HTTP et `file://` |
+| `test_factory_presets.js` | Presets du séquenceur : chargement, patterns, câblage des modules |
+| `test_sequencer_sample_track.js` | Import d'un sample local : boucle, transport, suppression |
+| `test_mobile_background_audio.js` | Passage en arrière-plan Android : relais audio local des voies YouTube |
+
+## Tests de non-régression
+
+Règle du dépôt : **tout incident corrigé laisse une assertion qui échouerait
+sans le correctif**, dans la suite du module concerné, avec un commentaire qui
+nomme le cas réel. Un correctif sans test n'est pas terminé.
+
+Exemples en place :
+
+- **Scratch** — platine armée sur une piste du backend (`test_scratch.js`),
+  fenêtre ±60 s et alignement (`test_scratch_window.js`), tranche HTTP
+  (`test_scratch_slice.js`), release sans snap-back et fichier local de bout en
+  bout (`test_local_scratch_e2e.js`).
+- **Fichiers AppleDouble** (`._morceau.mp3`) — `test_queue_panel.js`,
+  `test_queue_playlist.js`, `test_folder_library.js`, `test_library_samples.js`.
+- **Périmètre de recherche** — `test_playlist_mix.js` (`plan()` pur : ordre
+  filtré, positions d'origine, fin du périmètre) et `test_queue_panel.js`
+  (`top()` / `upcoming()` restent dans les lignes affichées).
+
+## Hors de `npm test`
+
+Outils (lancer à la main) :
+
+| Fichier | Rôle |
+|---|---|
+| `check-syntax.js` | `node --check` sur tout le JS maintenu (`npm run check:syntax`) |
+| `coverage.js` | Couverture ligne à ligne depuis les dumps V8 (`npm run cov`) |
+| `run-all.js` | Enchaîne la suite et renvoie le statut agrégé |
+| `run-network.js` | Intégration réseau : `test_multi.js`, `test_audio_track.js` |
+| `cdp-runner.js` | Joue une page de test HTML dans Chrome headless via CDP (exige `ws`) |
+
+Diagnostics et sondes, **non bloquants** (ils impriment une trace et sortent en
+0) : `test_scratch_release.js`, `test_scratch_detective.js`. Sondes réseau
+ponctuelles : `test-assembly.js`, `test-chunk-relay.js`, `test-muxed.js`,
+`test-youtubei.js`. Validateurs historiques de `sequencer.html` :
+`validate_sequencer_html.js`, `validate_sequencer_drumkit.js` — ils inspectent
+un balisage qui a divergé et restent rouges ; ne pas les mettre dans la suite
+sans les remettre à jour.
 
 ## Fixtures audio
 
-`tests/samples/` contient les fichiers audio réels des tests (MP3 et WAV) :
-la suite ne dépend d'aucun volume externe. Voir `tests/samples/README.md`.
+`tests/samples/` contient les fichiers audio réels (MP3 et WAV) : la suite ne
+dépend d'aucun volume externe. Voir `tests/samples/README.md`.
+
 Un test qui a besoin d'un dossier musique copie la fixture dans un dossier
-temporaire ; une fixture absente produit un `SKIP:` et non un échec.
+temporaire (`fs.mkdtempSync`) ; une fixture absente produit un `SKIP:` et non
+un échec. Aucun chemin absolu vers un volume externe ne doit apparaître dans un
+test.
 
 `test_identify_samples.js` vérifie hors réseau que chaque format est accepté
 (`audio-info`, route `/api/identify`), que `shazamio-core` en extrait une

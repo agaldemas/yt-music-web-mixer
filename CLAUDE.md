@@ -123,7 +123,7 @@ yt-music-web-mixer/
 
 ## 🧪 Testing
 
-- For new features and bug fixes, run `npm test` and `npm run check:syntax` (plus `npm run i18n:check` when locale files change). For browser/API changes, also smoke-test the live app on `http://127.0.0.1:5410`; confirm the port is free before starting it and stop only the PID you started.
+- For new features and bug fixes, run `npm test` and `npm run check:syntax` (plus `npm run i18n:check` when locale files change). For browser/API changes, also smoke-test the live app on `http://127.0.0.1:5410`; confirm the port is free before starting it and stop only the PID you started. `tests/README.md` catalogues the 55 suites: a new `test_*.js` only runs once registered in `tests/run-all.js`, and every fixed incident leaves an assertion that fails without the fix.
 
 ## 📱 Android app (`mobile/`)
 
