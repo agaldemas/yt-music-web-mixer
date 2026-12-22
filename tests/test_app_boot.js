@@ -190,6 +190,15 @@ function hasListener(win, selector, type) {
   const sendBtn = win.document.querySelector('.deck-msg-send[data-deck="A"]');
   ok(!!sendBtn && sendBtn.disabled === true, '« + ajout » désactivé sans piste chargée');
 
+  // --- Étape 3 : modes de lecture et cycle de vie des lecteurs --------------
+  ok(typeof win.DeckMode === 'object'
+    && typeof win.DeckMode.createDeckPlayer === 'function'
+    && typeof win.DeckMode.switchTo === 'function', 'window.DeckMode exposé');
+  win.document.getElementById('player-mode-btn').click();
+  ok(win.document.getElementById('player-mode-menu').hidden === false, 'menu de mode s\'ouvre au clic');
+  ok(win.document.querySelectorAll('#player-mode-menu [data-mode]').length === 3,
+    'menu de mode liste YouTube, SoundCloud et DJ');
+
   process.removeListener('unhandledRejection', onRejection);
   dom.window.close();
 

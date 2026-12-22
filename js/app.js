@@ -86,12 +86,6 @@
   };
 
   const decks = ['A', 'B'];
-  const modeLabels = { iframe: 'YouTube', soundcloud: 'SoundCloud', piped: 'DJ' };
-  const modeMemory = {
-    last: { youtube: {}, soundcloud: {} }, dj: {}, replacements: {},
-  };
-  const playerEpoch = { A: 0, B: 0 };
-  let switching = false;
   var manualQueuePlayGeneration = 0;
 
   // ===== Helpers UI =====
@@ -589,562 +583,7 @@
   }
 
   // Mode de lecture persisté ('auto' | 'piped' | 'iframe'), défaut CFG.PLAYER_MODE_DEFAULT
-  function loadPlayerMode() {
-    var m = lsGet(CFG.STORAGE_KEYS.PLAYER_MODE, null);
-    if (m === 'auto' || Object.hasOwn(modeLabels, m)) return m;
-    return CFG.PLAYER_MODE_DEFAULT || 'auto';
-  }
-
-  function persistPlayerMode(mode) {
-    lsSet(CFG.STORAGE_KEYS.PLAYER_MODE, mode);
-  }
-
-  // ===== Mode de lecture (dual mode) =====
-
-  // Teste l'état de Piped au démarrage. On distingue deux notions :
-  //   - reachable : l'instance répond (elle est vivante). Un 500 anti-bot
-  //     ("Sign in to confirm you're not a bot") compte comme reachable —
-  //     l'instance est UP, c'est juste la vidéo de test que YouTube bloque.
-  //   - playable : la vidéo de test renvoie réellement des flux.
-  // Le bouton de bascule n'est verrouillé que si Piped n'est PAS reachable.
-  // Le mode 'auto' démarre en Piped si playable, sinon en IFrame (sûr).
-  function probePiped() {
-    if (!PipedStreams) return Promise.resolve({ reachable: false, playable: false });
-    var localHealth = (window.LocalAPI && window.LocalAPI.getHealth)
-      ? window.LocalAPI.getHealth()
-      : Promise.resolve({ ok: false, ready: false, capabilities: { audio: false } });
-    return localHealth.then(function (health) {
-      state.audioAvailable = !!(health && health.capabilities && health.capabilities.audio);
-      if (state.audioAvailable) return { reachable: true, playable: true, local: true };
-      // Le probe public est volontairement explicite; il n'est plus utilisé au boot auto.
-      return PipedStreams.fetchStreamInfo(CFG.TEST_VIDEO_A).then(function (entry) {
-        return { reachable: true, playable: !!(entry && entry.bestAudio), local: false };
-      }).catch(function (err) {
-        if (err && err.isAntiBot) return { reachable: true, playable: false, local: false };
-        return { reachable: false, playable: false, local: false };
-      });
-    });
-  }
-
-  // Applique la classe de mode sur <body> (hooks CSS pour l'UI DJ future).
-  function applyModeBodyClass(mode) {
-    document.body.classList.toggle('mode-piped', mode === 'piped');
-    document.body.classList.toggle('mode-iframe', mode !== 'piped');
-    document.body.classList.toggle('mode-soundcloud', mode === 'soundcloud');
-  }
-
-  // Met à jour le bouton global de bascule (libellé + état désactivé).
-  // Désactivé quand on est en IFrame ET que Piped est injoignable (bascule
-  // impossible vers Piped). En Piped, on peut toujours revenir en IFrame.
-  function updateModeButton() {
-    var btn = byId('player-mode-btn');
-    if (!btn) return;
-    btn.textContent = modeLabels[state.resolvedMode] + ' ▾';
-    document.querySelectorAll('#player-mode-menu [data-mode]').forEach(function (item) {
-      item.setAttribute('aria-checked', String(item.dataset.mode === state.resolvedMode));
-      if (item.dataset.mode === 'soundcloud') item.hidden = !state.soundCloudAvailable;
-    });
-  }
-
-  // Synchronise le <select> de la modal Paramètres avec l'état courant.
-  function syncSettingsModeSelect() {
-    var sel = byId('player-mode-select');
-    if (sel) {
-      const soundcloud = sel.querySelector('option[value="soundcloud"]');
-      if (soundcloud) soundcloud.hidden = soundcloud.disabled = !state.soundCloudAvailable;
-      sel.value = state.playerMode === 'soundcloud' && !state.soundCloudAvailable ? state.resolvedMode : state.playerMode;
-    }
-  }
-
-  // ===== Alerte fallback Piped → IFrame =====
-
-  function showPipedFallbackAlert() {
-    // Ne s'affiche qu'en mode Piped (sinon on est déjà en IFrame).
-    if (state.resolvedMode !== 'piped') return;
-    var el = byId('piped-fallback-alert');
-    if (el) el.hidden = false;
-  }
-
-  function hidePipedFallbackAlert() {
-    var el = byId('piped-fallback-alert');
-    if (el) el.hidden = true;
-  }
-
-  // ===== Câblage des contrôles de mode =====
-
-  function wireModeButton() {
-    var btn = document.getElementById('player-mode-btn');
-    const menu = document.getElementById('player-mode-menu');
-    if (!btn || !menu) return;
-    const items = () => Array.from(menu.querySelectorAll('button:not([hidden])'));
-    function close(focus) {
-      menu.hidden = true;
-      btn.setAttribute('aria-expanded', 'false');
-      if (focus) btn.focus();
-    }
-    function open(last) {
-      menu.hidden = false;
-      btn.setAttribute('aria-expanded', 'true');
-      const choices = items();
-      (last ? choices.at(-1) : choices.find(i => i.dataset.mode === state.resolvedMode) || choices[0])?.focus();
-    }
-    btn.addEventListener('click', () => { if (menu.hidden) open(false); else close(false); });
-    btn.addEventListener('keydown', event => {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); open(event.key === 'ArrowUp'); }
-    });
-    menu.addEventListener('keydown', event => {
-      if (event.key === 'Tab') { close(true); return; }
-      if (!['Escape', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-      event.preventDefault();
-      if (event.key === 'Escape') { event.stopPropagation(); close(true); return; }
-      const choices = items();
-      const at = choices.indexOf(document.activeElement);
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1
-        : (at + (event.key === 'ArrowUp' ? -1 : 1) + choices.length) % choices.length;
-      choices[next]?.focus();
-    });
-    document.addEventListener('pointerdown', event => {
-      if (!menu.hidden && !menu.contains(event.target) && !btn.contains(event.target)) close(false);
-    });
-    menu.addEventListener('click', async function (event) {
-      const target = event.target.closest('[data-mode]')?.dataset.mode;
-      if (!target) return;
-      close(true);
-      if (await switchResolvedMode(target)) { state.playerMode = target; persistPlayerMode(target); }
-      syncSettingsModeSelect();
-    });
-  }
-
-  function wireSettingsModeSelect() {
-    var sel = document.getElementById('player-mode-select');
-    var status = document.getElementById('player-mode-status');
-    if (!sel) return;
-
-    function showStatus(key, ok, params) {
-      if (!status) return;
-      if (!key) {
-        status.textContent = '';
-        status.removeAttribute('data-i18n');
-        status.removeAttribute('data-i18n-text-params');
-        status.className = 'modal-status';
-        status.hidden = true;
-        return;
-      }
-      if (window.I18n) window.I18n.bindText(status, key, params);
-      status.className = 'modal-status ' + (ok ? 'modal-status-ok' : 'modal-status-err');
-      status.hidden = false;
-    }
-
-    sel.addEventListener('change', function () {
-      var m = sel.value;
-      showStatus('', true);
-      if (m === 'auto') {
-        // 'auto' n'est atteignable que depuis ce menu : on persiste et on
-        // résout maintenant (Piped si dispo, sinon IFrame).
-        state.playerMode = 'auto';
-        persistPlayerMode('auto');
-        showStatus('settings.mode.detecting', true);
-        probePiped().then(function (pr) {
-          state.pipedAvailable = pr.reachable;
-          updateModeButton();
-          switchResolvedMode(pr.playable ? 'piped' : 'iframe').then(function () {
-            showStatus(pr.playable ? 'settings.mode.autoDjAvailable' : 'settings.mode.autoDjUnavailable', pr.reachable);
-          });
-        });
-      } else {
-        switchResolvedMode(m).then(function (ok) {
-          if (ok) {
-            state.playerMode = m;
-            persistPlayerMode(m);
-            showStatus('settings.mode.enabled', true, { mode: modeLabels[m] });
-          } else {
-            showStatus('settings.mode.switchFailed', false);
-          }
-          syncSettingsModeSelect();
-        });
-      }
-    });
-  }
-
-  function wireFallbackAlert() {
-    var switchBtn = document.getElementById('pfa-switch');
-    var dismissBtn = document.getElementById('pfa-dismiss');
-    if (switchBtn) {
-      switchBtn.addEventListener('click', function () {
-        hidePipedFallbackAlert();
-        switchResolvedMode('iframe').then(function (ok) {
-          if (ok) { state.playerMode = 'iframe'; persistPlayerMode('iframe'); }
-          syncSettingsModeSelect();
-        });
-      });
-    }
-    if (dismissBtn) {
-      dismissBtn.addEventListener('click', function () { hidePipedFallbackAlert(); });
-    }
-  }
-
-  // ===== Création / destruction des lecteurs =====
-
-  // Reconstruit le <div id="player-X"> (YT.Player remplace ce div par un
-  // iframe ; avant de recréer un lecteur IFrame, il faut remettre le div).
-  function resetPlayerDiv(deck) {
-    var id = 'player-' + deck;
-    var existing = document.getElementById(id);
-    var container = document.querySelector('.deck[data-deck="' + deck + '"] .deck-player');
-    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
-    if (container) {
-      var div = document.createElement('div');
-      div.id = id;
-      container.appendChild(div);
-    }
-  }
-
-  // Masque le démontage/remontage du lecteur pendant un changement de moteur.
-  // L'iframe vidéo disparaît forcément à la bascule (le mode DJ est audio seul),
-  // mais l'utilisateur ne doit pas voir un cadre vide : un voile sombre couvre
-  // la zone le temps que le nouveau lecteur soit monté.
-  var switchingTimers = { A: null, B: null };
-
-  function setDeckSwitching(deck, on, label) {
-    var container = document.querySelector('.deck[data-deck="' + deck + '"] .deck-player');
-    if (!container) return;
-    if (switchingTimers[deck]) {
-      clearTimeout(switchingTimers[deck]);
-      switchingTimers[deck] = null;
-    }
-    if (on) {
-      container.setAttribute('data-switching-label', label || 'Changement de moteur…');
-      container.classList.add('is-switching');
-      return;
-    }
-    // On laisse le nouveau lecteur s'installer avant de retirer le voile.
-    switchingTimers[deck] = setTimeout(function () {
-      switchingTimers[deck] = null;
-      container.classList.remove('is-switching');
-      container.removeAttribute('data-switching-label');
-    }, 600);
-  }
-
-  // Détruit proprement le lecteur d'une voie (audio Piped ou iframe YouTube).
-  // - Piped : déconnecte la chaîne Web Audio + retire l'élément <audio>.
   // - IFrame : retire l'iframe et recrée le div placeholder.
-  function teardownPlayer(deck) {
-    playerEpoch[deck] += 1;
-    var p = state.players[deck];
-    if (p) {
-      try { if (typeof p.pauseVideo === 'function') p.pauseVideo(); } catch (e) {}
-    }
-    var backend = state.backendMode[deck] || state.playerType[deck];
-    if (backend === 'piped') {
-      if (AudioEngine && AudioEngine.hasDeck(deck)) AudioEngine.destroyDeckChain(deck);
-      if (p && typeof p.dispose === 'function') { try { p.dispose(); } catch (e) {} }
-      else if (p && typeof p._getAudioElement === 'function') {
-        var audio = p._getAudioElement();
-        if (audio && audio.parentNode) audio.parentNode.removeChild(audio);
-      }
-    } else {
-      // Détruit l'iframe et ses callbacks avant de recréer le conteneur.
-      if (p && typeof p.dispose === 'function') p.dispose();
-      resetPlayerDiv(deck);
-    }
-    if (DeckTransport) DeckTransport.clearDownloadStatus(deck);
-    state.players[deck] = null;
-    state.ready[deck] = false;
-    state.pendingVideoId[deck] = '';
-    state.sourceKind[deck] = 'youtube';
-  }
-
-  // Crée le lecteur d'une voie selon le mode résolu. `restore` (optionnel)
-  // permet de reprendre lecture + position après une bascule de mode :
-  //   { videoId, currentTime, wasPlaying }
-  function createDeckPlayer(deck, videoId, restore) {
-    // restore (optionnel) : reprise ONE-SHOT après une bascule de mode. On
-    // l'isole dans pendingRestore car l'<audio> Piped réémet onReady à chaque
-    // canplay (changement de vidéo) — il ne faut pas réappliquer la position
-    // d'origine sur une vidéo nouvellement sélectionnée.
-    var pendingRestore = restore
-      ? { ...restore }
-      : null;
-    const playerElId = 'player-' + deck;
-    const backend = state.resolvedMode;
-    const usePiped = backend === 'piped';
-    const useSoundCloud = backend === 'soundcloud';
-    const epoch = ++playerEpoch[deck];
-    state.backendMode[deck] = backend;
-    state.playerType[deck] = state.backendMode[deck];
-    state.videoIds[deck] = videoId || '';
-
-    // Callbacks communs aux deux backends (interface unifiée).
-    const callbacks = {
-      onReady: function () {
-        if (epoch !== playerEpoch[deck]) return;
-        state.ready[deck] = true;
-        state.playbackErrors[deck] = null;
-        state.backendMode[deck] = backend;
-        state.playerType[deck] = state.backendMode[deck];
-        const player = state.players[deck];
-        if (state.pendingVideoId[deck] && player) {
-          var pendingId = state.pendingVideoId[deck];
-          state.pendingVideoId[deck] = '';
-          if (typeof player.loadVideoById === 'function') player.loadVideoById(pendingId);
-        }
-        // Ré-appliquer l'état mute courant (préservé au-delà du wrapper).
-        if (state.muted[deck]) {
-          if (player && typeof player.mute === 'function') player.mute();
-        } else if (player && typeof player.unMute === 'function') {
-          player.unMute();
-        }
-        Mixer.applyVolumes();
-        hidePlaceholder(deck);
-        clearDeckError(deck);
-        if (state.sourceKind[deck] === 'soundcloud') state.searches[deck]?.markActive?.(state.videoIds[deck]);
-        updateNowPlaying(deck);
-        // Ré-applique les réglages DJ persistés (EQ + filtre) sur la chaîne
-        // (re)créée — les nœuds Web Audio sont neufs, ils repartent à 0.
-        restoreDeckDj(deck);
-        // (Re)branche le visualiseur de la voie sur son nouvel AnalyserNode.
-        attachDeckVisualizer(deck);
-        // Cue imposé par un message DJ : appliqué une seule fois, et seulement
-        // si la piste courante est toujours celle du message.
-        if (state.pendingCue[deck] && player) {
-          var pc = state.pendingCue[deck];
-          if (pc.videoId === state.videoIds[deck] && pc.source === state.sourceKind[deck]) {
-            state.pendingCue[deck] = null;
-            if (typeof player.seekTo === 'function') player.seekTo(pc.cueAt);
-            showCueReadyBanner(deck, pc.cueAt);
-          }
-        }
-        // Reprise one-shot après bascule : restaurer position + lecture, une
-        // seule fois (pendingRestore est immédiatement consommé).
-        if (pendingRestore) {
-          var r = pendingRestore;
-          pendingRestore = null;
-          const sameTrack = r.videoId === state.videoIds[deck] && r.source === state.sourceKind[deck]
-            && (!r.file || r.file === state.localFiles[deck]);
-          if (sameTrack && r.currentTime && player && typeof player.seekTo === 'function') {
-            player.seekTo(r.currentTime);
-          }
-          if (sameTrack && r.wasPlaying && player && typeof player.playVideo === 'function') {
-            player.playVideo();
-          }
-        }
-      },
-      onStateChange: function (evt) {
-        if (epoch !== playerEpoch[deck]) return;
-        // Notifie l'UI de transport (icône play/pause + spinner de buffering).
-        // On force toujours la mise à jour (même si l'état n'a pas changé)
-        // pour resynchroniser l'icône après un échec de play() optimiste.
-        if (DeckTransport) DeckTransport.onStateChange(deck, evt && evt.data);
-        // Lecture démarrée : le bandeau « prêt au cue » a rempli son rôle.
-        if (evt && evt.data === STATE.PLAYING) clearCueReadyBanner(deck);
-        if (!usePiped && evt && [STATE.CUED, STATE.PLAYING, STATE.PAUSED].includes(evt.data)) {
-          updateNowPlaying(deck);
-        }
-        // Scratch (phase 11) : on précharge SYSTÉMATIQUEMENT le buffer PCM en
-        // mémoire dès que le morceau est exploitable (CUED = chargé/ready) ou
-        // lancé (PLAYING). Plus on déclenche tôt, plus le buffer est prêt au
-        // moment du clic platine → engage instantané, plus de "Chargement…".
-        // precache() est idempotent : ne fait rien si déjà prêt ou en cours.
-        if (state.resolvedMode === 'piped' && Scratch
-          && evt && (evt.data === STATE.CUED || evt.data === STATE.PLAYING)) {
-          try { Scratch.precache(deck); } catch (e) { /* silencieux */ }
-        }
-      },
-      onError: function (err) {
-        if (epoch !== playerEpoch[deck]) return;
-        state.playbackErrors[deck] = err || new Error('Erreur de lecture.');
-        // En mode Piped, une erreur de lecture non récupérable (URL expirée,
-        // instances down, CORS) dégrade le mixage : on propose le fallback
-        // global vers IFrame (jamais de mode hybride laissé en place).
-        if (backend === 'piped' && state.sourceKind[deck] === 'soundcloud' && err?.code === 'preview-only') {
-          state.searches[deck]?.markPreviewOnly(state.videoIds[deck]);
-        }
-        if (state.resolvedMode === 'piped' && state.sourceKind[deck] === 'youtube') showPipedFallbackAlert();
-        showDeckError(deck, (err && err.message) || 'Erreur de lecture.');
-      },
-    };
-
-    if (usePiped) {
-      // Lecteur audio Piped + chaîne Web Audio (createDeckChain appelé dedans).
-      state.players[deck] = AudioPlayer.createAudioPlayer(deck, callbacks);
-      // createAudioPlayer ne charge pas la vidéo lui-même → on le fait ici.
-      if (restore?.file) {
-        Promise.resolve(state.players[deck].loadLocalFile(restore.file)).catch(callbacks.onError);
-      } else if (videoId) {
-        const player = state.players[deck];
-        if (restore) player.cueVideoById(videoId, state.sourceKind[deck]);
-        else player.loadVideoById(videoId, state.sourceKind[deck]);
-      }
-    } else if (useSoundCloud) {
-      state.players[deck] = window.SCWrapper.createPlayer(playerElId, Object.assign({
-        color: deck === 'A' ? '#3b82f6' : '#ec4899',
-      }, callbacks));
-      if (videoId) state.players[deck].cueVideoById(state.videoInfo[deck]?.url || videoId);
-    } else {
-      // Lecteur IFrame YouTube (le constructeur cue la videoId fournie).
-      state.players[deck] = window.YTWrapper.createPlayer(playerElId, Object.assign(
-        { videoId: videoId || '' },
-        callbacks
-      ));
-    }
-  }
-
-  // Bascule les DEUX decks vers `target` ('piped' | 'iframe') en préservant
-  // vidéo + position + lecture. Aucun mode hybride : les deux decks suivent.
-  // Retourne true si la bascule a réussi, false si elle a été abandonnée
-  // (Piped injoignable → on reste en IFrame avec un message clair).
-  function updateSearchCatalogs(provenance) {
-    const mode = state.resolvedMode;
-    const toggle = mode === 'piped' && state.audioAvailable && state.soundCloudAvailable;
-    const allows = source => source === 'soundcloud' ? mode === 'soundcloud' || toggle : mode !== 'soundcloud';
-    decks.forEach(deck => {
-      const source = mode === 'soundcloud' || (toggle && (state.sourceKind[deck] === 'soundcloud'
-        || ((!state.videoIds[deck] || state.sourceKind[deck] === 'local') && provenance === 'soundcloud'))) ? 'soundcloud' : 'youtube';
-      state.searches[deck]?.setCatalog?.(source, toggle, allows, state.soundCloudPreviewBatch);
-    });
-  }
-
-  function captureDeck(deck) {
-    const p = state.players[deck];
-    const source = state.sourceKind[deck];
-    const videoId = state.videoIds[deck] || '';
-    const file = source === 'local' ? state.localFiles[deck] : null;
-    if (!videoId && !file) return null;
-    let currentTime = 0;
-    let wasPlaying = false;
-    try {
-      currentTime = p?.getCurrentTime?.() || 0;
-      wasPlaying = p?.getPlayerState?.() === STATE.PLAYING;
-    } catch (_) { /* Un lecteur en cours de chargement peut ne pas répondre. */ }
-    return { source, videoId, file, localPath: source === 'local' ? state.localQueuePaths[deck] : '', info: state.videoInfo[deck], currentTime, wasPlaying };
-  }
-
-  function rememberTrack(deck, track) {
-    if (track && modeMemory.last[track.source]) modeMemory.last[track.source][deck] = track;
-  }
-
-  async function switchResolvedMode(target, options) {
-    if (switching || !Object.hasOwn(modeLabels, target)) return false;
-    if (target === state.resolvedMode) return true;
-    switching = true;
-    try { return await doSwitchMode(target, options || {}); }
-    finally { switching = false; }
-  }
-
-  async function doSwitchMode(target, options) {
-    // Le mix de playlist ne survit pas à un changement de moteur : les deux
-    // voies sont recréées, la courbe de fondu et les préchargements sautent.
-    if (window.PlaylistMix && typeof window.PlaylistMix.isRunning === 'function'
-      && window.PlaylistMix.isRunning()) {
-      window.PlaylistMix.stop();
-    }
-    if (target === 'soundcloud' && (!state.soundCloudAvailable || !window.SCWrapper)) {
-      showGlobalError('SoundCloud nécessite le serveur local avec yt-dlp.');
-      return false;
-    }
-    const previous = state.resolvedMode;
-
-    // Vers Piped : on vérifie d'abord que Piped est reachable (les instances
-    // ont pu tomber depuis le boot). Sinon, bascule abandonnée + message.
-    // Un anti-bot sur la vidéo de test ne bloque pas (l'instance est vivante ;
-    // la vidéo choisie par l'utilisateur peut très bien passer).
-    if (target === 'piped' && !options.localOnly) {
-      var pr = await probePiped();
-      state.pipedAvailable = pr.reachable;
-      updateModeButton();
-      if (!pr.reachable) {
-        showGlobalError('Mode DJ indisponible. Le mode actuel est conservé.');
-        return false;
-      }
-    }
-    hideGlobalError();
-
-    const snapshot = {};
-    const targetTracks = {};
-    const targetSource = target === 'soundcloud' ? 'soundcloud' : 'youtube';
-    decks.forEach(deck => {
-      const current = snapshot[deck] = captureDeck(deck);
-      rememberTrack(deck, current);
-      if (previous === 'piped' && (current || state.sourceKind[deck] !== 'soundcloud' || state.audioAvailable)) {
-        modeMemory.dj[deck] = current;
-      }
-      if (target === 'piped') {
-        const lastDj = modeMemory.dj[deck];
-        targetTracks[deck] = current && !modeMemory.replacements[deck] ? current : lastDj || current;
-        modeMemory.replacements[deck] = false;
-      } else {
-        const matches = current?.source === targetSource;
-        const replacement = modeMemory.last[targetSource][deck];
-        targetTracks[deck] = matches ? current : replacement ? { ...replacement, currentTime: 0, wasPlaying: false } : null;
-        modeMemory.replacements[deck] = !matches;
-      }
-    });
-
-    // Voile de transition : évite le cadre vide entre démontage et remontage.
-    decks.forEach(function (deck) {
-      setDeckSwitching(deck, true, 'Bascule vers ' + (modeLabels[target] || target) + '…');
-    });
-
-    // Détruit les 2 lecteurs dans l'ancien mode.
-    ['A', 'B'].forEach(teardownPlayer);
-
-    // Applique le nouveau mode (mixer + CSS + alerte).
-    state.resolvedMode = target;
-    Mixer.setMode(target === 'piped' ? 'piped' : 'iframe');
-    applyModeBodyClass(target);
-    hidePipedFallbackAlert();
-
-    // Recrée les 2 lecteurs dans le mode cible (avec restauration).
-    decks.forEach(deck => {
-      const track = targetTracks[deck];
-      const unavailable = track?.source === 'soundcloud' && target === 'piped' && !state.audioAvailable;
-      state.sourceKind[deck] = track?.source || targetSource;
-      state.videoInfo[deck] = track?.info || null;
-      state.localFiles[deck] = track?.file || null;
-      state.localQueuePaths[deck] = track?.localPath || '';
-      if (target === 'soundcloud') { state.muted[deck] = true; updateMuteButtonUI(deck); }
-      createDeckPlayer(deck, unavailable ? '' : track?.videoId, unavailable ? null : track);
-      const placeholder = document.querySelector('.player-placeholder[data-deck="' + deck + '"]');
-      if (placeholder && target === 'soundcloud') {
-        placeholder.style.display = track ? 'none' : '';
-        placeholder.textContent = 'Cherchez une piste SoundCloud ou collez son lien.';
-      }
-      if (unavailable) showDeckError(deck, 'Piste SoundCloud mémorisée : le serveur audio local est requis en DJ.');
-      else if (!track) showDeckError(deck, 'Aucune piste dans ce mode. Choisissez un morceau.');
-      else clearDeckError(deck);
-    });
-    updateSearchCatalogs(previous);
-
-    updateModeButton();
-    syncSettingsModeSelect();
-    Mixer.applyVolumes();
-    // Visualiseurs : démarrés uniquement en mode Piped (besoin d'AnalyserNode).
-    if (target === 'piped') { startVisualizers(); startBpmDetection(); initScratch(); }
-    else { stopVisualizers(); stopBpmDetection(); teardownScratch(); stopVoiceOverForMode(); }
-    // Cue/loop (phase 10) : ne fonctionne qu'en mode Piped (loop précis sur
-    // <audio>). En IFrame, on désactive toute boucle active et on arrête la
-    // surveillance. Les marqueurs restent en mémoire (et localStorage) pour
-    // un retour éventuel en Piped, mais ils ne sont pas appliqués.
-    if (target !== 'piped') {
-      state.loopActive.A = false; state.loopActive.B = false;
-      updateCueLoopUI('A'); updateCueLoopUI('B');
-      stopLoopWatch();
-    } else {
-      // Retour en Piped : on rafraîchit l'UI (marqueurs restaurés depuis le
-      // localStorage). On ne réactive pas la boucle automatiquement (une
-      // boucle auto-active au reload serait surprenante).
-      ['A', 'B'].forEach(function (deck) { updateCueLoopUI(deck); });
-      // Si une boucle était active avant la bascule IFrame, on la relance.
-      if (state.loopActive.A || state.loopActive.B) startLoopWatch();
-    }
-    // Le badge de mode (Piped/IFrame) change immédiatement à la bascule : on
-    // rafraîchit le now-playing tout de suite (les métadonnées détaillées
-    // arriveront au onReady du nouveau lecteur).
-    ['A', 'B'].forEach(function (deck) { updateNowPlaying(deck); });
-    decks.forEach(function (deck) { setDeckSwitching(deck, false); });
-    return true;
-  }
-
   function hideGlobalError() {
     var banner = document.getElementById('api-error-banner');
     if (banner) banner.hidden = true;
@@ -1163,8 +602,8 @@
     } else {
       state.pendingCue[deck] = null;
     }
-    rememberTrack(deck, captureDeck(deck));
-    modeMemory.replacements[deck] = false;
+    window.DeckMode.rememberCurrent(deck);
+    window.DeckMode.clearReplacement(deck);
     state.videoIds[deck] = videoId || '';
     state.sourceKind[deck] = source;
     state.localFiles[deck] = null;
@@ -2314,13 +1753,41 @@
     // Fenêtre Paramètres + réglages de crossfade (js/settings-modal.js).
     // `syncSettingsModeSelect` reste ici : elle est appelée à l'ouverture de la
     // fenêtre et appartient au mode de lecture.
-    window.SettingsModal.init({ syncModeSelect: syncSettingsModeSelect });
+    window.SettingsModal.init({ syncModeSelect: window.DeckMode.syncSettingsSelect });
     initVoiceOver();
-    wireModeButton();
-    wireSettingsModeSelect();
-    wireFallbackAlert();
     wireSyncBpmButton();
     // Scratch : activé au boot uniquement si le mode résolu est Piped.
+
+    // Modes de lecture + cycle de vie des lecteurs (js/deck-mode.js).
+    // Les helpers UI et la persistance restent ici jusqu'aux étapes 4 et 5.
+    window.DeckMode.init({
+      decks: decks,
+      showDeckError: showDeckError,
+      clearDeckError: clearDeckError,
+      hidePlaceholder: hidePlaceholder,
+      updateNowPlaying: updateNowPlaying,
+      updateMuteButtonUI: updateMuteButtonUI,
+      showCueReadyBanner: showCueReadyBanner,
+      clearCueReadyBanner: clearCueReadyBanner,
+      updateCueLoopUI: updateCueLoopUI,
+      restoreDeckDj: restoreDeckDj,
+      attachDeckVisualizer: attachDeckVisualizer,
+      showGlobalError: showGlobalError,
+      hideGlobalError: hideGlobalError,
+      startVisualizers: startVisualizers,
+      stopVisualizers: stopVisualizers,
+      startBpmDetection: startBpmDetection,
+      stopBpmDetection: stopBpmDetection,
+      initScratch: initScratch,
+      teardownScratch: teardownScratch,
+      stopVoiceOverForMode: stopVoiceOverForMode,
+      startLoopWatch: startLoopWatch,
+      stopLoopWatch: stopLoopWatch,
+      byId: byId,
+      lsGet: lsGet,
+      lsSet: lsSet,
+      lsRemove: lsRemove,
+    });
 
     // L'API IFrame est chargée en arrière-plan (utile si l'utilisateur
     // bascule en IFrame, ou si le mode résolu est IFrame).
@@ -2329,7 +1796,7 @@
     });
 
     // Lecture du mode persisté + résolution.
-    state.playerMode = loadPlayerMode();
+    state.playerMode = window.DeckMode.loadMode();
     const health = await (window.LocalAPI?.getHealth?.() || Promise.resolve(null));
     state.soundCloudAvailable = !!health?.dependencies?.ytDlp;
     state.soundCloudPreviewBatch = health?.capabilities?.scPreviewBatch || 0;
@@ -2342,7 +1809,7 @@
       resolved = state.audioAvailable ? 'piped' : 'iframe';
     } else if (resolved === 'piped') {
       // Mode Piped forcé : si Piped n'est pas reachable au boot, repli IFrame.
-      const pr = await probePiped();
+      const pr = await window.DeckMode.probe();
       state.pipedAvailable = pr.reachable;
       if (!pr.reachable) {
         showGlobalError('Mode DJ demandé mais instances indisponibles : passage en YT IFrame.');
@@ -2351,14 +1818,14 @@
     } else {
       // Mode IFrame forcé : on sonde Piped en arrière-plan pour mettre à jour
       // l'état du bouton (sans bloquer le démarrage).
-      probePiped().then(function (pr) {
+      window.DeckMode.probe().then(function (pr) {
         state.pipedAvailable = pr.reachable;
-        updateModeButton();
+        window.DeckMode.updateButton();
       });
     }
 
     state.resolvedMode = resolved;
-    applyModeBodyClass(resolved);
+    window.DeckMode.applyBodyClass(resolved);
     Mixer.setMode(resolved === 'piped' ? 'piped' : 'iframe');
     Mixer.init(state.players);
 
@@ -2368,18 +1835,18 @@
       const videoIdB = getPersistedVideoId('B') || (demo ? CFG.TEST_VIDEO_B : '');
     decks.forEach((deck, i) => {
       const id = i === 0 ? videoIdA : videoIdB;
-      if (id) modeMemory.last.youtube[deck] = { source: 'youtube', videoId: id, currentTime: 0, wasPlaying: false };
+      if (id) window.DeckMode.seedLastTrack('youtube', deck, { source: 'youtube', videoId: id, currentTime: 0, wasPlaying: false });
       if (resolved === 'soundcloud') {
         state.sourceKind[deck] = 'soundcloud';
         state.muted[deck] = true;
         updateMuteButtonUI(deck);
       }
-      createDeckPlayer(deck, resolved === 'soundcloud' ? '' : id);
+      window.DeckMode.createDeckPlayer(deck, resolved === 'soundcloud' ? '' : id);
     });
-    updateSearchCatalogs();
+    window.DeckMode.updateSearchCatalogs();
 
-    updateModeButton();
-    syncSettingsModeSelect();
+    window.DeckMode.updateButton();
+    window.DeckMode.syncSettingsSelect();
 
     // Démarre la boucle de rafraîchissement de la barre de transport (seek +
     // temps) une fois que les joueurs existent. wireDeckTransport a déjà
@@ -2401,12 +1868,12 @@
   // sync BPM vers le slider de l'UI (applyPitch est défini dans la closure).
   async function loadLocalFileOnDeck(deck, file, fileHandle) {
     if (state.resolvedMode !== 'piped') {
-      const switched = await switchResolvedMode('piped', { localOnly: true });
+      const switched = await window.DeckMode.switchTo('piped', { localOnly: true });
       if (!switched) throw new Error('Impossible d’activer le moteur audio local.');
     }
     const player = state.players[deck];
     if (!player || typeof player.loadLocalFile !== 'function') throw new Error('Lecteur audio local indisponible.');
-    rememberTrack(deck, captureDeck(deck));
+    window.DeckMode.rememberCurrent(deck);
     state.sourceKind[deck] = 'local';
     state.videoIds[deck] = '';
     state.videoInfo[deck] = null;
@@ -2425,12 +1892,12 @@
   // lecteur accepte une URL directe (streaming + Range, pas de copie mémoire).
   async function loadLocalUrlOnDeck(deck, url, name) {
     if (state.resolvedMode !== 'piped') {
-      const switched = await switchResolvedMode('piped', { localOnly: true });
+      const switched = await window.DeckMode.switchTo('piped', { localOnly: true });
       if (!switched) throw new Error('Impossible d’activer le moteur audio local.');
     }
     const player = state.players[deck];
     if (!player || typeof player.loadLocalFile !== 'function') throw new Error('Lecteur audio local indisponible.');
-    rememberTrack(deck, captureDeck(deck));
+    window.DeckMode.rememberCurrent(deck);
     state.sourceKind[deck] = 'local';
     state.videoIds[deck] = '';
     state.videoInfo[deck] = null;
@@ -2446,12 +1913,12 @@
   // persistant (ne pas la convertir en URL/ID YouTube).
   async function loadQueuedLocalFileOnDeck(deck, file, path, cueAt) {
     if (state.resolvedMode !== 'piped') {
-      const switched = await switchResolvedMode('piped', { localOnly: true });
+      const switched = await window.DeckMode.switchTo('piped', { localOnly: true });
       if (!switched) throw new Error('Impossible d’activer le moteur audio local.');
     }
     const player = state.players[deck];
     if (!player || typeof player.loadLocalFile !== 'function') throw new Error('Lecteur audio local indisponible.');
-    rememberTrack(deck, captureDeck(deck));
+    window.DeckMode.rememberCurrent(deck);
     state.sourceKind[deck] = 'local';
     state.videoIds[deck] = '';
     state.videoInfo[deck] = null;
@@ -2483,7 +1950,7 @@
     loadLocalUrl: loadLocalUrlOnDeck,
     loadQueuedLocalFile: loadQueuedLocalFileOnDeck,
     playQueueItem: playQueueItem,
-    switchResolvedMode: switchResolvedMode,
+    switchResolvedMode: function (target, options) { return window.DeckMode.switchTo(target, options); },
     cueTrack: cueTrackOnDeck,
   };
 

@@ -178,23 +178,52 @@ suppression des blocs, avant de lancer les tests.
 
 ---
 
-## Étape 3 — `js/deck-mode.js` (~400 lignes) [ ]
+## Étape 3 — `js/deck-mode.js` (~400 lignes) [x]
 
-Première étape qui touche l'état des decks. `createDeckPlayer` concentre 42 accès à `state` : la
-déplacer demande de garder la même signature et le même ordre d'effets.
+Première étape qui touche l'état des decks. `createDeckPlayer` concentre 42 accès à `state`.
 
-- [ ] Déplacer `createDeckPlayer` (136), `doSwitchMode` (114), `wireModeButton` (43), `teardownPlayer` (29),
-      `resetPlayerDiv` (18), `probePiped` (19), `fetchIFrameVideoInfo` (15), `updateModeButton` (11),
-      `syncSettingsModeSelect` (11), `applyModeBodyClass` (9), `showPipedFallbackAlert` (7),
-      `hidePipedFallbackAlert` (7), `loadPlayerMode` (6), `persistPlayerMode` (13).
-      (`switchResolvedMode` reste dans `app.js` : c'est le point d'entrée public de bascule.)
-- [ ] Contrat : `window.DeckMode = { init, createDeckPlayer, teardownPlayer, switchTo, updateButton }`.
-- [ ] ⚠️ `createDeckPlayer` et `teardownPlayer` doivent rester **synchrones dans leur ordre d'effets** :
-      détruire la chaîne audio (`AudioEngine.destroyDeckChain`) avant de recréer l'élément `<audio>`,
-      sinon on crée un second `MediaElementAudioSourceNode` sur le même élément (interdit par `CLAUDE.md`).
-- [ ] Vérifier en navigateur : bascule DJ ↔ YouTube ↔ SoundCloud avec un morceau chargé sur chaque voie
-      (position et état de lecture restaurés), alerte de repli Piped, bouton désactivé quand Piped est
-      injoignable.
+- [x] Déplacer `createDeckPlayer` (136), `doSwitchMode` (114), `wireModeButton` (43), `wireSettingsModeSelect` (51),
+      `wireFallbackAlert` (21), `teardownPlayer` (29), `setDeckSwitching` (23), `resetPlayerDiv` (18),
+      `probePiped` (19), `fetchIFrameVideoInfo` (n'a pas bougé : appelé par `search.js` via `window`),
+      `updateModeButton` (11), `syncSettingsModeSelect` (11), `applyModeBodyClass` (9),
+      `showPipedFallbackAlert` (7), `hidePipedFallbackAlert` (7), `loadPlayerMode` (6), `persistPlayerMode` (13),
+      `switchResolvedMode` (8), `captureDeck` (20), `rememberTrack` (3), `updateSearchCatalogs` (12),
+      et les variables `modeMemory`, `playerEpoch`, `switching`, `modeLabels`.
+      **561 lignes sorties** : `app.js` 2 495 → 1 962.
+- [x] Contrat : `window.DeckMode = { init, probe, loadMode, persistMode, applyBodyClass, updateButton,
+      syncSettingsSelect, switchTo, createDeckPlayer, teardownPlayer, rememberCurrent, clearReplacement,
+      seedLastTrack, updateSearchCatalogs, modeLabels }`.
+- [x] Contrat public préservé : `window.YTMixerApp.switchResolvedMode` devient une **passerelle** vers
+      `DeckMode.switchTo` — `js/playlist-mix.js` et `tests/test_soundcloud_modes.js` continuent de
+      l'appeler sans changement.
+- [x] Dépendances injectées par `init(deps)` : 26 entrées — helpers UI (`showDeckError`, `clearDeckError`,
+      `hidePlaceholder`, `updateNowPlaying`, `updateMuteButtonUI`, `showCueReadyBanner`,
+      `clearCueReadyBanner`, `updateCueLoopUI`, `restoreDeckDj`, `attachDeckVisualizer`, `showGlobalError`,
+      `hideGlobalError`), boucle DJ (`startVisualizers`, `stopVisualizers`, `startBpmDetection`,
+      `stopBpmDetection`, `initScratch`, `teardownScratch`, `stopVoiceOverForMode`, `startLoopWatch`,
+      `stopLoopWatch`) et persistance (`byId`, `lsGet`, `lsSet`, `lsRemove`) + `decks`.
+- [x] Alias `window` (`YT_CONFIG`, `STATE`, `Mixer`, `AudioPlayer`, `AudioEngine`, `PipedStreams`,
+      `DeckTransport`, `Scratch`) relus par `bind()` à l'init, pas capturés au chargement : un test qui
+      monte les scripts dans un autre ordre reste valide.
+- [x] ⚠️ Ordre d'effets conservé tel quel : `teardownPlayer` détruit la chaîne audio
+      (`AudioEngine.destroyDeckChain`) avant de recréer l'élément `<audio>`. Le code est copié à
+      l'identique, pas réécrit.
+- [x] `index.html` : `<script src="js/deck-mode.js">` juste avant `app.js`.
+- [x] `tests/test_soundcloud_modes.js` et `tests/test_now_playing.js` : `deck-mode` ajouté à leur liste.
+- [x] `tests/test_app_boot.js` : `window.DeckMode` exposé, menu de mode qui s'ouvre au clic, trois entrées
+      (YouTube, SoundCloud, DJ).
+- [x] `npm run check:syntax` **136/136**, `npm test` **54/54**, `npm run i18n:check` OK.
+- [x] Vérifié en navigateur (serveur 5410, arrêté ensuite) : boot en `piped`, bouton « DJ ▾ », classe
+      `mode-piped`. Bascule réelle vers YouTube → `mode-iframe`, bouton « YouTube ▾ », **2 iframes**,
+      `state.playerMode` et `localStorage.playerMode` à `iframe`, piste de la voie A préservée. Retour en
+      DJ → `mode-piped`, **2 `<audio>`, 0 iframe**, `backendMode.A = piped`, piste préservée, voile de
+      bascule retiré, select des Paramètres à `piped`. **0 erreur console** sur les deux bascules.
+
+**Non-vacuité.** `wireModeButton();` commenté dans `DeckMode.init` → deux échecs :
+`FAIL : écouteur sur le bouton de mode` et `FAIL : menu de mode s'ouvre au clic`. Restauré, vert.
+
+**Note.** `tests/test_scratch_release.js` échoue sur `ÉTAGE 5` (`lecteur en lecture avant scratch`) —
+vérifié identique sur `HEAD` via `git stash` : échec **antérieur**, hors périmètre de cette étape.
 
 ---
 
