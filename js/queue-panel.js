@@ -75,12 +75,14 @@
     return h > 0 ? (h + ':' + mm + ':' + ss) : (mm + ':' + ss);
   }
 
-  // ===== Recherche (filtre d'affichage uniquement) =====
+  // ===== Recherche (filtre de périmètre) =====
   // Une entrée est trouvée par son titre, son artiste/uploader, son nom de
   // fichier, son chemin relatif ou son identifiant (ID YouTube / SoundCloud).
   // Chaque terme saisi doit apparaître (ET) ; insensible à la casse et aux
-  // accents. `state.items` n'est jamais filtré : l'export JSON, le mix, le
-  // badge et les index de suppression restent ceux de la playlist complète.
+  // accents. `state.items` n'est jamais tronqué : l'export JSON, le badge et
+  // les index de suppression restent ceux de la playlist complète. En revanche
+  // le filtre définit ce qui est joué — mix automatique, bouton « >> » et
+  // bandeaux Playlist ne sortent jamais des lignes affichées.
 
   function normalizeSearch(text) {
     var value = String(text === undefined || text === null ? '' : text).toLowerCase();
@@ -127,6 +129,20 @@
       if (key.indexOf(terms[i]) === -1) return false;
     }
     return true;
+  }
+
+  // Entrée retenue par le filtre de la popup. Le filtre ne masque pas
+  // seulement des lignes : c'est le périmètre de travail, donc celui du mix
+  // (« Lancer le mix »), du bouton « >> » et des bandeaux Playlist. Sans
+  // requête, toute la playlist est retenue.
+  function matchesQuery(item) {
+    if (!item) return false;
+    var terms = queryTerms();
+    return !terms.length || matchesKey(searchKey(item), terms);
+  }
+
+  function currentQuery() {
+    return String(state.query === undefined || state.query === null ? '' : state.query).trim();
   }
 
   function visiblePositions() {
@@ -192,10 +208,15 @@
   // `persist: false` réapplique un filtre déjà mémorisé sans le réécrire.
   function setQuery(value, options) {
     var next = String(value === undefined || value === null ? '' : value);
+    var changed = next !== state.query;
     state.query = next;
     if (els.search && els.search.value !== next) els.search.value = next;
     if (!options || options.persist !== false) storeQuery(next);
-    return applyFilter();
+    var shown = applyFilter();
+    // Le filtre définit « la suite » : « >> », bandeaux Playlist et périmètre
+    // du mix changent à chaque frappe.
+    if (changed) notify();
+    return shown;
   }
 
   function filteredCount() {
@@ -830,12 +851,14 @@
     return paused;
   }
 
-  // Première entrée cochée après `position` : c'est « le morceau suivant ».
-  // Aucune position connue : la playlist démarre sur sa première entrée cochée.
+  // Première entrée cochée et affichée après `position` : c'est « le morceau
+  // suivant ». Aucune position connue : la playlist démarre sur sa première
+  // entrée retenue. Le filtre de la popup est respecté.
   function nextPosition(position) {
     var from = Number.isInteger(position) ? position + 1 : 0;
     for (var i = from; i < state.items.length; i += 1) {
-      if (state.items[i] && state.items[i].included !== false) return i;
+      var item = state.items[i];
+      if (item && item.included !== false && matchesQuery(item)) return i;
     }
     return -1;
   }
@@ -898,7 +921,7 @@
         window.I18n.bindAttribute(els.mixToggle, 'aria-label', mixTooltipKey);
         window.I18n.bindAttribute(els.mixToggle, 'title', mixTooltipKey);
       }
-      els.mixToggle.disabled = !running && !includedCount();
+      els.mixToggle.disabled = !running && !mixableCount();
     }
     // Uniquement quand des MP3 de la liste ne sont pas résolubles : bouton
     // d'association d'un dossier, à un clic, sans toucher à la playlist.
@@ -907,7 +930,8 @@
       if (!running) {
         els.mixStatus.textContent = st && st.hint ? st.hint : '';
       } else {
-        var line = 'Mix ' + (st.index + 1) + '/' + st.total + ' · ' + st.deck + ' · ' + (st.title || '—');
+        var line = 'Mix ' + (st.index + 1) + '/' + st.total + (st.query ? ' filtrés « ' + st.query + ' »' : '')
+          + ' · ' + st.deck + ' · ' + (st.title || '—');
         if (st.next) line += ' — suite : ' + st.next;
         if (st.skipped) line += ' · ' + st.skipped + ' ignoré' + (st.skipped > 1 ? 's' : '');
         if (st.folderMissing) line += ' · dossier des MP3 non associé (📁 Depuis dossier)';
@@ -981,10 +1005,11 @@
   }
 
   // Tête de playlist : jouée par le bouton de tête de chaque voie. Une entrée
-  // décochée n'est pas « la suivante » : on ne la propose pas.
+  // décochée ou écartée par le filtre n'est pas « la suivante » : on ne la
+  // propose pas.
   function top() {
     for (var i = 0; i < state.items.length; i++) {
-      if (state.items[i].included !== false) return state.items[i];
+      if (state.items[i].included !== false && matchesQuery(state.items[i])) return state.items[i];
     }
     return null;
   }
@@ -993,6 +1018,13 @@
 
   function includedCount() {
     return state.items.filter(function (item) { return item.included !== false; }).length;
+  }
+
+  // Entrées que le mix peut réellement jouer : cochées ET affichées.
+  function mixableCount() {
+    return state.items.filter(function (item) {
+      return item && item.included !== false && matchesQuery(item);
+    }).length;
   }
 
   // La case est déjà à sa nouvelle valeur dans le DOM : on ne repeint que la
@@ -1755,6 +1787,9 @@
     setCues: setCues,
     setQuery: setQuery,
     normalizeSearch: normalizeSearch,
+    // Périmètre de lecture : le mix et « >> » ne sortent jamais du filtre.
+    matchesQuery: matchesQuery,
+    query: currentQuery,
     filteredCount: filteredCount,
     count: function () { return state.count; },
   };

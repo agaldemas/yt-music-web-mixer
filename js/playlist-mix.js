@@ -56,6 +56,10 @@
     timer: null,
     gen: 0,
     hint: '',
+    // Filtre de recherche appliqué au démarrage (périmètre du mix) : figé pour
+    // la session de mix, l'utilisateur peut retaper dans la popup sans que le
+    // snapshot change sous ses pieds.
+    filterQuery: '',
     onChange: null,
   };
   var timing = Object.assign({}, DEFAULTS);
@@ -315,6 +319,9 @@
       fadeSec: state.fadeSec,
       title: titleOf(state.order[state.idx]),
       next: titleOf(state.order[state.idx + 1]),
+      // Filtre de recherche qui a défini le périmètre du mix ('' = playlist
+      // entière) : la popup l'affiche pour que « 3/49 » ne surprenne personne.
+      query: state.filterQuery || '',
       // Positions dans la playlist complète (les entrées décochées ne sont pas
       // dans `order`, donc `index` et `position` diffèrent).
       position: Number.isInteger(state.positions[state.idx]) ? state.positions[state.idx] : state.idx,
@@ -688,22 +695,40 @@
 
   // ===== Cycle de vie =======================================================
 
+  // Périmètre de lecture : entrées cochées ET retenues par le filtre de
+  // recherche de la popup. Fonction pure (aucun état, aucun chargement, aucune
+  // écriture) : `start()`, les tests unitaires et la vérification end-to-end
+  // lisent exactement le même calcul. `matches` absent (vieux stub) = tout.
+  function plan(rows, matches, query) {
+    var inScope = typeof matches === 'function' ? matches : function () { return true; };
+    var order = [];
+    var positions = [];
+    (rows || []).forEach(function (row, position) {
+      if (!row || row.included === false || !inScope(row)) return;
+      order.push(row);
+      positions.push(position);
+    });
+    return { order: order, positions: positions, query: String(query === undefined || query === null ? '' : query) };
+  }
+
   function start() {
     if (state.running) return Promise.resolve(status());
     var QP = window.QueuePanel;
     var all = QP && typeof QP.items === 'function' ? QP.items() : [];
-    // Seules les entrées cochées sont jouées ; `positions` garde leur place
-    // dans la playlist affichée (surlignage des lignes).
-    var order = [];
-    var positions = [];
-    all.forEach(function (row, position) {
-      if (!row || row.included === false) return;
-      order.push(row);
-      positions.push(position);
-    });
+    // Périmètre : le filtre de recherche de la popup est un périmètre, pas un
+    // simple masquage. « Lancer le mix » ne joue que les morceaux affichés,
+    // sinon 1 281 entrées repartiraient quand 49 sont à l'écran.
+    // `positions` garde la place des entrées retenues dans la playlist
+    // affichée (surlignage des lignes).
+    var scope = plan(all, QP && QP.matchesQuery, QP && typeof QP.query === 'function' ? QP.query() : '');
+    var order = scope.order;
+    var positions = scope.positions;
+    var query = scope.query;
     if (!all.length) return Promise.resolve(null);
     if (!order.length) {
-      state.hint = 'Tous les morceaux sont décochés : cochez au moins une entrée pour lancer le mix.';
+      state.hint = all.some(QP && typeof QP.matchesQuery === 'function' ? QP.matchesQuery : function () { return true; })
+        ? 'Tous les morceaux affichés sont décochés : cochez au moins une entrée pour lancer le mix.'
+        : 'Aucun morceau ne correspond au filtre « ' + query + ' » : effacez la recherche pour mixer toute la playlist.';
       notify();
       return Promise.resolve(null);
     }
@@ -736,6 +761,7 @@
       if (!ok) return null;
       state.order = order.slice();
       state.positions = positions.slice();
+      state.filterQuery = query;
       state.idx = -1;
       state.manual = false;
       state.deck = 'A';
@@ -916,12 +942,16 @@
     if (index < 0) return Promise.resolve(null);
 
     // Reprise : l'entrée cliquée est jouée même si elle est décochée, puis
-    // l'enchaînement reprend sur les entrées cochées qui la suivent.
+    // l'enchaînement reprend sur les entrées cochées qui la suivent — et,
+    // comme pour `start()`, dans le périmètre du filtre de recherche.
+    var inScope = QP && typeof QP.matchesQuery === 'function'
+      ? QP.matchesQuery
+      : function () { return true; };
     var rows = [];
     var positions = [];
     order.forEach(function (row, position) {
       if (!row) return;
-      if (row.included === false && position !== index) return;
+      if (position !== index && (row.included === false || !inScope(row))) return;
       rows.push(Object.assign({}, row));
       positions.push(position);
     });
@@ -930,6 +960,7 @@
 
     state.order = rows;
     state.positions = positions;
+    state.filterQuery = QP && typeof QP.query === 'function' ? String(QP.query() || '') : '';
     state.idx = resumeIndex;
     state.deck = deck;
     state.fading = false;
@@ -980,6 +1011,7 @@
     release: release,
     resumeFrom: resumeFrom,
     tick: tick,           // exposé pour les tests (horloge simulée)
+    plan: plan,           // périmètre du mix (pur : playlist + filtre → ordre)
     status: status,
     isRunning: function () { return state.running; },
     setFadeSec: setFadeSec,

@@ -875,6 +875,21 @@ async function waitFor(predicate, label) {
   ok(totals().indexOf('4 morceaux') === 0, 'en-tête : total et durée inchangés par le filtre');
   ok(searchClear.hidden === false, 'bouton ✕ visible avec une requête');
 
+  // Le filtre est un périmètre de lecture : tête de playlist et « morceau
+  // suivant » (donc « >> », bandeaux des decks et « Lancer le mix ») restent
+  // dans les lignes affichées.
+  ok(sWin.QueuePanel.top() && sWin.QueuePanel.top().title === 'Été Salif Keita',
+    'filtre : top() reste dans les lignes affichées');
+  ok(sWin.QueuePanel.upcoming() && sWin.QueuePanel.upcoming().title === 'Été Salif Keita',
+    'filtre : upcoming() reste dans les lignes affichées');
+  sWin.QueuePanel.setQuery('beta');
+  ok(sWin.QueuePanel.top() && sWin.QueuePanel.top().title === 'Beta',
+    'filtre : la tête de playlist suit le filtre');
+  sWin.QueuePanel.setQuery('salif jazz');
+  ok(sWin.QueuePanel.top() === null && sWin.QueuePanel.upcoming() === null,
+    'filtre sans résultat : aucune tête, rien à venir');
+  sWin.QueuePanel.setQuery('');
+
   sWin.QueuePanel.setQuery('ETE');
   ok(visible().length === 1, 'recherche insensible à la casse et aux accents (requête sans accent)');
   sWin.QueuePanel.setQuery('été');

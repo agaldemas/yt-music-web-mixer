@@ -37,6 +37,9 @@ function makePlayer() {
 }
 
 function setup(order) {
+  // Filtre de recherche : remis à zéro à chaque scénario (les blocs le posent).
+  setup.filter = null;
+  setup.filterQuery = '';
   const win = {
     console: console,
     YT_CONFIG: {
@@ -66,6 +69,9 @@ function setup(order) {
 
   win.QueuePanel = {
     items: () => order.map((e) => Object.assign({}, e)),
+    // Filtre de recherche de la popup : périmètre du mix ('' = tout).
+    matchesQuery: (item) => (typeof setup.filter === 'function' ? !!setup.filter(item) : true),
+    query: () => (setup.filterQuery || ''),
     setCues(position, cues) {
       calls.setCues.push(Object.assign({ position }, cues));
       return Promise.resolve(true);
@@ -661,6 +667,75 @@ function ytEntry(id, extra) {
     await sleep(40);
     ok(t.Mix.isRunning() === false, 'dernière entrée arrêtée à sa fin audible');
     setup.silence = null;
+  }
+
+  // --- Filtre de recherche : le mix ne sort pas des lignes affichées ------
+  {
+    // 5 entrées, 2 retenues par le filtre « salif » ; l'entrée décochée du
+    // filtre reste exclue.
+    const order = [
+      ytEntry('SALIFAAAAA1'),
+      ytEntry('AUTREBBBBB2'),
+      ytEntry('SALIFCCCCC3', { included: false }),
+      ytEntry('AUTREDDDDD4'),
+      ytEntry('SALIFEEEEE5'),
+    ];
+    const t = setup(order);
+    setup.filter = (row) => /^SALIF/.test(row.id);
+    setup.filterQuery = 'salif';
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t.Mix.setFadeSec(1);
+
+    const st = await t.Mix.start();
+    ok(st && st.running === true, 'filtre : le mix démarre');
+    ok(st.total === 2, 'filtre : seules les entrées affichées et cochées comptent (2/5)');
+    ok(st.query === 'salif', 'filtre : le statut rappelle le filtre appliqué');
+    ok(t.calls.cue.some((c) => c.deck === 'A' && c.id === 'SALIFAAAAA1'),
+      'filtre : la tête est la 1re entrée affichée');
+    ok(t.calls.cue.some((c) => c.deck === 'B' && c.id === 'SALIFEEEEE5'),
+      'filtre : la suivante saute les entrées hors filtre');
+    ok(t.calls.cue.every((c) => !/^AUTRE/.test(c.id)), 'filtre : aucun morceau hors filtre chargé');
+
+    // Le calcul est exposé pur (aucun état, aucun chargement) : la vérification
+    // end-to-end dans le navigateur s'appuie sur la même fonction.
+    const p = t.Mix.plan(order, setup.filter, 'salif');
+    ok(p.order.length === 2 && p.positions.join(',') === '0,4',
+      'plan() : ordre filtré et positions dans la playlist complète');
+    ok(p.query === 'salif', 'plan() : la requête accompagne le périmètre');
+    const plain = t.Mix.plan(order.map((e) => Object.assign({}, e, { included: true })), null, '');
+    ok(plain.order.length === 5 && plain.query === '', 'plan() sans filtre : toute la playlist');
+
+    // Fin du périmètre : le mix s'arrête après la 2e entrée filtrée, sans
+    // enchaîner sur les 3 morceaux restants de la playlist.
+    t.players.A.cur = 199.5;
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.Mix.status().index === 1 && t.Mix.status().deck === 'B', 'filtre : enchaînement sur la 2e');
+    const ramps = t.calls.ramp.length;
+    t.players.B.cur = 199.5;
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.calls.ramp.length === ramps, 'filtre : aucun fondu vers les entrées hors périmètre');
+    t.players.B.cur = 200;
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.Mix.isRunning() === false, 'filtre : le mix s’arrête au bout du périmètre filtré');
+    setup.filter = null;
+    setup.filterQuery = '';
+  }
+
+  // --- Filtre sans résultat : message explicite, mix non armé -------------
+  {
+    const order = [ytEntry('SALIFAAAAA1'), ytEntry('SALIFBBBBB2')];
+    const t = setup(order);
+    setup.filter = () => false;
+    setup.filterQuery = 'salif keita';
+    const st = await t.Mix.start();
+    ok(st === null && t.Mix.isRunning() === false, 'filtre vide : le mix ne démarre pas');
+    ok(t.Mix.status().hint.indexOf('salif keita') !== -1,
+      'filtre vide : le message nomme le filtre à effacer');
+    setup.filter = null;
+    setup.filterQuery = '';
   }
 
   if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }
