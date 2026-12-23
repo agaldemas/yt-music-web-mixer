@@ -33,7 +33,8 @@ const deckUiKeys = [
   'deck.addToPlaylist', 'deck.transportPlayPause', 'deck.position', 'deck.duration', 'deck.positionSlider',
 ];
 const searchUiKeys = ['search.placeholder', 'search.inputAriaA', 'search.inputAriaB', 'search.submitAria', 'search.youtubeMode', 'search.pipedModeEnabled'];
-const playlistUiKeys = ['playlist.mixStart', 'playlist.mixStop', 'playlist.linkFolder', 'playlist.createFromFolder', 'playlist.saveJson', 'playlist.loadJson', 'playlist.clear'];
+const playlistUiKeys = ['playlist.mixStart', 'playlist.mixStop', 'playlist.linkFolder', 'playlist.createFromFolder', 'playlist.saveJson', 'playlist.loadJson', 'playlist.clear',
+  'tooltips.playlist.shuffle', 'tooltips.playlist.shuffleOn'];
 const html = '<!doctype html><html lang="fr"><body>' +
   '<label for="language-select" data-i18n="common.language">Langue</label>' +
   '<select id="language-select" data-i18n-aria-label="common.language"><option value="fr">Français</option><option value="en">English</option></select>' +
@@ -115,6 +116,12 @@ function createDom(url, fileMode) {
     win.document.body.appendChild(nextTooltip);
     win.I18n.bindAttribute(nextTooltip, 'title', 'tooltips.playlist.next');
     win.I18n.bindAttribute(nextTooltip, 'aria-label', 'tooltips.playlist.nextAria');
+    // Bouton « 🔀 » (ordre aléatoire) : l'infobulle change avec l'état, donc
+    // elle est liée deux fois, comme le fait `syncShuffleButton()`.
+    const shuffleTooltip = win.document.createElement('button');
+    win.document.body.appendChild(shuffleTooltip);
+    win.I18n.bindAttribute(shuffleTooltip, 'title', 'tooltips.playlist.shuffle');
+    win.I18n.bindAttribute(shuffleTooltip, 'aria-label', 'tooltips.playlist.shuffle');
     assert.equal(win.document.documentElement.lang, 'fr');
     assert.equal(win.document.querySelector('#settings').textContent, 'Paramètres');
     assert.equal(win.document.querySelector('#tooltip-help').getAttribute('data-tooltip'), 'Aide');
@@ -127,6 +134,8 @@ function createDom(url, fileMode) {
     assert.equal(mixStopText.textContent, 'Arrêter le mix');
     assert.equal(nextTooltip.title, 'Passer au morceau suivant de la playlist, avec un fondu entre les voies');
     assert.equal(nextTooltip.getAttribute('aria-label'), 'Passer au morceau suivant de la playlist');
+    assert.equal(shuffleTooltip.title, 'Jouer la playlist dans un ordre aléatoire, tiré au hasard');
+    assert.equal(shuffleTooltip.getAttribute('aria-label'), shuffleTooltip.title);
     assert.equal(win.document.querySelector('#playlist').title, 'Ouvrir la playlist');
     assert.equal(win.document.querySelector('#language-select').getAttribute('aria-label'), 'Langue');
     win.document.querySelector('#language-select').value = 'en';
@@ -143,6 +152,8 @@ function createDom(url, fileMode) {
     assert.equal(pipedText.textContent, '🟢 Piped search');
     assert.equal(mixStopText.textContent, 'Stop mix');
     assert.equal(nextTooltip.title, 'Skip to the next track in the playlist, with a crossfade between decks');
+    assert.equal(shuffleTooltip.title, 'Play the playlist in random order',
+      'FR/EN : l’infobulle du mode aléatoire suit la langue');
     assert.equal(nextTooltip.getAttribute('aria-label'), 'Skip to the next track in the playlist');
     assert.equal(win.document.querySelector('#playlist').title, 'Open playlist');
     assert.equal(win.localStorage.getItem('ytwm.language'), 'en');

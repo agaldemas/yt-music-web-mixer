@@ -701,14 +701,23 @@
   // lisent exactement le même calcul. `matches` absent (vieux stub) = tout.
   function plan(rows, matches, query) {
     var inScope = typeof matches === 'function' ? matches : function () { return true; };
-    var order = [];
     var positions = [];
     (rows || []).forEach(function (row, position) {
       if (!row || row.included === false || !inScope(row)) return;
-      order.push(row);
       positions.push(position);
     });
-    return { order: order, positions: positions, query: String(query === undefined || query === null ? '' : query) };
+    // Ordre aléatoire de la popup (🔀) : le mix lit les positions dans le même
+    // ordre que « >> » et les bandeaux, sinon il repartirait toujours de la
+    // première ligne affichée. `orderPositions` absent (vieux stub) = liste.
+    var QP = window.QueuePanel;
+    var ordered = QP && typeof QP.orderPositions === 'function'
+      ? QP.orderPositions(positions, rows)
+      : positions;
+    return {
+      order: ordered.map(function (position) { return rows[position]; }),
+      positions: ordered,
+      query: String(query === undefined || query === null ? '' : query),
+    };
   }
 
   function start() {
@@ -952,9 +961,22 @@
     order.forEach(function (row, position) {
       if (!row) return;
       if (position !== index && (row.included === false || !inScope(row))) return;
-      rows.push(Object.assign({}, row));
       positions.push(position);
     });
+    // Ordre aléatoire (🔀) : la suite reprend dans le tirage, mais l'entrée
+    // cliquée garde la tête — le mix reprend sur elle, jamais ailleurs. À
+    // l'ordre normal, les entrées qui la précèdent restent devant elle.
+    var shuffled = !!(QP && typeof QP.isShuffled === 'function' && QP.isShuffled());
+    var orderedPositions = shuffled && typeof QP.orderPositions === 'function'
+      ? QP.orderPositions(positions, order)
+      : positions;
+    var head = shuffled ? orderedPositions.indexOf(index) : -1;
+    if (head > 0) {
+      orderedPositions.splice(head, 1);
+      orderedPositions.unshift(index);
+    }
+    positions = orderedPositions;
+    positions.forEach(function (position) { rows.push(Object.assign({}, order[position])); });
     var resumeIndex = positions.indexOf(index);
     if (resumeIndex < 0) return Promise.resolve(null);
 

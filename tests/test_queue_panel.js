@@ -31,6 +31,7 @@ const HTML = `
       <header class="modal-header">
         <h2 id="queue-title">♫ Playlist</h2>
         <button id="queue-mix-toggle" class="queue-file-btn" aria-pressed="false"><span class="queue-mix-icon" aria-hidden="true">▶</span> <span id="queue-mix-label" class="queue-mix-label" data-i18n="playlist.mixStart">Lancer le mix</span></button>
+        <button id="queue-shuffle" class="queue-file-btn queue-shuffle-btn" aria-pressed="false"><span aria-hidden="true">🔀</span></button>
         <button id="queue-folder-link" class="queue-file-btn" hidden><span aria-hidden="true">📂</span> <span data-i18n="playlist.linkFolder">Associer le dossier</span></button>
         <button id="queue-folder-json" class="queue-file-btn"><span aria-hidden="true">📁</span> <span data-i18n="playlist.createFromFolder">Créer une playlist</span></button>
         <button id="queue-save-json" class="queue-file-btn"><span aria-hidden="true">⬇</span> <span data-i18n="playlist.saveJson">Sauvegarder</span></button>
@@ -1300,6 +1301,158 @@ async function waitFor(predicate, label) {
     restarted.dom.window.close();
     ok(requests.length === 0, 'la playlist mobile n’appelle pas les routes queue non implémentées');
     mobileQueue.dom.window.close();
+  }
+
+  // --- Ordre aléatoire (🔀) --------------------------------------------
+  {
+    // DOM dédié : huit entrées stables, l'ordre de lecture est le seul objet
+    // du test (le flux principal retire des lignes en cours de route).
+    const titles = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => 'Piste ' + i);
+    const entriesFor = () => titles.map((title, i) => makeEntry(i, { title, uploader: 'Artiste ' + i }));
+    function shuffleDom(stored) {
+      const sWin = makeDom().win;
+      if (stored) sWin.localStorage.setItem('ytwm.queueShuffle.v1', JSON.stringify(stored));
+      sWin.fetch = function () {
+        const items = entriesFor();
+        return Promise.resolve({
+          ok: true, status: 200,
+          json: () => Promise.resolve({ ok: true, count: items.length, totals: { durationSec: 0 }, items }),
+        });
+      };
+      sWin.LocalAPI = { available: () => true, fetch: sWin.fetch };
+      return sWin;
+    }
+
+    const sWin = shuffleDom(null);
+    const played = [];
+    sWin.QueuePanel.init({ onPlayItem: (item) => { played.push(item.title); return Promise.resolve(true); } });
+    sWin.QueuePanel.open();
+    await waitFor(() => sWin.document.querySelectorAll('.queue-row').length === titles.length,
+      'rendu de la playlist pour le mode aléatoire');
+
+    const btn = sWin.document.getElementById('queue-shuffle');
+    ok(btn !== null, 'bouton « 🔀 » présent dans l’en-tête');
+    ok(btn.textContent.trim() === '🔀', 'icône seule « 🔀 » (deux flèches croisées), aucun libellé');
+    ok(btn.getAttribute('aria-pressed') === 'false', '« 🔀 » inactif au départ');
+    ok(sWin.QueuePanel.isShuffled() === false, 'mode aléatoire désactivé au départ');
+    ok(sWin.QueuePanel.upcoming() && sWin.QueuePanel.upcoming().title === titles[0],
+      'ordre normal : la tête de playlist est la première ligne');
+
+    // Marche à travers la playlist par `upcoming()` : chaque pas est la
+    // « suite » annoncée par les bandeaux des decks et par « >> ».
+    function walk() {
+      const seen = [];
+      let head = sWin.QueuePanel.upcoming();
+      let guard = 0;
+      while (head && guard < 50) {
+        seen.push(head.title);
+        sWin.QueuePanel.setNowPlaying('A', { src: head.src || 'yt', id: head.id });
+        head = sWin.QueuePanel.upcoming();
+        guard += 1;
+      }
+      sWin.QueuePanel.setNowPlaying('A', null);
+      return seen;
+    }
+
+    btn.click();
+    ok(btn.getAttribute('aria-pressed') === 'true', '« 🔀 » actif après le clic');
+    ok(sWin.QueuePanel.isShuffled() === true, 'QueuePanel.isShuffled() suit le bouton');
+    const savedShuffle = JSON.parse(sWin.localStorage.getItem('ytwm.queueShuffle.v1') || 'null');
+    ok(savedShuffle && savedShuffle.on === true && savedShuffle.seed > 0,
+      'mode aléatoire mémorisé avec la graine du tirage');
+
+    const firstWalk = walk();
+    const secondWalk = walk();
+    ok(firstWalk.length === titles.length,
+      'ordre aléatoire : toutes les entrées annoncées (' + firstWalk.length + '/' + titles.length + ')');
+    ok(new Set(firstWalk).size === titles.length, 'ordre aléatoire : aucune entrée annoncée deux fois');
+    ok(firstWalk.join('|') === secondWalk.join('|'),
+      'ordre aléatoire : la suite ne change pas d’un appel à l’autre');
+
+    // Le tirage doit différer de la liste : si le hasard retombe sur l'ordre
+    // naturel (1 chance sur 8!), on relance le mode pour tester autre chose.
+    let shuffledWalk = firstWalk;
+    const listOrder = titles.join('|');
+    if (shuffledWalk.join('|') === listOrder) {
+      btn.click();
+      btn.click();
+      shuffledWalk = walk();
+    }
+    ok(shuffledWalk.join('|') !== listOrder, 'ordre aléatoire : le tirage diffère de l’ordre de la liste');
+    ok(sWin.QueuePanel.top() && sWin.QueuePanel.top().title === shuffledWalk[0],
+      'top() : la tête de playlist suit le tirage');
+    // Contrat de l'ordre de lecture : une permutation complète des positions
+    // fournies (aucune perdue, aucune inventée), différente de la liste.
+    let drawnPositions = sWin.QueuePanel.orderPositions([0, 1, 2, 3], sWin.QueuePanel.items());
+    if (drawnPositions.join(',') === '0,1,2,3') {
+      btn.click();
+      btn.click();
+      drawnPositions = sWin.QueuePanel.orderPositions([0, 1, 2, 3], sWin.QueuePanel.items());
+    }
+    ok(drawnPositions.slice().sort().join(',') === '0,1,2,3' && drawnPositions.join(',') !== '0,1,2,3',
+      'orderPositions() : permutation complète des positions, différente de la liste');
+
+    // « >> » part bien sur l'entrée annoncée, pas sur la ligne suivante.
+    const playedBefore = played.length;
+    sWin.document.getElementById('queue-next').click();
+    await waitFor(() => played.length === playedBefore + 1, 'clic « >> » en mode aléatoire');
+    ok(played[played.length - 1] === shuffledWalk[0], '« >> » joue la tête du tirage');
+
+    // Le filtre reste un périmètre : il réduit le tirage, il ne le remplace pas.
+    sWin.QueuePanel.setQuery('Piste 1');
+    const filteredUpcoming = sWin.QueuePanel.upcoming();
+    ok(filteredUpcoming && filteredUpcoming.title === 'Piste 1',
+      'filtre + aléatoire : seule l’entrée trouvée reste dans le tirage');
+    sWin.QueuePanel.setQuery('');
+
+    btn.click();
+    ok(btn.getAttribute('aria-pressed') === 'false', '« 🔀 » désactivé au second clic');
+    ok(sWin.QueuePanel.upcoming() && sWin.QueuePanel.upcoming().title === titles[0],
+      'ordre normal restauré après désactivation');
+    ok(JSON.parse(sWin.localStorage.getItem('ytwm.queueShuffle.v1')).on === false,
+      'la désactivation est mémorisée');
+    sWin.close();
+
+    // Rechargement : le mode et la graine sont relus à l'initialisation.
+    const rWin = shuffleDom({ on: true, seed: 4242 });
+    rWin.QueuePanel.init({});
+    rWin.QueuePanel.open();
+    await waitFor(() => rWin.document.querySelectorAll('.queue-row').length === titles.length,
+      'rendu de la playlist après redémarrage');
+    ok(rWin.document.getElementById('queue-shuffle').getAttribute('aria-pressed') === 'true',
+      'mode aléatoire restauré au démarrage');
+    const restoredWalk = (function walkRestored() {
+      const seen = [];
+      let head = rWin.QueuePanel.upcoming();
+      let guard = 0;
+      while (head && guard < 50) {
+        seen.push(head.title);
+        rWin.QueuePanel.setNowPlaying('A', { src: head.src || 'yt', id: head.id });
+        head = rWin.QueuePanel.upcoming();
+        guard += 1;
+      }
+      rWin.QueuePanel.setNowPlaying('A', null);
+      return seen;
+    })();
+    ok(restoredWalk.length === titles.length && new Set(restoredWalk).size === titles.length,
+      'graine persistée : le tirage rejoué après redémarrage couvre toute la liste');
+    let restoredSecond = (function walkRestoredAgain() {
+      const seen = [];
+      let head = rWin.QueuePanel.upcoming();
+      let guard = 0;
+      while (head && guard < 50) {
+        seen.push(head.title);
+        rWin.QueuePanel.setNowPlaying('A', { src: head.src || 'yt', id: head.id });
+        head = rWin.QueuePanel.upcoming();
+        guard += 1;
+      }
+      rWin.QueuePanel.setNowPlaying('A', null);
+      return seen;
+    })();
+    if (restoredSecond.join('|') !== restoredWalk.join('|')) restoredSecond = [];
+    ok(restoredWalk.join('|') === restoredSecond.join('|'),
+      'graine persistée : le tirage reste identique après un rechargement');
+    rWin.close();
   }
 
   if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }

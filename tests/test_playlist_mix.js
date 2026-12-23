@@ -738,6 +738,35 @@ function ytEntry(id, extra) {
     setup.filterQuery = '';
   }
 
+  // --- Ordre aléatoire (🔀) : le mix suit le tirage de la popup -----------
+  {
+    const order = [ytEntry('SHUFAAAAAA1'), ytEntry('SHUFBBBBBB2'), ytEntry('SHUFCCCCCC3'), ytEntry('SHUFDDDDDD4')];
+    const t = setup(order);
+    // Tirage figé de la popup : 3e ligne, 1re, 4e, 2e. Le stub imite le contrat
+    // réel (`orderPositions(positions, items)` → positions réordonnées).
+    const drawn = [2, 0, 3, 1];
+    t.win.QueuePanel.isShuffled = () => true;
+    t.win.QueuePanel.orderPositions = (positions) => drawn.filter((p) => (positions || []).indexOf(p) !== -1);
+
+    const p = t.Mix.plan(order, null, '');
+    ok(p.positions.join(',') === '2,0,3,1', 'aléatoire : plan() suit l’ordre tiré par la popup');
+    ok(p.order.map((e) => e.id).join(',') === 'SHUFCCCCCC3,SHUFAAAAAA1,SHUFDDDDDD4,SHUFBBBBBB2',
+      'aléatoire : le contenu du plan suit les positions tirées');
+
+    const st = await t.Mix.start();
+    ok(st && st.running === true, 'aléatoire : le mix démarre');
+    ok(st.index === 0 && st.total === 4, 'aléatoire : la tête est la 1re du tirage (0/4)');
+    const head = t.calls.cue.find((c) => c.deck === 'A');
+    ok(head && head.id === 'SHUFCCCCCC3', 'aléatoire : la voie A démarre sur la tête du tirage');
+    const preload = t.calls.cue.filter((c) => c.deck === 'B').pop();
+    ok(preload && preload.id === 'SHUFAAAAAA1',
+      'aléatoire : la voie B précharge la suivante du tirage, pas la ligne suivante');
+    ok(st.next === 'Piste SHUFAAAAAA1', 'aléatoire : le statut annonce la suite du tirage');
+    t.Mix.stop();
+    delete t.win.QueuePanel.isShuffled;
+    delete t.win.QueuePanel.orderPositions;
+  }
+
   if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }
   console.log('Mix de playlist : toutes les assertions passent.');
 })().catch((err) => { console.error(err); process.exit(1); });

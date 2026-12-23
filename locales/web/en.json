@@ -48,6 +48,8 @@
       "mixStop": "Stop automatic playlist playback",
       "next": "Skip to the next track in the playlist, with a crossfade between decks",
       "nextAria": "Skip to the next track in the playlist",
+      "shuffle": "Play the playlist in random order",
+      "shuffleOn": "Random order on — click to return to list order",
       "searchClear": "Clear the search"
     },
     "deck": {

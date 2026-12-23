@@ -48,6 +48,8 @@
       "mixStop": "Arrêter l’enchaînement automatique de la playlist",
       "next": "Passer au morceau suivant de la playlist, avec un fondu entre les voies",
       "nextAria": "Passer au morceau suivant de la playlist",
+      "shuffle": "Jouer la playlist dans un ordre aléatoire, tiré au hasard",
+      "shuffleOn": "Ordre aléatoire actif — cliquer pour revenir à l'ordre de la liste",
       "searchClear": "Effacer la recherche"
     },
     "deck": {

@@ -17,6 +17,9 @@
   // l'initialisation puis à chaque ouverture, et n'est jamais remis à zéro
   // sans que l'utilisateur efface lui-même le champ (✕ ou Échap).
   var QUERY_STORAGE_KEY = 'ytwm.queueQuery.v1';
+  // Ordre aléatoire : mode + graine du tirage. Persisté pour qu'un rechargement
+  // de la page ne change pas la « suite » annoncée par « >> » et les bandeaux.
+  var SHUFFLE_STORAGE_KEY = 'ytwm.queueShuffle.v1';
   var state = {
     items: [],
     count: 0,
@@ -31,6 +34,11 @@
     onPlayItem: null,
     // Recherche : filtre d'affichage seulement (state.items n'est jamais modifié).
     query: '',
+    // Ordre aléatoire (bouton 🔀) : ne trie jamais `state.items`, seulement
+    // l'ordre de lecture des entrées jouables. La graine rend le tirage stable
+    // tant que le mode n'est pas relancé.
+    shuffle: false,
+    shuffleSeed: 0,
     keys: [],
     totalsBase: '',
     // Clé de l'entrée chargée sur chaque voie : sert à surligner sa ligne.
@@ -42,7 +50,7 @@
   };
   var els = { root: null, body: null, totals: null, openBtn: null, openCount: null,
     search: null, searchClear: null, searchCount: null, includeVisible: null,
-    next: null,
+    next: null, shuffle: null,
     infoModal: null, infoList: null, infoSubtitle: null, infoDescription: null, infoDescriptionBody: null,
     infoIdentify: null };
   var infoState = { token: 0, item: null };
@@ -145,6 +153,100 @@
     return String(state.query === undefined || state.query === null ? '' : state.query).trim();
   }
 
+  // ===== Ordre aléatoire (bouton 🔀) ======================================
+  // Le mode ne touche jamais `state.items` : il ne change que l'ordre de
+  // lecture des entrées jouables (mix automatique, « >> », bandeaux Playlist).
+  // Le tirage est déterministe — graine persistée + rang calculé par clé — donc
+  // deux appels successifs annoncent la même « suite », et l'ajout d'un morceau
+  // ne remélange pas toute la liste.
+
+  function readStoredShuffle() {
+    try {
+      var raw = window.localStorage.getItem(SHUFFLE_STORAGE_KEY);
+      if (!raw) return null;
+      var saved = JSON.parse(raw);
+      if (!saved || typeof saved !== 'object') return null;
+      var seed = Number(saved.seed);
+      return { on: saved.on === true, seed: Number.isFinite(seed) ? (seed >>> 0) : 0 };
+    } catch (_) { return null; }
+  }
+
+  function storeShuffle() {
+    try {
+      window.localStorage.setItem(SHUFFLE_STORAGE_KEY,
+        JSON.stringify({ on: state.shuffle, seed: state.shuffleSeed }));
+    } catch (_) { /* stockage refusé ou plein : le mode reste en mémoire */ }
+  }
+
+  // FNV-1a 32 bits : un rang stable pour une graine et une clé données.
+  function shuffleRank(key, occurrence) {
+    var text = state.shuffleSeed + '|' + key + '|' + occurrence;
+    var hash = 2166136261;
+    for (var i = 0; i < text.length; i += 1) {
+      hash ^= text.charCodeAt(i);
+      hash = (hash * 16777619) >>> 0;
+    }
+    return hash;
+  }
+
+  function isShuffled() { return state.shuffle === true; }
+
+  // Entrées jouables (cochées ET retenues par le filtre), positions croissantes.
+  function playablePositions(items) {
+    var pool = items || state.items;
+    var list = [];
+    for (var i = 0; i < pool.length; i += 1) {
+      var item = pool[i];
+      if (item && item.included !== false && matchesQuery(item)) list.push(i);
+    }
+    return list;
+  }
+
+  // Ordre de lecture des positions fournies : aléatoire stabilisé quand le mode
+  // est actif, croissant sinon. Partagé avec `PlaylistMix.plan()`, pour que le
+  // mix automatique lise exactement dans le même ordre que « >> ».
+  function orderPositions(positions, items) {
+    var list = (positions || []).slice();
+    if (!state.shuffle || list.length < 2) return list;
+    var pool = items || state.items;
+    var seen = Object.create(null);
+    var ranked = [];
+    for (var i = 0; i < list.length; i += 1) {
+      var key = itemKey(pool[list[i]]);
+      // Doublons autorisés dans la playlist : l'occurrence départage sans
+      // dépendre des positions voisines (un retrait ne retourne pas la liste).
+      seen[key] = (seen[key] || 0) + 1;
+      ranked.push({ position: list[i], rank: shuffleRank(key, seen[key]) });
+    }
+    ranked.sort(function (a, b) { return a.rank - b.rank || a.position - b.position; });
+    return ranked.map(function (entry) { return entry.position; });
+  }
+
+  function newShuffleSeed() {
+    var seed = Math.floor(Math.random() * 4294967295) >>> 0;
+    return seed || 1;
+  }
+
+  // Un clic active l'ordre aléatoire avec un nouveau tirage ; le clic suivant
+  // rend la playlist à son ordre normal.
+  function toggleShuffle() {
+    state.shuffle = !state.shuffle;
+    if (state.shuffle) state.shuffleSeed = newShuffleSeed();
+    storeShuffle();
+    notify();
+    return state.shuffle;
+  }
+
+  function syncShuffleButton() {
+    if (!els.shuffle) return;
+    els.shuffle.setAttribute('aria-pressed', state.shuffle ? 'true' : 'false');
+    var key = state.shuffle ? 'tooltips.playlist.shuffleOn' : 'tooltips.playlist.shuffle';
+    if (window.I18n) {
+      window.I18n.bindAttribute(els.shuffle, 'title', key);
+      window.I18n.bindAttribute(els.shuffle, 'aria-label', key);
+    }
+  }
+
   function visiblePositions() {
     if (!els.body) return [];
     return Array.prototype.slice.call(els.body.querySelectorAll('.queue-row:not([hidden])'))
@@ -236,6 +338,8 @@
     // Le bouton « >> » et le bandeau des decks dépendent de l'entrée à venir :
     // une lecture en cours change, la liste aussi (rechargement du popup fermé).
     syncNextButton();
+    // Le mode aléatoire ne s'affiche pas seulement quand la popup est ouverte.
+    syncShuffleButton();
   }
 
   function signatureOf(items) {
@@ -851,16 +955,25 @@
     return paused;
   }
 
-  // Première entrée cochée et affichée après `position` : c'est « le morceau
-  // suivant ». Aucune position connue : la playlist démarre sur sa première
-  // entrée retenue. Le filtre de la popup est respecté.
+  // Première entrée cochée et affichée qui suit `position` dans l'ordre de
+  // lecture — croissant, ou tiré au sort quand 🔀 est actif. Aucune position
+  // connue : la lecture démarre sur la tête de cet ordre. Le filtre de la popup
+  // est respecté.
   function nextPosition(position) {
-    var from = Number.isInteger(position) ? position + 1 : 0;
-    for (var i = from; i < state.items.length; i += 1) {
-      var item = state.items[i];
-      if (item && item.included !== false && matchesQuery(item)) return i;
+    var ordered = orderPositions(playablePositions());
+    if (!ordered.length) return -1;
+    var at = Number.isInteger(position) ? ordered.indexOf(position) : -1;
+    if (at >= 0) return at + 1 < ordered.length ? ordered[at + 1] : -1;
+    // Position hors périmètre (décochée ou écartée par le filtre) : à l'ordre
+    // normal on reprend après elle, en aléatoire on repart de la tête tirée.
+    if (!state.shuffle && Number.isInteger(position)) {
+      for (var i = position + 1; i < state.items.length; i += 1) {
+        var item = state.items[i];
+        if (item && item.included !== false && matchesQuery(item)) return i;
+      }
+      return -1;
     }
-    return -1;
+    return ordered[0];
   }
 
   // Même chemin que ▶ sur une ligne (`onPlayItem`) : la voie libre est chargée,
@@ -1006,12 +1119,10 @@
 
   // Tête de playlist : jouée par le bouton de tête de chaque voie. Une entrée
   // décochée ou écartée par le filtre n'est pas « la suivante » : on ne la
-  // propose pas.
+  // propose pas. En ordre aléatoire, la tête est la première du tirage.
   function top() {
-    for (var i = 0; i < state.items.length; i++) {
-      if (state.items[i].included !== false && matchesQuery(state.items[i])) return state.items[i];
-    }
-    return null;
+    var ordered = orderPositions(playablePositions());
+    return ordered.length ? state.items[ordered[0]] || null : null;
   }
 
   // ===== Inclusion dans la lecture (case à cocher) =======================
@@ -1627,6 +1738,14 @@
     els.searchCount = document.getElementById('queue-search-count');
     els.includeVisible = document.getElementById('queue-include-visible');
     els.next = document.getElementById('queue-next');
+    els.shuffle = document.getElementById('queue-shuffle');
+    // Ordre aléatoire restauré avant le premier rendu : les bandeaux des decks
+    // et « >> » doivent annoncer la même suite qu'avant le rechargement.
+    var storedShuffle = readStoredShuffle();
+    if (storedShuffle) {
+      state.shuffle = storedShuffle.on;
+      state.shuffleSeed = storedShuffle.seed;
+    }
     // Filtre de recherche restauré dès l'initialisation : la popup rouverte
     // montre la liste filtrée de la fois précédente.
     var storedQuery = readStoredQuery();
@@ -1728,6 +1847,7 @@
         });
       }
       if (els.next) els.next.addEventListener('click', function () { playNext(); });
+      if (els.shuffle) els.shuffle.addEventListener('click', function () { toggleShuffle(); });
       if (loadBtn && fileInput) {
         loadBtn.addEventListener('click', function () {
           fileInput.value = '';
@@ -1790,6 +1910,9 @@
     // Périmètre de lecture : le mix et « >> » ne sortent jamais du filtre.
     matchesQuery: matchesQuery,
     query: currentQuery,
+    // Ordre de lecture partagé avec le mix : aléatoire (🔀) ou croissant.
+    orderPositions: orderPositions,
+    isShuffled: isShuffled,
     filteredCount: filteredCount,
     count: function () { return state.count; },
   };
