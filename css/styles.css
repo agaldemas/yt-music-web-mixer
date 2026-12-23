@@ -51,6 +51,20 @@ input { font-family: inherit; }
 }
 .header-btn-count[hidden] { display: none; }
 
+/* Mix automatique en cours : le bouton global de playlist reprend la teinte
+   rouge du bouton « Arrêter le mix » de la popup, pour que l'état reste lisible
+   même popup fermée (le compteur d'entrées garde son contraste). */
+.header-btn.is-mixing {
+  background: #7f1d1d;
+  border-color: #b91c1c;
+  color: #fff;
+}
+.header-btn.is-mixing:hover { background: #991b1b; }
+.header-btn.is-mixing .header-btn-count {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
 /* Bouton global de bascule de mode (Piped ↔ IFrame) dans l'en-tête */
 .player-mode-btn {
   display: inline-flex;
@@ -2416,6 +2430,14 @@ body.mode-iframe .deck-scratch { display: none; }
 .queue-mix-btn[aria-pressed="true"] {
   background: #7f1d1d;
   border-color: #b91c1c;
+  color: #fff;
+}
+/* Ordre aléatoire : icône seule (deux flèches croisées), allumée quand il est
+   actif — même famille visuelle que le bouton de mix, en teinte neutre. */
+.queue-shuffle-btn { margin-left: 0; padding: 3px 8px; line-height: 1.2; }
+.queue-shuffle-btn[aria-pressed="true"] {
+  background: #1d4ed8;
+  border-color: #3b82f6;
   color: #fff;
 }
 /* Recherche dans la playlist : filtre d'affichage uniquement. */

@@ -6,6 +6,7 @@
   },
   "header": {
     "playlistOpenTitle": "Ouvrir la playlist",
+    "playlistOpenMixing": "Mix en cours — ouvrir la playlist",
     "sequencer": "Séquenceur",
     "sequencerTitle": "Séquenceur de batterie",
     "modeMenu": "Mode de lecture",

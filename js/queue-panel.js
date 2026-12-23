@@ -1036,6 +1036,16 @@
       }
       els.mixToggle.disabled = !running && !mixableCount();
     }
+    // Bouton global de playlist de l'en-tête : rouge tant que le mix tourne,
+    // même popup fermée — c'est le seul repère de l'état de lecture du mix.
+    if (els.openBtn) {
+      els.openBtn.classList.toggle('is-mixing', running);
+      var openTitleKey = running ? 'header.playlistOpenMixing' : 'header.playlistOpenTitle';
+      if (window.I18n) {
+        window.I18n.bindAttribute(els.openBtn, 'aria-label', openTitleKey);
+        window.I18n.bindAttribute(els.openBtn, 'title', openTitleKey);
+      }
+    }
     // Uniquement quand des MP3 de la liste ne sont pas résolubles : bouton
     // d'association d'un dossier, à un clic, sans toucher à la playlist.
     if (els.folderLink) els.folderLink.hidden = !(st && st.folderMissing && !running);

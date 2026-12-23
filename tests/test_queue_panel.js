@@ -19,6 +19,11 @@ function ok(cond, label) {
 }
 
 const HTML = `
+  <header class="app-header">
+    <div class="header-actions">
+      <button id="queue-open-btn" class="header-btn" type="button" data-i18n-title="header.playlistOpenTitle" aria-haspopup="dialog" aria-controls="queue-modal">♫ Playlist<span id="queue-open-count" class="header-btn-count" hidden></span></button>
+    </div>
+  </header>
   <div class="deck-msg-bar" data-deck="A" hidden>
     <button class="deck-queue-btn" data-deck="A" hidden>♫ File <span class="deck-queue-badge">0</span></button>
   </div>
@@ -227,16 +232,23 @@ async function waitFor(predicate, label) {
   await waitFor(() => win.QueuePanel.count() === 3 && win.document.querySelectorAll('.queue-row').length === 3,
     'rendu des trois entrées');
   const mixToggle = win.document.getElementById('queue-mix-toggle');
+  const openBtn = win.document.getElementById('queue-open-btn');
   ok(mixToggle.querySelector('.queue-mix-label').textContent === 'Lancer le mix', 'libellé initial du bouton de mix');
+  ok(openBtn.classList.contains('is-mixing') === false, 'bouton global de playlist neutre hors mix');
   currentMixStatus = { running: true, index: 0, total: 3, deck: 'A', title: 'Alpha' };
   onMixChange();
   ok(mixToggle.querySelector('.queue-mix-label').textContent === 'Arrêter le mix', 'libellé dynamique pendant le mix');
   ok(mixToggle.querySelector('.queue-mix-icon').textContent === '■', 'icône du bouton suit le mix');
   ok(mixToggle.getAttribute('aria-pressed') === 'true', 'bouton de mix expose son état actif');
   ok(mixToggle.title === 'tooltips.playlist.mixStop', 'tooltip du bouton suit l’état actif');
+  ok(openBtn.classList.contains('is-mixing'), 'bouton global de playlist en rouge pendant le mix');
+  ok(openBtn.title === 'header.playlistOpenMixing', 'tooltip du bouton global annonce le mix en cours');
+  ok(openBtn.getAttribute('aria-label') === 'header.playlistOpenMixing', 'bouton global nommé pour les lecteurs d’écran pendant le mix');
   currentMixStatus = { running: false };
   onMixChange();
   ok(mixToggle.querySelector('.queue-mix-label').textContent === 'Lancer le mix', 'libellé revient à l’état initial');
+  ok(openBtn.classList.contains('is-mixing') === false, 'bouton global de playlist redevient neutre après le mix');
+  ok(openBtn.title === 'header.playlistOpenTitle', 'tooltip du bouton global revient à « ouvrir la playlist »');
   ok(win.document.getElementById('queue-totals').textContent.indexOf('3 morceaux') === 0, 'en-tête : nombre de morceaux');
 
   const rows = win.document.querySelectorAll('.queue-row');

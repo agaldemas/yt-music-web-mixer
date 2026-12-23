@@ -6,6 +6,7 @@
   },
   "header": {
     "playlistOpenTitle": "Open playlist",
+    "playlistOpenMixing": "Mix running — open the playlist",
     "sequencer": "Sequencer",
     "sequencerTitle": "Drum Sequencer",
     "modeMenu": "Playback mode",
