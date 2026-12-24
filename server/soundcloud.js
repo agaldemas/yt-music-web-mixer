@@ -257,7 +257,7 @@ function createSoundCloud({ queue, bin, maxDuration, extractionTimeout, searchBi
       throw failure('preview-only', 'SoundCloud ne fournit qu’un extrait pour cette piste.');
     }
     if (track.duration <= 0) throw failure('live-not-supported', 'Durée de la piste SoundCloud inconnue.');
-    if (track.duration > maxDuration()) throw failure('track-too-long', 'Piste SoundCloud trop longue pour le mode DJ.');
+    if (maxDuration() > 0 && track.duration > maxDuration()) throw failure('track-too-long', 'Piste SoundCloud trop longue pour le mode DJ.');
 
     const dir = await fs.mkdtemp(path.join(path.dirname(file), '.sc-'));
     const output = path.join(dir, 'track.mp3');
@@ -278,7 +278,7 @@ function createSoundCloud({ queue, bin, maxDuration, extractionTimeout, searchBi
         throw failure('invalid-audio', 'MP3 SoundCloud illisible.');
       }
       if (!Number.isFinite(duration) || duration <= 0) throw failure('invalid-audio', 'MP3 SoundCloud illisible.');
-      if (duration > maxDuration()) throw failure('track-too-long', 'Piste SoundCloud trop longue pour le mode DJ.');
+      if (maxDuration() > 0 && duration > maxDuration()) throw failure('track-too-long', 'Piste SoundCloud trop longue pour le mode DJ.');
       if (track.duration >= 60 && duration < 0.9 * track.duration) throw failure('truncated-audio', 'Audio SoundCloud tronqué.');
       await fs.rename(output, file);
       return file;

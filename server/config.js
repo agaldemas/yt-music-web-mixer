@@ -77,7 +77,9 @@ const PREFETCH_MAX_QUEUE = 40;
 
 // Réglages modifiables à chaud (POST /api/config).
 const limits = {
-  maxTrackDurationSec: Math.max(60, Number(process.env.MAX_TRACK_DURATION_SEC) || 14400), // 4 h
+  // 0 = aucune limite (défaut) : une piste longue se décode simplement plus
+  // lentement. Mettre une valeur ne sert qu'à protéger une machine fragile.
+  maxTrackDurationSec: Math.max(0, Number(process.env.MAX_TRACK_DURATION_SEC) || 0),
   ytdlpBinTimeoutMs: Math.max(10000, Number(process.env.YTDLP_BIN_TIMEOUT_MS) || 600000), // 10 min
   scratchMaxDurationSec: Math.max(60, Number(process.env.SCRATCH_MAX_DURATION_SEC) || 600), // 10 min
   // Dossier musique servi en lecture seule (GET /api/library/file). Vide =

@@ -64,7 +64,8 @@ module.exports = function register(app) {
   app.post('/api/config', express.json(), (req, res) => {
     const body = req.body || {};
     if (typeof body.maxTrackDurationSec === 'number') {
-      limits.maxTrackDurationSec = Math.max(60, Math.min(86400, body.maxTrackDurationSec));
+      // 0 = illimité ; aucune borne haute, une valeur n'est qu'un garde-fou.
+      limits.maxTrackDurationSec = Math.max(0, body.maxTrackDurationSec);
     }
     if (typeof body.ytdlpBinTimeoutMs === 'number') {
       limits.ytdlpBinTimeoutMs = Math.max(10000, Math.min(3600000, body.ytdlpBinTimeoutMs));

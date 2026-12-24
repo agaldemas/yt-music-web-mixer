@@ -79,7 +79,7 @@ function extractAudio(videoId) {
         e.code = 'live-not-supported';
         throw e;
       }
-      if (info.duration > limits.maxTrackDurationSec) {
+      if (limits.maxTrackDurationSec > 0 && info.duration > limits.maxTrackDurationSec) {
         const e = new Error('Cette piste dépasse la limite de ' + Math.round(limits.maxTrackDurationSec / 60) + ' minutes.');
         e.code = 'track-too-long';
         throw e;

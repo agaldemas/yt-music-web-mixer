@@ -161,7 +161,7 @@ async function startServer() {
       console.log('  Cache audio : ' + config.CACHE_DIR);
       console.log('  Cookies navigateur : ' + (YTDLP_COOKIES_BROWSER === 'none' ? 'désactivés (défaut sûr)' : YTDLP_COOKIES_BROWSER));
       console.log('  yt-dlp : ' + (caps.ytdlp ? 'détecté' : 'indisponible') + '.');
-      console.log('  Limite piste DJ : ' + Math.round(limits.maxTrackDurationSec / 60) + ' min.');
+      console.log('  Limite piste DJ : ' + (limits.maxTrackDurationSec > 0 ? Math.round(limits.maxTrackDurationSec / 60) + ' min.' : 'aucune'));
       console.log('  Ctrl+C pour arrêter.');
       console.log('');
       resolve(httpServer);

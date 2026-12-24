@@ -29,7 +29,9 @@ object Soundcloud {
     private const val MAX_PAGES = 10
     private const val SEARCH_MAX = 32
     private const val SEARCH_TTL_MS = 10 * 60 * 1000L
-    private const val MAX_DURATION_SEC = 1800
+    // Aucun plafond de durée : une piste longue se décode simplement plus
+    // lentement, elle n'a pas à être refusée en mode DJ.
+    private const val MAX_DURATION_SEC = 0
 
     data class Track(
         val id: String,
@@ -114,7 +116,9 @@ object Soundcloud {
             "preview-only" -> throw IllegalStateException("SoundCloud ne fournit qu'un extrait pour cette piste.")
         }
         if (durationSec <= 0) throw IllegalStateException("Durée de la piste SoundCloud inconnue.")
-        if (durationSec > MAX_DURATION_SEC) throw IllegalStateException("Piste SoundCloud trop longue pour le mode DJ.")
+        if (MAX_DURATION_SEC > 0 && durationSec > MAX_DURATION_SEC) {
+            throw IllegalStateException("Piste SoundCloud trop longue pour le mode DJ.")
+        }
     }
 
     /** Validated search parameters, split out so it can be unit-tested. */
