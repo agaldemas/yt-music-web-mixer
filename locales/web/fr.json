@@ -126,7 +126,10 @@
       "notReady": "MP3 pas encore disponible dans le cache local",
       "exportingLoop": "Export de la boucle en cours…",
       "needLoopCues": "Poser IN et OUT sur la voie {{deck}}",
-      "saveLoop": "Enregistrer la boucle IN/OUT en MP3"
+      "saveLoop": "Enregistrer la boucle IN/OUT en MP3",
+      "savedTo": "Enregistré : {{location}}",
+      "saveFailed": "Sauvegarde impossible : {{reason}}",
+      "savedOnDevice": "Enregistré sur l’appareil"
     }
   },
   "settings": {
@@ -346,6 +349,12 @@
     "tagsMp3Only": "Morceau reconnu. L’écriture des tags (ID3) n’est possible que sur un MP3 : la fiche technique reste affichée pour ce format.",
     "processStartedLocal": "Fichier local lu sur l’appareil; la signature Shazam est calculée ici, seul le résultat de la recherche sort du téléphone.",
     "saveDesktopOnly": "Correspondance trouvée. L’écriture des tags, de la pochette et du nom reste réservée à l’application desktop; cette fiche est un aperçu.",
-    "noteLocalOnly": "Résultat de l’identification : les champs restent en lecture seule sur l’appareil. Pour réécrire le MP3, ouvrez l’application desktop."
+    "noteLocalOnly": "Résultat de l’identification : les champs restent en lecture seule sur l’appareil. Pour réécrire le MP3, ouvrez l’application desktop.",
+    "noteLocalSave": "Correspondance trouvée sur l’appareil : les tags, la pochette et le nom seront écrits dans le MP3.",
+    "savingOnDevice": "Écriture des tags dans le fichier sur l’appareil…",
+    "savedOnDevice": "Fichier réécrit sur l’appareil : {{location}}",
+    "savedTo": "Enregistré : {{location}}",
+    "fileTooLarge": "Fichier trop volumineux : la réécriture sur l’appareil est limitée à 64 Mo.",
+    "saveFailed": "L’écriture du fichier sur l’appareil a échoué."
   }
 }

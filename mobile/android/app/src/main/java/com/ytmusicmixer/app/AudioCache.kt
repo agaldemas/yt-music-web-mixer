@@ -359,4 +359,49 @@ object AudioCache {
     }
 
     private fun quoteArg(value: String): String = "\"" + value.replace("\"", "\\\"") + "\""
+
+    // --- loop export ------------------------------------------------------
+
+    /** One-hour, 20-file cap on rendered loop extracts (they are reproducible). */
+    private const val LOOP_KEEP = 20
+    private const val LOOP_MAX_AGE_MS = 60 * 60 * 1000L
+
+    fun loopDir(context: Context): File = File(context.cacheDir, "loops").apply { mkdirs() }
+
+    /**
+     * Cuts `[startSec, endSec]` out of a cached MP3 with the same ffmpeg
+     * arguments as the desktop server (`-c copy`, no muxing metadata), so a
+     * loop exported on the phone matches the one exported on the Mac.
+     * The result is cached under the bounds: re-exporting reuses the file.
+     */
+    fun cutLoop(context: Context, source: File, startSec: Double, endSec: Double): File {
+        val dir = loopDir(context)
+        pruneLoops(dir)
+        val stem = source.nameWithoutExtension
+        val target = File(dir, "$stem-%08.2f-%08.2f.mp3".format(startSec, endSec))
+        if (target.exists() && target.length() > MIN_VALID_BYTES) return target
+        val command = buildString {
+            append("-hide_banner -nostdin -y -ss ").append(startSec)
+            append(" -i ").append(quoteArg(source.absolutePath))
+            append(" -t ").append(endSec - startSec)
+            append(" -c copy -map_metadata -1 -write_xing 0 ")
+            append(quoteArg(target.absolutePath))
+        }
+        val session = FFmpegKit.execute(command)
+        if (!ReturnCode.isSuccess(session.returnCode) || !target.exists() || target.length() <= MIN_VALID_BYTES) {
+            target.delete()
+            val detail = (session.failStackTrace ?: session.output ?: "").takeLast(400)
+            throw IllegalStateException("Découpe audio échouée : $detail")
+        }
+        return target
+    }
+
+    private fun pruneLoops(dir: File) {
+        val files = dir.listFiles()?.filter { it.name.endsWith(".mp3") } ?: return
+        val oldest = System.currentTimeMillis() - LOOP_MAX_AGE_MS
+        files.filter { it.lastModified() < oldest }.forEach { it.delete() }
+        val remaining = dir.listFiles()?.filter { it.name.endsWith(".mp3") } ?: return
+        if (remaining.size <= LOOP_KEEP) return
+        remaining.sortedBy { it.lastModified() }.dropLast(LOOP_KEEP).forEach { it.delete() }
+    }
 }

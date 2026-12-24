@@ -29,12 +29,12 @@
   var infoGeneration = 0;
   var manualFilename = false;
 
-  function t(key) {
-    return window.I18n && typeof window.I18n.t === 'function' ? window.I18n.t('identify.' + key) : key;
+  function t(key, values) {
+    return window.I18n && typeof window.I18n.t === 'function' ? window.I18n.t('identify.' + key, values) : key;
   }
 
-  function setStatus(key) {
-    if (statusNode) statusNode.textContent = t(key);
+  function setStatus(key, values) {
+    if (statusNode) statusNode.textContent = t(key, values);
   }
 
   function clearProcess() {
@@ -129,6 +129,9 @@
     if (code === 'audio-not-cached') return 'audioNotCached';
     if (code === 'invalid-filename' || code === 'filename-metadata-missing') return 'invalidFilename';
     if (code === 'invalid-artwork') return 'invalidArtwork';
+    if (code === 'upload-too-large') return 'fileTooLarge';
+    if (code === 'save-failed' || code === 'library-file-missing' || code === 'invalid-tags'
+      || code === 'id3-invalid' || code === 'id3-unsupported' || code === 'id3-too-large') return 'saveFailed';
     if (code === 'upload-too-large' || code === 'unsupported-audio' || code === 'shazam-signature') return 'requestFailed';
     return 'requestFailed';
   }
@@ -583,11 +586,9 @@
     useLocalRecognition().then(function (local) {
       if (!current || generation !== requestGeneration) return null;
       current.local = local;
-      // Sur l'appareil, aucune route d'écriture : l'aperçu reste en lecture seule.
-      if (local) current.saveAllowed = false;
       addProcess(local ? 'processStartedLocal' : 'processStarted');
       setStatus('checking');
-      if (noteNode) noteNode.textContent = t(local ? 'noteLocalOnly' : 'fillMissingOnly');
+      if (noteNode) noteNode.textContent = t(local ? (current.saveAllowed ? 'noteLocalSave' : 'noteLocalOnly') : 'fillMissingOnly');
       return probeStartSec(origin === 'playlist' ? '' : deck, cueAt).then(function (probe) {
         if (!current || generation !== requestGeneration) return null;
         current.startSec = probe.startSec;
@@ -743,12 +744,21 @@
 
   function updateQueuePath(oldPath, newPath, tags, size) {
     if (!oldPath || !newPath || oldPath === newPath) return Promise.resolve(true);
+    var patch = {
+      title: tags && tags.title, uploader: tags && tags.artist, size: size,
+    };
+    // Une playlist Android vit dans la WebView : le chemin se réécrit sur place
+    // (aucune route `/api/queue/local-path` sur le serveur embarqué).
+    var panel = window.QueuePanel;
+    if (panel && typeof panel.renameLocal === 'function') {
+      return Promise.resolve(panel.renameLocal(oldPath, newPath, patch)).catch(function () { return false; });
+    }
     if (!window.LocalAPI || typeof window.LocalAPI.fetch !== 'function') return Promise.resolve(false);
     return window.LocalAPI.fetch('/api/queue/local-path', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        oldPath: oldPath, newPath: newPath, title: tags.title, uploader: tags.artist, size: size,
+        oldPath: oldPath, newPath: newPath, title: patch.title, uploader: patch.uploader, size: patch.size,
       }),
     }).then(function (response) { return response.ok; }).catch(function () { return false; });
   }
@@ -804,13 +814,20 @@
     }
     var savedCurrent = current;
     var recordingId = current.recordingId;
+    var mobileTarget = mobileSaveTarget(savedCurrent);
     setBusy(true);
-    setStatus('saving');
-    addProcess('saving');
+    setStatus(mobileTarget ? 'savingOnDevice' : 'saving');
+    addProcess(mobileTarget ? 'savingOnDevice' : 'saving');
     var artworkPromise = imageFile ? readImageFile(imageFile)
       : Promise.resolve(artworkUrl ? { url: artworkUrl } : reusedArtwork);
     return artworkPromise.then(function (artwork) {
       if (current !== savedCurrent) return false;
+      // Android : ni `/api/identify/save` ni `/api/identify/tagged-file`
+      // n'existent sur le serveur embarqué. La page pose les tags elle-même
+      // (`Id3Write`) et n'envoie que des octets au serveur local.
+      if (mobileTarget) {
+        return saveMobileTrack(tags, effectiveTags, fileName, artwork, savedCurrent);
+      }
       return current.source.kind === 'path'
         ? saveLibraryTrack(tags, effectiveTags, fileName, artwork, recordingId, savedCurrent)
         : saveBrowserTrack(tags, effectiveTags, fileName, artwork, recordingId, savedCurrent);
@@ -819,6 +836,104 @@
       return false;
     }).finally(function () {
       if (current === savedCurrent) setBusy(false);
+    });
+  }
+
+  // L'écriture sur l'appareil ne concerne que les sources réécrivables : un
+  // fichier choisi, ou un fichier du dossier SAF associé.
+  function mobileSaveTarget(entry) {
+    if (!entry || !entry.source) return false;
+    if (!window.ReactNativeWebView) return false;
+    if (!window.Id3Write || typeof window.Id3Write.stamp !== 'function') return false;
+    if (!window.MobileSave || typeof window.MobileSave.save !== 'function') return false;
+    return entry.source.kind === 'file' || entry.source.kind === 'path';
+  }
+
+  // Octets de la source à réécrire : le fichier en mémoire, ou le document SAF
+  // servi par `/api/mobile-folder/file`.
+  function sourceBlobForSave(source) {
+    if (source.kind === 'file' && source.file) return Promise.resolve(source.file);
+    var path = String(source.path || '');
+    var folder = window.FolderLibrary;
+    if (!path || !folder || typeof folder.resolve !== 'function') {
+      return Promise.reject(Object.assign(new Error('Source locale indisponible.'), { code: 'invalid-request' }));
+    }
+    return Promise.resolve(folder.resolve(path)).then(function (resolved) {
+      if (!resolved) throw Object.assign(new Error('Fichier introuvable.'), { code: 'library-file-missing' });
+      if (typeof resolved.arrayBuffer === 'function') return resolved;
+      return window.LocalAPI.fetch(String(resolved)).then(function (response) {
+        if (!response.ok) {
+          throw Object.assign(new Error('Lecture du fichier audio impossible.'), { code: 'library-file-missing' });
+        }
+        return response.blob();
+      });
+    });
+  }
+
+  function base64Bytes(value) {
+    var binary = window.atob(String(value || ''));
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+
+  // Pochette à écrire : fichier choisi (base64), lien HTTPS (octets obtenus par
+  // le serveur local, `mzstatic.com` n'ayant pas d'en-tête CORS), ou aucune.
+  // Une pochette illisible ne bloque pas la sauvegarde des tags.
+  function artworkBytes(artwork) {
+    if (!artwork) return Promise.resolve(null);
+    if (artwork.data && artwork.mimeType) {
+      try { return Promise.resolve({ mimeType: artwork.mimeType, data: base64Bytes(artwork.data) }); }
+      catch (_) { return Promise.resolve(null); }
+    }
+    if (artwork.url) return window.MobileSave.artwork(artwork.url).catch(function () { return null; });
+    return Promise.resolve(null);
+  }
+
+  function saveMobileTrack(tags, effectiveTags, fileName, artwork, savedCurrent) {
+    var source = savedCurrent.source;
+    var inFolder = source.kind === 'path' && window.FolderLibrary
+      && typeof window.FolderLibrary.isMobileFolder === 'function' && window.FolderLibrary.isMobileFolder();
+    return sourceBlobForSave(source).then(function (blob) {
+      return artworkBytes(artwork).then(function (cover) {
+        if (typeof blob.arrayBuffer !== 'function') {
+          throw Object.assign(new Error('Audio illisible.'), { code: 'requestFailed' });
+        }
+        return blob.arrayBuffer().then(function (buffer) {
+          return new window.Blob([window.Id3Write.stamp(new Uint8Array(buffer), tags, cover)], { type: 'audio/mpeg' });
+        });
+      });
+    }).then(function (tagged) {
+      if (current !== savedCurrent) return null;
+      if (inFolder) {
+        return window.FolderLibrary.renameFile(source.path, fileName, tagged).then(function (renamed) {
+          if (!renamed) throw Object.assign(new Error('Le fichier n’a pas pu être réécrit.'), { code: 'requestFailed' });
+          return { blob: tagged, renamed: renamed };
+        });
+      }
+      return window.MobileSave.save(tagged, fileName).then(function (saved) {
+        return { blob: tagged, saved: saved };
+      });
+    }).then(function (result) {
+      if (!result || current !== savedCurrent) return false;
+      current.readyToSave = false;
+      var previousPath = String(source.path || '');
+      var location = '';
+      if (result.renamed) {
+        current.source.path = result.renamed.path;
+        if (result.renamed.file) current.source.file = result.renamed.file;
+        location = result.renamed.path;
+        updateQueuePath(previousPath, result.renamed.path, effectiveTags, result.blob.size);
+        afterSave(previousPath, result.renamed.path, effectiveTags, fileName, result.renamed.file, artwork);
+      } else {
+        // Fichier hors dossier : la copie réécrite part dans le dossier associé
+        // ou dans Téléchargements, l'original n'est pas modifiable ici.
+        location = window.MobileSave.label(result.saved);
+        afterSave(previousPath, previousPath, effectiveTags, fileName, null, artwork);
+      }
+      addProcess('savedOnDevice', { location: location });
+      setStatus(location ? 'savedTo' : 'saved', { location: location });
+      return true;
     });
   }
 

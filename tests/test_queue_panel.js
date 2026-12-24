@@ -1467,6 +1467,42 @@ async function waitFor(predicate, label) {
     rWin.close();
   }
 
+  // Android : renommage d'un fichier local après identification. La playlist vit
+  // dans la WebView, le chemin et le titre se réécrivent sur place — aucun appel
+  // à `/api/queue` (la route n'existe pas sur le serveur embarqué).
+  {
+    const renameDom = makeDom();
+    const w = renameDom.win;
+    w.ReactNativeWebView = { postMessage() {} };
+    const calls = [];
+    w.LocalAPI = {
+      available: () => true,
+      fetch: (url) => {
+        calls.push(String(url));
+        return Promise.resolve({ ok: false, status: 501, json: () => Promise.resolve({ error: 'not_implemented' }) });
+      },
+    };
+    w.PlaylistMix = { init() {}, status: () => ({ running: false }) };
+    w.QueuePanel.init();
+    await tick();
+    await w.QueuePanel.add({ src: 'local', id: 'Album/ancien.mp3', path: 'Album/ancien.mp3', title: 'Ancien titre' });
+    const before = calls.length;
+    const moved = await w.QueuePanel.renameLocal('Album/ancien.mp3', 'Album/nouveau.mp3',
+      { title: 'Nouveau titre', uploader: 'Artiste', size: 4096 });
+    const rows = w.QueuePanel.items();
+    ok(moved === true && rows.length === 1 && rows[0].path === 'Album/nouveau.mp3'
+      && rows[0].id === 'Album/nouveau.mp3' && rows[0].title === 'Nouveau titre'
+      && rows[0].size === 4096,
+      'mobile : le renommage réécrit le chemin, l’identifiant et le titre de la ligne locale');
+    ok(!rows.some((row) => row.path === 'Album/ancien.mp3'), 'l’ancien chemin disparaît de la playlist');
+    ok(JSON.parse(w.localStorage.getItem('ytwm.mobileQueue.v1') || '{}').items[0].path === 'Album/nouveau.mp3',
+      'le nouveau chemin est persisté pour le prochain lancement');
+    ok(calls.length === before, 'mobile : aucun appel serveur pour un renommage de fichier local');
+    ok(await w.QueuePanel.renameLocal('', 'Album/x.mp3', {}) === false, 'un chemin vide n’est pas renommé');
+    renameDom.dom.window.close();
+    w.close();
+  }
+
   if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }
   console.log('Popup file d’attente : toutes les assertions passent.');
 })().catch((err) => { console.error(err); process.exit(1); });

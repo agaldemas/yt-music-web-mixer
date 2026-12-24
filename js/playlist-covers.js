@@ -53,12 +53,19 @@
   }
 
   // 1. Dossier associé : lecture disque bornée au tag, sans requête réseau.
+  //    Android : `resolve` renvoie l'URL de streaming du serveur embarqué
+  //    (`/api/mobile-folder/file`), pas un File — la pochette se lit alors par
+  //    HTTP Range sur cette URL, comme pour la bibliothèque du backend.
   function readFolder(path) {
     if (!window.FolderLibrary || typeof window.FolderLibrary.resolve !== 'function') return Promise.resolve(null);
     return Promise.resolve(window.FolderLibrary.resolve(path))
       .then(function (file) {
-        if (!file || typeof file.slice !== 'function') return null;
-        return file.slice(0, MAX_TAG).arrayBuffer();
+        if (!file) return null;
+        // Un chemin résolu en chaîne est une URL de streaming (Android) : le
+        // test du type passe AVANT `slice`, que les chaînes possèdent aussi.
+        if (typeof file === 'string') return readTag(file);
+        var part = typeof file.slice === 'function' ? file.slice(0, MAX_TAG) : file;
+        return part && typeof part.arrayBuffer === 'function' ? part.arrayBuffer() : null;
       })
       .catch(function () { return null; });
   }
@@ -73,17 +80,21 @@
     });
   }
 
-  // 2. Dossier servi par le backend : un bloc suffit presque toujours ; si le
-  // tag annoncé dépasse ce bloc, une seconde requête lit le tag entier.
+  // Un bloc suffit presque toujours ; si le tag annoncé dépasse ce bloc, une
+  // seconde requête lit le tag entier.
+  function readTag(url) {
+    return readRange(url, FIRST_CHUNK - 1).then(function (buffer) {
+      var length = tagLength(buffer);
+      if (!length || length <= buffer.byteLength || length > MAX_TAG) return buffer;
+      return readRange(url, length - 1).catch(function () { return buffer; });
+    });
+  }
+
+  // 2. Dossier servi par le backend desktop.
   function readServer(path) {
     if (!window.LocalAPI || !window.MusicLibrary) return Promise.resolve(null);
     return window.LocalAPI.getToken().then(function (token) {
-      var url = window.MusicLibrary.url(path, token);
-      return readRange(url, FIRST_CHUNK - 1).then(function (buffer) {
-        var length = tagLength(buffer);
-        if (!length || length <= buffer.byteLength || length > MAX_TAG) return buffer;
-        return readRange(url, length - 1).catch(function () { return buffer; });
-      });
+      return readTag(window.MusicLibrary.url(path, token));
     });
   }
 

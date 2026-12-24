@@ -1,10 +1,15 @@
 package com.ytmusicmixer.app
 
+import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import java.io.File
 
 /** SAF folder selected by the user for building and playing a local playlist. */
 object MobileFolderStore {
@@ -16,7 +21,13 @@ object MobileFolderStore {
     private data class StoredFile(val uri: Uri, val size: Long)
     @Volatile private var files: Map<String, StoredFile> = emptyMap()
 
+    /** Relative directory path → document id, so a write can target the right folder. */
+    @Volatile private var dirs: Map<String, String> = emptyMap()
+
     data class Entry(val path: String, val name: String, val size: Long)
+
+    /** Result of a write: the relative path the file now has, and its bytes. */
+    data class Written(val path: String, val name: String, val size: Long)
 
     @Synchronized
     fun initialize(context: Context) {
@@ -47,7 +58,9 @@ object MobileFolderStore {
         folderName = query(context, root, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME))
             ?.use { if (it.moveToFirst()) it.getString(0) else null }
             ?.takeIf { it.isNotBlank() } ?: "Dossier"
-        files = scan(context, uri, rootId)
+        val scanned = scan(context, uri, rootId)
+        files = scanned.first
+        dirs = scanned.second
         return folderName
     }
 
@@ -56,6 +69,7 @@ object MobileFolderStore {
         treeUri = null
         folderName = ""
         files = emptyMap()
+        dirs = emptyMap()
     }
 
     fun isSelected(): Boolean = treeUri != null
@@ -70,7 +84,9 @@ object MobileFolderStore {
     @Synchronized
     fun refresh(context: Context) {
         val tree = treeUri ?: return
-        files = scan(context, tree, DocumentsContract.getTreeDocumentId(tree))
+        val scanned = scan(context, tree, DocumentsContract.getTreeDocumentId(tree))
+        files = scanned.first
+        dirs = scanned.second
     }
 
     @Synchronized
@@ -89,6 +105,94 @@ object MobileFolderStore {
         return true
     }
 
+    /**
+     * Writes [bytes] as [rawName] inside the selected folder.
+     *
+     * [replacePath] is the entry the new file supersedes (a renamed MP3): the
+     * write lands in the same sub-directory and the old document is deleted,
+     * which is what the desktop route does to the library on disk.
+     */
+    @Synchronized
+    fun writeAudio(context: Context, rawName: String, bytes: ByteArray, replacePath: String?): Written? {
+        val tree = treeUri ?: return null
+        val name = sanitizeName(rawName) ?: return null
+        val rootId = DocumentsContract.getTreeDocumentId(tree)
+        val parentPath = replacePath?.substringBeforeLast('/', "") ?: ""
+        val parentId = if (parentPath.isEmpty()) rootId else dirs[parentPath] ?: return null
+        val resolver = context.contentResolver
+        val existing = findChild(context, tree, parentId, name)
+        val uri = existing ?: DocumentsContract.createDocument(
+            resolver,
+            DocumentsContract.buildDocumentUriUsingTree(tree, parentId),
+            mimeFor(name),
+            name,
+        ) ?: return null
+        try {
+            val output = resolver.openOutputStream(uri, "wt") ?: return null
+            output.use { it.write(bytes) }
+        } catch (_: Exception) {
+            return null
+        }
+        val newPath = if (parentPath.isEmpty()) name else "$parentPath/$name"
+        // Only a *different* document is deleted: rewriting a file onto itself
+        // must never remove the entry it just wrote.
+        val replaced = replacePath?.let { files[it] }
+        if (replaced != null && replaced.uri != uri) {
+            try { DocumentsContract.deleteDocument(resolver, replaced.uri) } catch (_: Exception) { }
+        }
+        files = files.toMutableMap().apply {
+            if (replacePath != null) remove(replacePath)
+            put(newPath, StoredFile(uri, bytes.size.toLong()))
+        }
+        return Written(newPath, name, bytes.size.toLong())
+    }
+
+    /**
+     * Saves [bytes] where the user can find them without a selected folder:
+     * the shared Downloads collection (API 29+), or the app's own external
+     * Music directory on older devices, which have no scoped-storage waiver.
+     */
+    fun saveToDownloads(context: Context, rawName: String, bytes: ByteArray): String? {
+        val name = sanitizeName(rawName) ?: return null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.MIME_TYPE, "audio/mpeg")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = try {
+                resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            } catch (_: Exception) {
+                null
+            } ?: return writeExternalFilesDir(context, name, bytes)
+            try {
+                val output = resolver.openOutputStream(uri, "wt") ?: return null
+                output.use { it.write(bytes) }
+            } catch (_: Exception) {
+                try { resolver.delete(uri, null, null) } catch (_: Exception) { }
+                return null
+            }
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            try { resolver.update(uri, values, null, null) } catch (_: Exception) { }
+            return "Download/$name"
+        }
+        return writeExternalFilesDir(context, name, bytes)
+    }
+
+    private fun writeExternalFilesDir(context: Context, name: String, bytes: ByteArray): String? {
+        val root = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: context.filesDir
+        val dir = File(root, "YT Music Mixer").apply { mkdirs() }
+        val target = File(dir, name)
+        return try {
+            target.outputStream().use { it.write(bytes) }
+            target.absolutePath
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun size(path: String): Long = files[path]?.size ?: -1L
 
     fun file(path: String): Uri? {
@@ -96,8 +200,43 @@ object MobileFolderStore {
         return files[path]?.uri
     }
 
-    private fun scan(context: Context, tree: Uri, rootId: String): Map<String, StoredFile> {
+    /** A file name, never a path: no separator, no traversal, no control byte. */
+    private fun sanitizeName(rawName: String): String? {
+        val trimmed = rawName.trim()
+        if (trimmed.isEmpty() || trimmed.length > 180) return null
+        if (trimmed == "." || trimmed == "..") return null
+        if (trimmed.contains('/') || trimmed.contains('\\')) return null
+        if (trimmed.any { it.code < 32 }) return null
+        val hasExtension = trimmed.substringAfterLast('.', "").isNotEmpty()
+        return if (hasExtension) trimmed else "$trimmed.mp3"
+    }
+
+    private fun mimeFor(name: String): String =
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+            ?: "audio/mpeg"
+
+    /** Existing child of [parentId] with the same display name, case aside. */
+    private fun findChild(context: Context, tree: Uri, parentId: String, name: String): Uri? {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId)
+        val columns = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        )
+        query(context, children, columns)?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(0) ?: continue
+                val display = cursor.getString(1) ?: continue
+                if (display.equals(name, ignoreCase = true)) {
+                    return DocumentsContract.buildDocumentUriUsingTree(tree, id)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun scan(context: Context, tree: Uri, rootId: String): Pair<Map<String, StoredFile>, Map<String, String>> {
         val result = linkedMapOf<String, StoredFile>()
+        val directories = linkedMapOf<String, String>()
         fun walk(documentId: String, prefix: String) {
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, documentId)
             val columns = arrayOf(
@@ -111,14 +250,13 @@ object MobileFolderStore {
                     val id = cursor.getString(0) ?: continue
                     val name = cursor.getString(1)?.takeIf { it.isNotBlank() } ?: continue
                     val mime = cursor.getString(2) ?: ""
+                    val path = if (prefix.isEmpty()) name else "$prefix/$name"
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                        walk(id, if (prefix.isEmpty()) name else "$prefix/$name")
+                        directories[path] = id
+                        walk(id, path)
                     } else {
                         val ext = name.substringAfterLast('.', "").lowercase()
                         if (ext in audioExtensions || name.equals("playlist.json", true)) {
-                            val path = if (prefix.isEmpty() && name.equals("playlist.json", true)) {
-                                "playlist.json"
-                            } else if (prefix.isEmpty()) name else "$prefix/$name"
                             val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
                             val size = if (cursor.isNull(3)) -1L else cursor.getLong(3)
                             result[path] = StoredFile(uri, size)
@@ -128,7 +266,7 @@ object MobileFolderStore {
             }
         }
         walk(rootId, "")
-        return result
+        return result to directories
     }
 
     private fun query(context: Context, uri: Uri, columns: Array<String>): Cursor? =

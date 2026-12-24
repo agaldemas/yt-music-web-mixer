@@ -479,6 +479,47 @@
     return refresh();
   }
 
+  // Renommage d'un fichier local (identification) : une playlist Android vit
+  // dans la WebView, le chemin se réécrit donc sur place ; la playlist serveur
+  // du desktop passe par `/api/queue/local-path`.
+  function renameLocal(oldPath, newPath, patch) {
+    var from = String(oldPath || '');
+    var to = String(newPath || '');
+    if (!from || !to) return Promise.resolve(false);
+    if (from === to) return Promise.resolve(true);
+    var values = patch || {};
+    if (state.ephemeral) {
+      var changed = false;
+      state.items.forEach(function (item) {
+        if (!item || item.src !== 'local' || item.path !== from) return;
+        item.path = to;
+        item.id = to;
+        if (values.title) item.title = String(values.title);
+        if (values.uploader) item.uploader = String(values.uploader);
+        if (Number(values.size) > 0) item.size = Number(values.size);
+        // Le fichier réécrit garde son cache de vignette : la ligne est
+        // reconstruite pour relire la pochette.
+        changed = true;
+      });
+      if (changed) {
+        state.signature = null;
+        persistMobileQueue();
+        notify();
+        if (state.open) render();
+      }
+      return Promise.resolve(changed);
+    }
+    if (!available()) return Promise.resolve(false);
+    return api().fetch('/api/queue/local-path', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        oldPath: from, newPath: to,
+        title: values.title, uploader: values.uploader, size: values.size,
+      }),
+    }).then(function (res) { return res.ok; }).catch(function () { return false; });
+  }
+
   function el(tag, className, text) {
     var node = document.createElement(tag);
     if (className) node.className = className;
@@ -1363,6 +1404,15 @@
     if (typeof window.Blob !== 'function' || !window.URL
       || typeof window.URL.createObjectURL !== 'function') return false;
     var blob = new window.Blob([text], { type: 'application/json' });
+    // Android : `<a download>` ne télécharge rien dans une WebView ; l'export
+    // part au serveur local, qui écrit dans le dossier associé ou Téléchargements.
+    var mobileSave = window.MobileSave;
+    if (mobileSave && typeof mobileSave.available === 'function' && mobileSave.available()) {
+      mobileSave.save(blob, name).catch(function (err) {
+        if (window.console) console.warn('queue-panel: export JSON impossible — ' + (err && err.message ? err.message : err));
+      });
+      return true;
+    }
     var url = window.URL.createObjectURL(blob);
     var link = document.createElement('a');
     link.href = url;
@@ -1917,6 +1967,8 @@
     setCues: setCues,
     setQuery: setQuery,
     normalizeSearch: normalizeSearch,
+    // Renommage d'un fichier local : chemin réécrit dans la playlist.
+    renameLocal: renameLocal,
     // Périmètre de lecture : le mix et « >> » ne sortent jamais du filtre.
     matchesQuery: matchesQuery,
     query: currentQuery,

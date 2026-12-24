@@ -147,6 +147,41 @@ const { createApp } = require('../server/server');
     assert.equal(btn.disabled, false, 'Save devient actif sans passer par le mode DJ');
     assert.equal(btn.getAttribute('aria-busy'), null);
     win.LocalAPI.fetch = realFetch;
+
+    // --- Android : « Save local » écrit sur l'appareil, pas via <a download> --
+    // Une WebView ne télécharge rien : les octets repartent au serveur local
+    // (`/api/mobile-save`), qui écrit dans le dossier SAF ou Téléchargements.
+    const mobileRequests = [];
+    win.LocalAPI.fetch = (url, options) => {
+      if (url.indexOf('/api/mobile-save?name=') === 0) {
+        mobileRequests.push({ url, body: options.body });
+        const name = decodeURIComponent(url.split('name=')[1]);
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({
+          ok: true, target: 'downloads', location: 'Download/' + name, name,
+        }) });
+      }
+      return realFetch(url, options);
+    };
+    win.ReactNativeWebView = {};
+    win.eval(await fs.readFile(path.join(__dirname, '..', 'js', 'mobile-save.js'), 'utf8'));
+    win.state.videoIds.A = id;
+    win.state.sourceKind.A = 'youtube';
+    let anchorClicks = 0;
+    win.HTMLAnchorElement.prototype.click = function () { anchorClicks += 1; };
+    await win.LocalSave.updateSaveButtonState('A', { id, title: 'Titre mobile', uploader: '' }, true);
+    await win.LocalSave.saveCurrent('A');
+    assert.equal(anchorClicks, 0, 'aucun lien de téléchargement cliqué dans une WebView');
+    assert.equal(mobileRequests.length, 1, 'le MP3 part une seule fois au serveur local');
+    assert.deepEqual(Buffer.from(await mobileRequests[0].body.arrayBuffer()), fixture,
+      'les octets du cache sont ceux écrits sur l’appareil');
+    assert.match(decodeURIComponent(mobileRequests[0].url), /Titre mobile\.mp3$/,
+      'le nom du fichier accompagne la requête');
+    assert.equal(btn.textContent, '💾 Enregistré', 'le bouton confirme l’écriture');
+    assert.match(btn.title, /Download\/Titre mobile\.mp3/, 'l’emplacement écrit est rappelé dans l’infobulle');
+    await new Promise(resolve => setTimeout(resolve, 6300));
+    assert.equal(btn.textContent, '💾 Save local', 'la confirmation s’efface et le libellé revient');
+    delete win.ReactNativeWebView;
+    win.LocalAPI.fetch = realFetch;
     console.log('Save local : cache seul, téléchargement et disponibilité YouTube/SoundCloud vérifiés.');
   } finally {
     dom.window.close();

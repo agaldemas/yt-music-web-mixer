@@ -40,6 +40,40 @@
   function hasDirectory() { return mobileFolder || !!handle || (!!label && (files.size > 0 || !!playlistFile)); }
   function folderLabel() { return label; }
 
+  // Restauration du dossier SAF au lancement.
+  //
+  // Android conserve l'autorisation SAF dans ses préférences et le serveur
+  // embarqué relit la sélection à la première requête. La page, elle, repartait
+  // à zéro : une playlist restaurée gardait ses lignes `local` sans qu'aucun
+  // chemin ne se résolve, jusqu'à re-choisir le dossier à la main. On demande
+  // donc l'état au serveur dès le chargement du module.
+  var mobileRestore = null;
+
+  function restoreMobileFolder() {
+    if (!window.ReactNativeWebView) return Promise.resolve(false);
+    if (mobileFolder) return Promise.resolve(true);
+    if (mobileRestore) return mobileRestore;
+    mobileRestore = fetch('/api/mobile-folder', { cache: 'no-store' })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (data) {
+        if (!data || !data.configured) return false;
+        mobileFolder = true;
+        mobileRows = Array.isArray(data.files) ? data.files : [];
+        handle = null;
+        files.clear();
+        pickedFiles.clear();
+        playlistFile = null;
+        label = String(data.name || 'Dossier');
+        return true;
+      })
+      .catch(function () { return false; })
+      .then(function (value) {
+        mobileRestore = null;
+        return value;
+      });
+    return mobileRestore;
+  }
+
   // ===== Persistance du handle (IndexedDB) =====
   // Un FileSystemDirectoryHandle est clonable : on le garde pour que la
   // playlist chargée au démarrage reste jouable sans redemander un dossier.
@@ -177,7 +211,10 @@
   function ensureAccess(options) {
     var allowPrompt = !options || options.allowPrompt !== false;
     if (hasFolder()) return Promise.resolve(true);
-    return restorePickedFiles().then(function () {
+    return restoreMobileFolder().then(function (restored) {
+      if (restored) return true;
+      return restorePickedFiles();
+    }).then(function () {
       if (hasFolder()) return true;
       if (!supported()) return false;
       return loadStoredHandle().then(function (h) {
@@ -529,9 +566,34 @@
   }
 
   function requestWriteAccess(path) {
+    // Android : l'écriture passe par le serveur embarqué, qui tient
+    // l'autorisation SAF (accordée et persistée par le sélecteur de dossier).
+    if (mobileFolder) return Promise.resolve(!!String(path || ''));
     return getWritableHandle(path).then(function (fileHandle) {
       return writePermission(fileHandle, true);
     });
+  }
+
+  // Écriture native : le serveur réécrit le document SAF sous `name` et
+  // supprime `replacePath` s'il désigne un autre document. Les cartes locales
+  // sont mises à jour ici, sinon `resolve()` continuerait d'annoncer l'ancien
+  // chemin (et la playlist avec lui).
+  function writeMobileFile(name, blob, replacePath) {
+    var save = window.MobileSave;
+    if (!save || typeof save.rename !== 'function') return Promise.resolve(null);
+    return save.rename(blob, name, replacePath).then(function (result) {
+      var newPath = String(result && result.path || name);
+      var size = Number(result && result.size) || Number(blob && blob.size) || 0;
+      [replacePath, newPath].forEach(function (path) {
+        if (!path) return;
+        files.delete(path);
+        pickedFiles.delete(path);
+        mobileRows = mobileRows.filter(function (row) { return row.path !== path; });
+      });
+      if (blob) { files.set(newPath, blob); pickedFiles.set(newPath, blob); }
+      mobileRows.push({ path: newPath, name: String(result && result.name || name), size: size });
+      return { path: newPath, file: blob || null, name: String(result && result.name || name) };
+    }).catch(function () { return null; });
   }
 
   function deletePickedHandle(path) {
@@ -585,6 +647,11 @@
   function renameFile(path, newName, blob) {
     var oldPath = String(path || '');
     var name = String(newName || '').trim();
+    if (mobileFolder) {
+      if (!name || name.length > 180 || name.indexOf('/') !== -1 || name.indexOf(String.fromCharCode(92)) !== -1
+        || hasControlCharacters(name) || !isAudio(name)) return Promise.resolve(null);
+      return writeMobileFile(name, blob, oldPath);
+    }
     if (!safeWritePath(oldPath) || !safeWritePath(name) || name.indexOf('/') !== -1 || name.indexOf(String.fromCharCode(92)) !== -1) {
       return Promise.resolve(null);
     }
@@ -661,6 +728,10 @@
   }
 
   function writeFile(path, blob) {
+    if (mobileFolder) {
+      var name = String(path || '').split('/').pop();
+      return writeMobileFile(name, blob, String(path || '')).then(function (written) { return !!written; });
+    }
     return getWritableHandle(path).then(function (fileHandle) {
       return writePermission(fileHandle, false).then(function (allowed) {
         if (!allowed) return false;
@@ -691,6 +762,14 @@
     renameFile: renameFile,
     requestWriteAccess: requestWriteAccess,
     registerPickedFile: registerPickedFile,
+    // Android : dossier SAF retrouvé au lancement (l'autorisation est déjà
+    // détenue par l'app depuis le choix initial).
+    restore: restoreMobileFolder,
+    isMobileFolder: function () { return mobileFolder; },
     PLAYLIST_FILE: PLAYLIST_FILE,
   };
+
+  // Le dossier SAF est relu dès le chargement, sans geste utilisateur : une
+  // playlist restaurée doit être jouable immédiatement.
+  if (window.ReactNativeWebView) void restoreMobileFolder();
 })();

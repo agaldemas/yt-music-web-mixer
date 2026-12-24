@@ -8,6 +8,11 @@
 
   var checks = {};
   var saving = new Set();
+  // Confirmation affichée dans le bouton après une sauvegarde réussie (ou un
+  // échec) : sur Android l'écriture passe par le serveur local, il n'y a plus
+  // de gestionnaire de téléchargements pour la signaler.
+  var flashes = {};
+  var SAVE_FLASH_MS = 6000;
 
   // Mise en cache automatique : déclenchée dès qu'un morceau distant est
   // chargé (tous modes), pour que « Save local » devienne actif sans avoir à
@@ -59,8 +64,18 @@
     btn.classList.remove('is-downloading');
     btn.classList.remove('is-converting');
     btn.removeAttribute('aria-busy');
-    if (btn.innerHTML !== '💾 Save local') btn.textContent = '💾 Save local';
+    var flash = flashes[deck];
+    var flashing = !!(flash && Date.now() < flash.until);
+    if (flashing) {
+      btn.textContent = flash.text;
+      btn.title = flash.title || '';
+    } else if (btn.innerHTML !== '💾 Save local') {
+      btn.textContent = '💾 Save local';
+    }
     btn.disabled = busy || !check || !check.ready;
+    // La confirmation remplace l'infobulle d'état, jamais l'inverse : le bouton
+    // reste dans l'état de disponibilité calculé ci-dessus.
+    if (flashing) return;
     var titleKey = busy ? 'tooltips.localSave.saving'
       : !check ? 'tooltips.localSave.noRemoteTrack'
       : check.ready ? 'tooltips.localSave.saveCached'
@@ -162,6 +177,9 @@
       if (check && check.controller) check.controller.abort();
       if (check && check.pollTimer) { clearTimeout(check.pollTimer); check.pollTimer = null; }
       check = checks[deck] = id ? { id: id, src: src, ready: false, controller: null } : null;
+      // Nouveau morceau : la confirmation de la sauvegarde précédente n'a plus
+      // lieu d'être affichée sur ce bouton.
+      delete flashes[deck];
     }
     if (check && info && info.id === id) {
       check.info = info;
@@ -190,12 +208,56 @@
     });
   }
 
+  function mobileShell() {
+    var save = window.MobileSave;
+    return !!(save && typeof save.available === 'function' && save.available());
+  }
+
+  // Écrit le fichier et rend l'emplacement atteint.
+  //
+  // Navigateur : le gestionnaire de téléchargements écrit le fichier (lien
+  // `download` sur une URL `blob:`). Android : aucune WebView ne sait faire
+  // cela (pas de DownloadListener, `blob:` illisible par DownloadManager) —
+  // les octets repartent vers le serveur local, qui les écrit dans le dossier
+  // SAF associé ou, à défaut, dans Téléchargements.
   function downloadBlob(blob, filename) {
+    var save = window.MobileSave;
+    if (mobileShell()) {
+      return save.save(blob, filename).then(function (result) {
+        return { target: result.target || 'device', location: save.label(result), name: filename };
+      });
+    }
     var objectUrl = URL.createObjectURL(blob);
     var a = document.createElement('a');
     a.href = objectUrl; a.download = filename; a.style.display = 'none';
     document.body.appendChild(a); a.click();
     setTimeout(function () { URL.revokeObjectURL(objectUrl); a.remove(); }, 1000);
+    return Promise.resolve({ target: 'browser', location: filename, name: filename });
+  }
+
+  function t(key, values) {
+    return window.I18n && typeof window.I18n.t === 'function' ? window.I18n.t(key, values) : key;
+  }
+
+  function flashSave(deck, text, title) {
+    flashes[deck] = { text: text, title: title || '', until: Date.now() + SAVE_FLASH_MS };
+    renderSaveButton(deck);
+    window.setTimeout(function () {
+      if (flashes[deck] && Date.now() >= flashes[deck].until) {
+        delete flashes[deck];
+        renderSaveButton(deck);
+      }
+    }, SAVE_FLASH_MS + 50);
+  }
+
+  function flashSaved(deck, result) {
+    var location = result && result.location || '';
+    flashSave(deck, '💾 Enregistré', location ? t('tooltips.localSave.savedTo', { location: location }) : '');
+  }
+
+  function flashFailed(deck, err) {
+    var reason = (err && (err.message || err.code)) || 'erreur inconnue';
+    flashSave(deck, '⚠️ Échec', t('tooltips.localSave.saveFailed', { reason: reason }));
   }
 
   function saveCurrent(deck) {
@@ -218,13 +280,15 @@
       });
     }
 
-    // Laisse le gestionnaire de téléchargements du navigateur écrire le fichier.
     var download = fetchMp3().then(function (resp) { return resp.blob(); }).then(function (blob) {
       return downloadBlob(blob, filename);
     });
-    return download.catch(function (err) {
+    return download.then(function (result) {
+      flashSaved(deck, result);
+    }).catch(function (err) {
       if (err.name !== 'AbortError' && err.name !== 'SecurityError') {
         console.warn('[local-save] Échec sauvegarde :', err.message || err);
+        flashFailed(deck, err);
       }
     }).finally(function () {
       saving.delete(deck);
@@ -258,6 +322,56 @@
       titleKey === 'tooltips.localSave.needLoopCues' ? { deck: deck } : undefined);
   }
 
+  // Stamp de provenance d'un extrait : miroir de `buildLoopStamp`
+  // (server/media.js), pour qu'un fichier exporté sur le téléphone soit
+  // reconnu comme une boucle par le desktop et inversement.
+  var LOOP_STAMP_LIMIT = 512;
+
+  function utf8Length(text) {
+    if (typeof window.TextEncoder === 'function') return new window.TextEncoder().encode(text).length;
+    return window.unescape(encodeURIComponent(text)).length;
+  }
+
+  function buildLoopStamp(info) {
+    var prefix = 'YTWM:';
+    var bpm = Number(info.bpm);
+    var base = {
+      id: info.id,
+      in: Number(info.in) || 0,
+      out: Number(info.out) || 0,
+      duration: Number(info.duration) || 0,
+      bpm: Number.isFinite(bpm) ? bpm : null,
+    };
+    function length(value) { return utf8Length(prefix + JSON.stringify(value)); }
+    if (length(base) > LOOP_STAMP_LIMIT) return null;
+    var out = Object.assign({}, base);
+    if (info.title) {
+      out.title = String(info.title);
+      if (length(out) > LOOP_STAMP_LIMIT) out.title = String(info.title).slice(0, 120);
+      if (length(out) > LOOP_STAMP_LIMIT) delete out.title;
+    }
+    if (info.uploader) {
+      out.uploader = String(info.uploader);
+      if (length(out) > LOOP_STAMP_LIMIT) out.uploader = String(info.uploader).slice(0, 80);
+      if (length(out) > LOOP_STAMP_LIMIT) delete out.uploader;
+    }
+    return length(out) <= LOOP_STAMP_LIMIT ? prefix + JSON.stringify(out) : null;
+  }
+
+  // Le serveur embarqué découpe l'extrait mais n'écrit pas d'ID3 (pas de
+  // `media.js` côté Android) : le stamp est posé ici, avant l'écriture.
+  // Un stamp raté ne fait jamais perdre l'export.
+  function stampLoopBlob(blob, info) {
+    var writer = window.Id3Write;
+    if (!mobileShell() || !writer || typeof writer.comment !== 'function') return Promise.resolve(blob);
+    var stamp = buildLoopStamp(info);
+    if (!stamp || typeof blob.arrayBuffer !== 'function') return Promise.resolve(blob);
+    return blob.arrayBuffer().then(function (buffer) {
+      var tagged = writer.comment(new Uint8Array(buffer), stamp);
+      return new window.Blob([tagged], { type: blob.type || 'audio/mpeg' });
+    }).catch(function () { return blob; });
+  }
+
   function saveLoop(deck) {
     var check = checks[deck];
     var st = window.state || {};
@@ -288,10 +402,18 @@
       if (!resp.ok) throw new Error('Erreur serveur : ' + resp.status);
       return resp.blob();
     }).then(function (blob) {
+      return stampLoopBlob(blob, {
+        id: id, in: a, out: b, duration: b - a, bpm: bpm,
+        title: info.title, uploader: info.uploader,
+      });
+    }).then(function (blob) {
       return window.LocalSave.downloadBlob(blob, filename);
+    }).then(function (result) {
+      flashSaved(deck, result);
     }).catch(function (err) {
       if (err.name !== 'AbortError' && err.name !== 'SecurityError') {
         console.warn('[local-save] Échec export boucle :', err.message || err);
+        flashFailed(deck, err);
       }
     }).finally(function () {
       loopSaving.delete(deck);

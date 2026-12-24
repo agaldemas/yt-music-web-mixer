@@ -447,13 +447,17 @@ function loadLibrary(win) {
     } });
   };
   const FLMobile = loadLibrary(mobileWin);
+  // Le dossier SAF est relu dès le chargement du module : une playlist
+  // restaurée reste jouable sans re-choisir le dossier à la main.
+  await FLMobile.restore();
+  ok(FLMobile.hasFolder(), 'dossier SAF restauré au chargement, sans geste utilisateur');
   const mobilePick = FLMobile.pick();
   ok(JSON.parse(postedMessage).type === 'pick-folder', 'Android demande le sélecteur natif de dossier');
   await FLMobile.acceptMobileFolder(true);
   const mobileResult = await mobilePick;
   ok(mobileResult && mobileResult.native && mobileResult.name === 'Audio', 'sélection SAF adoptée');
   ok(FLMobile.hasDirectory(), 'dossier SAF reste associé après le premier choix');
-  ok((await FLMobile.scan()).length === 1 && mobileFetches[1].url === '/api/mobile-folder?refresh=1',
+  ok((await FLMobile.scan()).length === 1 && mobileFetches[mobileFetches.length - 1].url === '/api/mobile-folder?refresh=1',
     'le scan Android relit le dossier, pas la liste mise en cache');
   nativeRows = nativeRows.concat([
     { path: 'CD1/02.mp3', name: '02.mp3', size: 99 },

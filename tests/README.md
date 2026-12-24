@@ -2,7 +2,7 @@
 
 Suite Node.js, sans navigateur : chaque fichier `test_*.js` charge le vrai
 module, lui injecte un faux DOM (`jsdom`) ou un faux graphe Web Audio, et sort
-en code 1 à la première assertion en échec. `npm test` enchaîne 56 suites
+en code 1 à la première assertion en échec. `npm test` enchaîne 60 suites
 (`tests/run-all.js`) ; un fichier ajouté doit être enregistré dans ce tableau,
 sinon il ne tourne jamais.
 
@@ -17,7 +17,7 @@ sinon il ne tourne jamais.
 ## Commandes
 
 ```bash
-npm test            # toute la suite (56 fichiers)
+npm test            # toute la suite (60 fichiers)
 npm run check:syntax # node --check sur js/, server/, tests/
 npm run i18n:check   # cohérence des fichiers de locale
 npm run cov          # couverture V8 ligne à ligne (outil, jamais dans npm test)
@@ -79,8 +79,9 @@ Un seul fichier : `node tests/test_playlist_mix.js`.
 |---|---|
 | `test_id3.js` | Lecture et écriture des tags ID3 supportés |
 | `test_id3_write.js` | Mise à jour de texte sans toucher aux octets audio ni aux frames tierces |
+| `test_id3_write_browser.js` | Écriture ID3 dans la page (Android) : tags, pochette, versions 2.3/2.4, frames tierces, relue par les deux parseurs |
 | `test_identify_routes.js` | Routes d'identification : confinement des fichiers, tags préservés |
-| `test_identify_song.js` | Fenêtre d'identification et flux de sauvegarde confirmé |
+| `test_identify_song.js` | Fenêtre d'identification et sauvegarde confirmée ; sur Android, MP3 retagué envoyé au serveur local, et réécriture dans le dossier d'origine du fichier |
 | `test_identify_samples.js` | Formats acceptés sur les fixtures réelles (`YTWM_ONLINE_TESTS=1` pour l'appel en ligne) |
 | `test_music_recognition.js` | Signatures Shazam locales et métadonnées, sans clé |
 | `test_shazam_local.js` | Wrapper de signature dans la page et mapping du payload |
@@ -92,9 +93,9 @@ Un seul fichier : `node tests/test_playlist_mix.js`.
 | `test_library.js` | Détection de racine, confinement des chemins, streaming local |
 | `test_music_library.js` | État de la bibliothèque servie et URLs de flux autorisées |
 | `test_library_samples.js` | Fixtures servies par la vraie route (`MUSIC_ROOT=tests/samples`) |
-| `test_folder_library.js` | Scan d'un dossier choisi, résolution, persistance, `playlist.json` |
+| `test_folder_library.js` | Scan d'un dossier choisi, résolution, persistance, `playlist.json`, dossier SAF Android retrouvé au lancement |
 | `test_local_load.js` | Sélecteur de fichier, échecs de chargement, repli des helpers ID3 |
-| `test_local_save.js` | Préparation d'une piste locale, disponibilité du cache, téléchargement MP3 |
+| `test_local_save.js` | Préparation d'une piste locale, disponibilité du cache, téléchargement MP3, et écriture sur l'appareil (`/api/mobile-save`) en WebView |
 | `test_loop_export.js` | Export MP3 complet et export de boucle borné par les cues |
 | `test_peaks_progressive.js` | Décodage progressif des pics : mémoire bornée sur piste longue |
 
@@ -106,8 +107,8 @@ Un seul fichier : `node tests/test_playlist_mix.js`.
 | `test_queue_batching.js` | Écritures groupées : une seule écriture atomique par rafale |
 | `test_queue_routes.js` | Routes HTTP de la file, noms de fichiers pointés préservés |
 | `test_queue_rename.js` | Renommage d'une entrée : position conservée, chemin assaini |
-| `test_queue_panel.js` | Popup ♫ Playlist : recherche, coches, tête de playlist, rendu, métadonnées |
-| `test_playlist_covers.js` | Pochettes ID3 paresseuses des lignes locales |
+| `test_queue_panel.js` | Popup ♫ Playlist : recherche, coches, tête de playlist, rendu, métadonnées, renommage local Android |
+| `test_playlist_covers.js` | Pochettes ID3 paresseuses des lignes locales ; sur Android, lecture Range de la pochette via `/api/mobile-folder/file` |
 | `test_queue_row_play.js` | `▶` d'une ligne : voie libre et fondu vers elle |
 | `test_playlist_mix.js` | Mix automatique A→B→A : alternance, préchargement, calendrier du fondu, périmètre |
 

@@ -33,6 +33,8 @@ const requests = [];
 let identifyMatches = [{ recordingId: 'shazam-93293428', title: 'Titre trouvé', artist: 'Artiste proposé', provider: 'Shazam' }];
 let written = null;
 let permissionPath = '';
+// MP3 du dossier SAF servi pendant le test (rempli par le bloc Android).
+let folderFileBlob = null;
 const file = new win.File([new Uint8Array(20)], 'piste 1.mp3', { type: 'audio/mpeg' });
 
 win.I18n = { t: (key) => (key === 'identify.confirmedBy' ? 'confirmé par {{provider}}' : key), getLanguage: () => 'fr' };
@@ -65,6 +67,27 @@ win.LocalAPI = {
       blob: async () => new win.Blob(['tagged mp3 bytes'], { type: 'audio/mpeg' }),
     };
     if (url === '/api/queue/local-path') return { ok: true, json: async () => ({ updated: 1 }) };
+    if (url.indexOf('/api/mobile-save?name=') === 0) {
+      return { ok: true, json: async () => ({ ok: true, target: 'downloads', location: 'Download/' + decodeURIComponent(url.split('name=')[1]) }) };
+    }
+    if (url.indexOf('/api/mobile-artwork?url=') === 0) {
+      const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+      return {
+        ok: true,
+        headers: { get: () => 'image/jpeg' },
+        arrayBuffer: async () => jpeg.buffer,
+      };
+    }
+    if (url.indexOf('/api/mobile-folder/file?path=') === 0) {
+      // Le document SAF se lit par le serveur : octets pour l'identification,
+      // blob pour la réécriture.
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: () => folderFileBlob.arrayBuffer(),
+        blob: async () => folderFileBlob,
+      };
+    }
     throw new Error('Unexpected endpoint ' + url);
   },
 };
@@ -113,6 +136,9 @@ win.QueuePanel = {
   invalidate: () => { playlistRefreshes += 1; playlistInvalidations += 1; return Promise.resolve(); },
 };
 win.updateNowPlaying = () => { updateCalls += 1; };
+// Écriture sur l'appareil : le writer ID3 et la sauvegarde mobile réels.
+win.eval(fs.readFileSync(path.join(ROOT, 'js/id3-write.js'), 'utf8'));
+win.eval(fs.readFileSync(path.join(ROOT, 'js/mobile-save.js'), 'utf8'));
 win.eval(fs.readFileSync(path.join(ROOT, 'js/identify-song.js'), 'utf8'));
 win.IdentifySong.init();
 
@@ -386,6 +412,7 @@ win.IdentifySong.init();
       }],
     };
     const beforeLocal = requests.length;
+    win.ReactNativeWebView = {};
     win.IdentifySong.identify('A');
     await wait();
     assert.strictEqual(healthCalls, 1, 'la capacité du serveur embarqué décide du chemin d’identification');
@@ -395,26 +422,115 @@ win.IdentifySong.init();
     assert.strictEqual(localCalls.bytes, 2048, 'les octets du fichier local sont passés au moteur embarqué');
     assert.deepStrictEqual(localCalls.args, { uri: 'data:audio/vnd.shazam.sig;base64,AAAA', samplems: 11997 },
       'seule la signature part au relais Shazam');
-    assert.strictEqual(win.document.getElementById('identify-tag-title').value, 'Titre local');
+    const mobileTitle = win.document.getElementById('identify-tag-title');
+    const mobileSave = win.document.getElementById('identify-song-save');
+    assert.strictEqual(mobileTitle.value, 'Titre local');
     assert.strictEqual(win.document.getElementById('identify-tag-album').value, 'Album local');
-    assert.strictEqual(win.document.getElementById('identify-tag-title').readOnly, true,
-      'sur l’appareil les champs restent un aperçu, pas une écriture');
-    assert.strictEqual(win.document.getElementById('identify-song-save').disabled, true,
-      'aucune écriture de tags proposée sur l’appareil');
-    assert.strictEqual(win.document.getElementById('identify-song-status').textContent, 'identify.saveDesktopOnly',
-      'l’état explique pourquoi la fiche est un aperçu');
+    // L'appareil réécrit désormais le MP3 : les champs sont éditables et le
+    // bouton d'application est actif (la page pose les tags elle-même).
+    assert.strictEqual(mobileTitle.readOnly, false, 'les champs sont éditables sur l’appareil');
+    assert.strictEqual(mobileSave.disabled, false, 'l’écriture des tags est proposée sur l’appareil');
     assert.strictEqual(win.document.getElementById('identify-song-artwork').src, 'https://is1-ssl.mzstatic.com/cover.jpg',
-      'la pochette renvoyée par Shazam est prévisualisée sans passer par le serveur');
+      'la pochette renvoyée par Shazam est prévisualisée');
     const mobileProcess = [...win.document.getElementById('identify-song-process').children].map((node) => node.textContent);
     assert(mobileProcess.includes('identify.processStartedLocal'), 'le processus annonce le calcul sur l’appareil');
 
+    // Sauvegarde sur l'appareil : MP3 retagué dans la page, écrit par le serveur local.
+    mobileTitle.value = 'Titre écrit sur le téléphone';
+    mobileTitle.dispatchEvent(new win.Event('input', { bubbles: true }));
+    mobileSave.click();
+    await wait();
+    const deviceSave = requests.slice(beforeLocal).find((item) => item.url.indexOf('/api/mobile-save?name=') === 0);
+    assert(deviceSave, 'le MP3 retagué part vers la sauvegarde de l’appareil');
+    const taggedBytes = Buffer.from(await deviceSave.options.body.arrayBuffer());
+    assert.strictEqual(taggedBytes.subarray(0, 3).toString('latin1'), 'ID3', 'les tags sont écrits dans la page');
+    assert(taggedBytes.includes(Buffer.from('Titre écrit sur le téléphone', 'utf8')),
+      'le nouveau titre est dans le fichier envoyé');
+    assert(taggedBytes.includes(Buffer.from([0xff, 0xd8, 0xff, 0xe0])),
+      'la pochette Shazam est embarquée dans le tag');
+    assert(requests.slice(beforeLocal).some((item) => item.url.indexOf('/api/mobile-artwork?url=') === 0),
+      'la pochette distante est récupérée par le serveur local (pas de CORS dans la page)');
+    assert.strictEqual(win.document.getElementById('identify-song-status').textContent, 'identify.savedTo',
+      'l’état nomme l’emplacement du fichier écrit');
+    assert(mobileProcess.length > 0);
+
     // Sans la capacité, on revient au serveur desktop : le POST reparaît.
+    delete win.ReactNativeWebView;
     win.LocalAPI.getHealth = async () => ({ ok: true, ready: true, capabilities: { metadata: true, audio: true } });
     const beforeDesktop = requests.length;
     win.IdentifySong.identify('A');
     await wait();
     assert(requests.slice(beforeDesktop).some((item) => item.url === '/api/identify'),
       'sans capacité Shazam locale, l’identification repasse par le serveur');
+    delete win.ShazamLocal;
+  }
+
+  // --- Android, MP3 du dossier SAF : réécriture dans le dossier d'origine ---
+  // Le morceau vient du dossier associé (pas d'objet File en mémoire) : le
+  // nouveau nom doit rester dans le même sous-dossier, l'ancien document être
+  // supprimé et la ligne de playlist suivre.
+  {
+    let renameCall = null;
+    let queueRename = null;
+    folderFileBlob = new win.File([new Uint8Array(2048)], 'ancien.mp3', { type: 'audio/mpeg' });
+    win.LocalAPI.getHealth = async () => ({ ok: true, ready: true, capabilities: { metadata: true, audio: true, shazamLookup: true } });
+    win.ReactNativeWebView = {};
+    win.ShazamLocal = {
+      available: () => true,
+      signature: async () => ({ uri: 'data:audio/vnd.shazam.sig;base64,AAAA', samplems: 11997 }),
+      lookup: async () => ({ matches: [{ id: '1' }], track: { key: 'abc-2' } }),
+      normalize: () => [{
+        recordingId: 'shazam-folder', title: 'Titre dossier', artist: 'Artiste dossier', album: '', date: '',
+        genre: '', track: '', provider: 'Shazam', artworkUrl: '',
+      }],
+    };
+    win.FolderLibrary = {
+      isMobileFolder: () => true,
+      folderLabel: () => 'Ma musique',
+      resolve: async () => '/api/mobile-folder/file?path=Album%2Fancien.mp3',
+      renameFile: async (path, name, blob) => {
+        renameCall = { path, name, size: blob.size };
+        return { path: 'Album/' + name, file: new win.File([new Uint8Array(blob.size)], name, { type: 'audio/mpeg' }) };
+      },
+    };
+    win.QueuePanel.renameLocal = (from, to, patch) => {
+      queueRename = { from, to, patch };
+      return Promise.resolve(true);
+    };
+    win.state.sourceKind.A = 'local';
+    // Pas d'arrayBuffer : la source est le document SAF servi par le serveur.
+    win.state.localFiles.A = { name: 'ancien.mp3' };
+    win.state.localQueuePaths.A = 'Album/ancien.mp3';
+    win.state.players.A.lastLocalPath = 'Album/ancien.mp3';
+    win.state.players.A.getCurrentTime = () => 0;
+
+    const beforeFolder = requests.length;
+    win.IdentifySong.identify('A');
+    await wait();
+    assert.strictEqual(win.document.getElementById('identify-source-folder').value, 'Album/',
+      'le dossier d’origine du fichier est proposé avant la sauvegarde');
+
+    const folderTitle = win.document.getElementById('identify-tag-title');
+    folderTitle.value = 'Titre renommé';
+    folderTitle.dispatchEvent(new win.Event('input', { bubbles: true }));
+    win.document.getElementById('identify-song-save').click();
+    await wait();
+
+    assert(renameCall, 'le fichier du dossier est réécrit, pas copié ailleurs');
+    assert.strictEqual(renameCall.path, 'Album/ancien.mp3', 'le nouveau document remplace l’ancien');
+    assert.strictEqual(renameCall.name, 'Artiste dossier-Titre renommé.mp3');
+    assert(!requests.slice(beforeFolder).some((item) => item.url.indexOf('/api/mobile-save') === 0),
+      'dans le dossier : réécriture sur place, jamais un second fichier dans Téléchargements');
+    assert(queueRename, 'la ligne de playlist suit le renommage');
+    assert.strictEqual(queueRename.from, 'Album/ancien.mp3');
+    assert.strictEqual(queueRename.to, 'Album/Artiste dossier-Titre renommé.mp3',
+      'le nouveau chemin reste dans le sous-dossier d’origine');
+    assert.strictEqual(queueRename.patch.title, 'Titre renommé',
+      'la ligne prend le nouveau titre, pas seulement le nouveau chemin');
+    assert.strictEqual(win.state.players.A.lastLocalPath, 'Album/Artiste dossier-Titre renommé.mp3',
+      'le deck lit le nouveau chemin sans rechargement manuel');
+    assert.strictEqual(win.document.getElementById('identify-song-status').textContent, 'identify.savedTo');
+    delete win.ReactNativeWebView;
     delete win.ShazamLocal;
   }
 

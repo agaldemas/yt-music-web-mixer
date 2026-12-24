@@ -7,6 +7,7 @@ const ROOT = path.resolve(__dirname, '..');
 const TESTS = [
   'test_id3.js',
   'test_id3_write.js',
+  'test_id3_write_browser.js',
   'test_task_queue.js',
   'test_piped_streams.js',
   'test_youtube.js',

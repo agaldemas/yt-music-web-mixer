@@ -126,7 +126,10 @@
       "notReady": "MP3 is not available in the local cache yet",
       "exportingLoop": "Exporting loop…",
       "needLoopCues": "Set IN and OUT on deck {{deck}}",
-      "saveLoop": "Save the IN/OUT loop as MP3"
+      "saveLoop": "Save the IN/OUT loop as MP3",
+      "savedTo": "Saved: {{location}}",
+      "saveFailed": "Could not save: {{reason}}",
+      "savedOnDevice": "Saved on the device"
     }
   },
   "settings": {
@@ -346,6 +349,12 @@
     "tagsMp3Only": "Track recognised. Tag writing (ID3) is only available for MP3 files; the technical details stay visible for this format.",
     "processStartedLocal": "Local file read on the device; the Shazam signature is built here and only the lookup leaves the phone.",
     "saveDesktopOnly": "Match found. Writing the tags, cover art and filename stays on the desktop app; this sheet is a preview.",
-    "noteLocalOnly": "Identification result: the fields stay read-only on the device. To rewrite the MP3, open the desktop app."
+    "noteLocalOnly": "Identification result: the fields stay read-only on the device. To rewrite the MP3, open the desktop app.",
+    "noteLocalSave": "Match found on the device: tags, artwork and file name will be written into the MP3.",
+    "savingOnDevice": "Writing tags into the file on this device…",
+    "savedOnDevice": "File rewritten on the device: {{location}}",
+    "savedTo": "Saved: {{location}}",
+    "fileTooLarge": "File too large: rewriting on the device is capped at 64 MB.",
+    "saveFailed": "Writing the file on the device failed."
   }
 }

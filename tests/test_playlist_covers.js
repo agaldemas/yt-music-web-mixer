@@ -143,6 +143,50 @@ function serverStub(context, buffers) {
     ok(/\/api\/library\/file\?path=a\.mp3&t=jeton$/.test(server.calls[0].url), 'URL de bibliothèque avec jeton');
   }
 
+  // --- 2 bis. Dossier SAF Android : Range sur l'URL du serveur embarqué --
+  // Sur l'appareil, `FolderLibrary.resolve` renvoie une URL de streaming, pas un
+  // File, et `/api/library` n'existe pas : sans cette branche, toutes les
+  // vignettes de la playlist mobile restaient sur la note ♪.
+  {
+    const ctx = makeContext();
+    const calls = [];
+    ctx.window.LocalAPI = {
+      getToken: () => Promise.resolve('jeton'),
+      fetch(url, options) {
+        const headers = (options && options.headers) || {};
+        calls.push({ url: String(url), range: headers.Range });
+        const end = Number(String(headers.Range || '').replace('bytes=0-', ''));
+        const slice = WITH_COVER.subarray(0, Math.min(WITH_COVER.length, end + 1));
+        return Promise.resolve({ ok: true, status: 206, arrayBuffer: () => Promise.resolve(asArrayBuffer(slice)) });
+      },
+    };
+    ctx.window.FolderLibrary = {
+      resolve: (p) => Promise.resolve('/api/mobile-folder/file?path=' + encodeURIComponent(p)),
+    };
+    const url = await ctx.covers.get('Album/01 - Titre.mp3');
+    ok(url === 'blob:1' && ctx.blobType() === 'image/png',
+      'Android : la pochette du MP3 du dossier SAF est affichée');
+    ok(calls.length === 1 && calls[0].url === '/api/mobile-folder/file?path=Album%2F01%20-%20Titre.mp3',
+      'la pochette se lit sur l’URL de streaming du serveur embarqué');
+    ok(/bytes=0-262143$/.test(calls[0].range || ''), 'lecture bornée à 256 Kio, jamais le fichier entier');
+    ok(!calls.some((call) => call.url.indexOf('/api/library') === 0),
+      'aucun appel à la route bibliothèque, absente sur l’appareil');
+    // Sans APIC : recours YouTube si le nom porte l'ID, sinon ♪ — jamais de
+    // seconde lecture réseau inutile.
+    const bare = makeContext();
+    const bareCalls = [];
+    bare.window.LocalAPI = {
+      getToken: () => Promise.resolve('jeton'),
+      fetch(url, options) {
+        bareCalls.push(String(url));
+        return Promise.resolve({ ok: true, status: 206, arrayBuffer: () => Promise.resolve(asArrayBuffer(WITHOUT_COVER)) });
+      },
+    };
+    bare.window.FolderLibrary = { resolve: () => Promise.resolve('/api/mobile-folder/file?path=x.mp3') };
+    ok(await bare.covers.get('x.mp3') === null, 'fichier du dossier sans pochette → null (note ♪)');
+    ok(bareCalls.length === 1, 'une seule lecture par piste, même sans pochette');
+  }
+
   // --- 3. Tag plus grand que le premier bloc : seconde requête ----------
   {
     const ctx = makeContext();

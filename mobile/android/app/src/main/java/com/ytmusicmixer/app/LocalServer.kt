@@ -48,6 +48,10 @@ class LocalServer(
         /** A real 12 s signature is ~6 k base64 chars; anything huge is refused. */
         private const val MAX_SIGNATURE_CHARS = 200_000
         private const val MAX_SHAZAM_BYTES = 2 * 1024 * 1024
+        /** Cap on a file the page uploads back (tagged MP3, cached track, loop). */
+        private const val MAX_SAVE_BYTES = 64L * 1024 * 1024
+        /** Same 16 MiB artwork ceiling as the desktop server (`MAX_ARTWORK_BYTES`). */
+        private const val MAX_ARTWORK_FETCH = 16L * 1024 * 1024
 
         private val MIME = mapOf(
             "html" to "text/html; charset=utf-8",
@@ -105,7 +109,7 @@ class LocalServer(
                     // `/api/shazam-lookup`; the desktop server answers `/api/identify`
                     // itself and must not advertise it.
                     """{"ok":true,"ready":true,"port":$port,"host":"$HOST",""" +
-                        """"capabilities":{"metadata":true,"audio":true,"soundcloud":true,"shazamLookup":true,"scPreviewBatch":0},""" +
+                        """"capabilities":{"metadata":true,"audio":true,"soundcloud":true,"shazamLookup":true,"saveLocal":true,"writeTags":true,"scPreviewBatch":0},""" +
                         """"dependencies":{"ytDlp":true,"ffmpeg":true}}""",
                 )
                 rawPath == "/api/config" -> json(Response.Status.OK, """{"maxTrackDurationSec":0,"scratchMaxDurationSec":600}""")
@@ -126,6 +130,9 @@ class LocalServer(
                 rawPath == "/api/mobile-folder" -> mobileFolder(session)
                 rawPath == "/api/mobile-folder/file" -> mobileFolderFile(session)
                 rawPath == "/api/mobile-folder/playlist" -> mobileFolderWritePlaylist(session)
+                rawPath == "/api/mobile-folder/write" -> mobileFolderWrite(session)
+                rawPath == "/api/mobile-save" -> mobileSave(session)
+                rawPath == "/api/mobile-artwork" -> mobileArtwork(session)
                 rawPath == "/api/shazam-lookup" -> shazamLookup(session)
                 rawPath == "/api/msg/events" -> newFixedLengthResponse(Response.Status.NO_CONTENT, "text/plain", "")
                 rawPath == "/api/sc/prefetch-flags" -> json(Response.Status.OK, """{"previewOnly":[]}""")
@@ -201,6 +208,13 @@ class LocalServer(
     }
 
     private fun json(status: Response.Status, payload: String): Response =
+        newFixedLengthResponse(status, "application/json; charset=utf-8", payload).apply {
+            addHeader("Cache-Control", "no-store")
+            addHeader("Access-Control-Allow-Origin", "*")
+        }
+
+    /** Same body/headers for the statuses NanoHTTPD's enum lacks (413). */
+    private fun json(status: Response.IStatus, payload: String): Response =
         newFixedLengthResponse(status, "application/json; charset=utf-8", payload).apply {
             addHeader("Cache-Control", "no-store")
             addHeader("Access-Control-Allow-Origin", "*")
@@ -352,11 +366,22 @@ class LocalServer(
 
     private fun downloadMp3(session: IHTTPSession, id: String, source: String): Response {
         if (!validId(id, source)) return invalidId()
-        val file = try {
+        val cached = try {
             AudioCache.ensure(context, id, source)
         } catch (e: Throwable) {
             return gatewayError("""{"error":${quote(messageOf(e))},"code":"extract"}""")
         }
+        // `?in=&out=` exports one cue-bounded loop, exactly like the desktop
+        // route: the extract is cut, never the cache entry.
+        val start = session.parms["in"]?.toDoubleOrNull()
+        val end = session.parms["out"]?.toDoubleOrNull()
+        val file = if (start != null && end != null && end > start + 0.05) {
+            try {
+                AudioCache.cutLoop(context, cached, start, end)
+            } catch (e: Throwable) {
+                return json(Response.Status.INTERNAL_ERROR, """{"error":${quote(messageOf(e))},"code":"cut"}""")
+            }
+        } else cached
         val name = AudioCache.metaOf(id, source)?.title?.replace(Regex("[^A-Za-z0-9 _-]"), "").orEmpty()
         val safe = if (name.isBlank()) id else name
         return serveFile(session, file, "audio/mpeg", "$safe.mp3")
@@ -402,6 +427,149 @@ class LocalServer(
             }
         } catch (e: Exception) {
             json(Response.Status.INTERNAL_ERROR, """{"error":"playlist_write_failed"}""")
+        }
+    }
+
+    // --- device writes (Save local, identification) ------------------------
+
+    /** 413 is missing from NanoHTTPD's enum; the client maps it to « trop gros ». */
+    private val PAYLOAD_TOO_LARGE: Response.IStatus = object : Response.IStatus {
+        override fun getRequestStatus(): Int = 413
+        override fun getDescription(): String = "413 Payload Too Large"
+    }
+
+    /**
+     * Saves a file the page built (cached MP3, tagged MP3, loop extract).
+     *
+     * Where: the SAF folder the user picked for local tracks when there is
+     * one — that is the folder they browse from the app — otherwise the shared
+     * Downloads collection. `replace`, when present, is the entry the new file
+     * supersedes (renaming an identified track), so the old document goes.
+     */
+    private fun mobileSave(session: IHTTPSession): Response {
+        if (session.method != Method.POST) {
+            return json(Response.Status.METHOD_NOT_ALLOWED, """{"error":"method_not_allowed"}""")
+        }
+        val name = session.parms["name"]
+            ?: return json(Response.Status.BAD_REQUEST, """{"error":"missing_name","code":"invalid-request"}""")
+        val bytes = readUpload(session)
+            ?: return json(PAYLOAD_TOO_LARGE, """{"error":"upload_too_large","code":"upload-too-large"}""")
+        if (MobileFolderStore.isSelected()) {
+            val written = MobileFolderStore.writeAudio(context, name, bytes, session.parms["replace"])
+            if (written != null) {
+                return json(
+                    Response.Status.OK,
+                    """{"ok":true,"target":"folder","path":${quote(written.path)},""" +
+                        """"name":${quote(written.name)},"size":${written.size}}""",
+                )
+            }
+        }
+        val location = MobileFolderStore.saveToDownloads(context, name, bytes)
+            ?: return json(Response.Status.INTERNAL_ERROR, """{"error":"save_failed","code":"save-failed"}""")
+        return json(
+            Response.Status.OK,
+            """{"ok":true,"target":"downloads","location":${quote(location)},"name":${quote(name)}}""",
+        )
+    }
+
+    /**
+     * Writes bytes into the selected folder under `name`, deleting `replace`.
+     * A renaming write has to stay in the same sub-directory, so it needs the
+     * folder — there is no Downloads fallback here.
+     */
+    private fun mobileFolderWrite(session: IHTTPSession): Response {
+        if (session.method != Method.POST) {
+            return json(Response.Status.METHOD_NOT_ALLOWED, """{"error":"method_not_allowed"}""")
+        }
+        if (!MobileFolderStore.isSelected()) {
+            return json(Response.Status.CONFLICT, """{"error":"folder_not_selected","code":"folder-missing"}""")
+        }
+        val name = session.parms["name"]
+            ?: return json(Response.Status.BAD_REQUEST, """{"error":"missing_name","code":"invalid-request"}""")
+        val bytes = readUpload(session)
+            ?: return json(PAYLOAD_TOO_LARGE, """{"error":"upload_too_large","code":"upload-too-large"}""")
+        val written = MobileFolderStore.writeAudio(context, name, bytes, session.parms["replace"])
+            ?: return json(Response.Status.INTERNAL_ERROR, """{"error":"write_failed","code":"save-failed"}""")
+        return json(
+            Response.Status.OK,
+            """{"ok":true,"target":"folder","path":${quote(written.path)},""" +
+                """"name":${quote(written.name)},"size":${written.size}}""",
+        )
+    }
+
+    /**
+     * Reads one binary request body (a tagged MP3 can be tens of megabytes:
+     * `parseBody` is text-only, so the stream is consumed directly).
+     * `null` means "missing or over the cap"; the caller answers 413/400.
+     */
+    private fun readUpload(session: IHTTPSession): ByteArray? {
+        val size = session.headers["content-length"]?.toLongOrNull() ?: -1L
+        if (size <= 0 || size > MAX_SAVE_BYTES) return null
+        val out = ByteArrayOutputStream(if (size < 1048576L) size.toInt() else 1048576)
+        val buffer = ByteArray(64 * 1024)
+        var remaining = size
+        val input = session.inputStream
+        while (remaining > 0) {
+            val read = input.read(buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
+            if (read <= 0) break
+            out.write(buffer, 0, read)
+            remaining -= read
+        }
+        return if (remaining > 0) null else out.toByteArray()
+    }
+
+    /**
+     * Fetches a cover image for the page.
+     *
+     * The identification popup shows artwork URLs from Shazam (or one pasted by
+     * the user) and must embed the bytes in the ID3 tag. `fetch()` from the
+     * page would need CORS from `mzstatic.com`; the loopback server has no such
+     * limit. Bound to https, image content types only, and 16 MiB — the same
+     * artwork cap as the desktop server.
+     */
+    private fun mobileArtwork(session: IHTTPSession): Response {
+        val raw = session.parms["url"]
+            ?: return json(Response.Status.BAD_REQUEST, """{"error":"missing_url","code":"invalid-artwork"}""")
+        val url = try { URL(raw) } catch (_: Exception) {
+            return json(Response.Status.BAD_REQUEST, """{"error":"invalid_url","code":"invalid-artwork"}""")
+        }
+        if (!url.protocol.equals("https", ignoreCase = true)) {
+            return json(Response.Status.BAD_REQUEST, """{"error":"https_required","code":"invalid-artwork"}""")
+        }
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 20_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", SHAZAM_USER_AGENT)
+            }
+            val status = connection.responseCode
+            if (status != 200) {
+                return gatewayError("""{"error":"artwork_http_$status","code":"invalid-artwork"}""")
+            }
+            val type = (connection.contentType ?: "").substringBefore(';').trim().lowercase()
+            if (!type.startsWith("image/")) {
+                return json(Response.Status.BAD_REQUEST, """{"error":"not_an_image","code":"invalid-artwork"}""")
+            }
+            val bytes = connection.inputStream.use { readCapped(it, MAX_ARTWORK_FETCH.toInt()) }
+            if (bytes.isEmpty()) {
+                return gatewayError("""{"error":"empty_artwork","code":"invalid-artwork"}""")
+            }
+            if (bytes.size >= MAX_ARTWORK_FETCH) {
+                return json(PAYLOAD_TOO_LARGE, """{"error":"artwork_too_large","code":"invalid-artwork"}""")
+            }
+            newFixedLengthResponse(
+                Response.Status.OK,
+                type,
+                ByteArrayInputStream(bytes),
+                bytes.size.toLong(),
+            ).apply { addHeader("Cache-Control", "no-store") }
+        } catch (e: IOException) {
+            gatewayError("""{"error":${quote(messageOf(e))},"code":"invalid-artwork"}""")
+        } finally {
+            connection?.disconnect()
         }
     }
 
