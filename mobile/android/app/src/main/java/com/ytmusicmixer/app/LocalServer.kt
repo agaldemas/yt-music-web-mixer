@@ -108,12 +108,20 @@ class LocalServer(
                         """"capabilities":{"metadata":true,"audio":true,"soundcloud":true,"shazamLookup":true,"scPreviewBatch":0},""" +
                         """"dependencies":{"ytDlp":true,"ffmpeg":true}}""",
                 )
-                rawPath == "/api/config" -> json(Response.Status.OK, """{"maxTrackDurationSec":1800,"scratchMaxDurationSec":600}""")
+                rawPath == "/api/config" -> json(Response.Status.OK, """{"maxTrackDurationSec":0,"scratchMaxDurationSec":600}""")
                 rawPath == "/api/queue" -> json(
                     Response.Status.OK,
                     """{"ok":true,"count":0,"maxEntries":50,"totals":{"durationSec":0,"cached":0,"downloading":0,"unresolved":0},"items":[]}""",
                 )
                 rawPath == "/api/msg/list" -> json(Response.Status.OK, """{"ok":true,"head":null,"pending":0}""")
+                // Touche du casque : la page relève la file elle-même. Un
+                // JavaScript injecté depuis React Native n'est exécuté qu'au
+                // retour au premier plan, alors qu'un relevé par la page
+                // fonctionne aussi page cachée.
+                rawPath == "/api/mobile/command" -> json(
+                    Response.Status.OK,
+                    PlaybackService.takePendingCommand()?.let { """{"command":"$it"}""" } ?: """{"command":null}""",
+                )
                 rawPath == "/api/library" -> json(Response.Status.OK, """{"configured":false,"name":"","audio":true}""")
                 rawPath == "/api/mobile-folder" -> mobileFolder(session)
                 rawPath == "/api/mobile-folder/file" -> mobileFolderFile(session)

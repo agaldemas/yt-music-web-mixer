@@ -805,22 +805,42 @@
         // A play request can arrive immediately after cueVideoById/loadLocalFile,
         // before the new source has emitted canplay. Preserve it for the
         // existing canplay handler instead of calling play() on an empty source.
-        if (!(Number(audio.readyState) >= 3)) {
+        //
+        // Mais une piste DÉJÀ chargée puis mise en pause peut perdre son
+        // tampon (page cachée, WebView throttlée) : exiger readyState >= 3
+        // faisait alors échouer la reprise en silence — la touche du casque ne
+        // relançait rien en mode DJ. Une durée connue prouve que la source est
+        // là : on lance, l'élément rejouera dès qu'il aura de quoi lire.
+        var loaded = Number(audio.readyState) >= 3
+          || (Number(audio.duration) > 0 && !!(audio.currentSrc || audio.src));
+        if (!loaded) {
           state.pendingPlay = true;
           return AudioEngine.resume();
         }
-        return AudioEngine.resume().then(function () {
-          var pr = audio.play();
-          if (pr && typeof pr.catch === 'function') {
-            return pr.catch(function (err) {
+        // Le contexte Web Audio peut être suspendu (page cachée, focus audio
+        // perdu au passage en arrière-plan) : ctx.resume() reste alors en
+        // attente sans jamais se résoudre. L'attendre bloquerait la reprise
+        // demandée par la touche du casque — on lance donc l'élément tout de
+        // suite, c'est lui qui débloque le contexte, et on retente resume()
+        // dès qu'il joue.
+        var resumed = AudioEngine.resume();
+        if (resumed && typeof resumed.catch === 'function') resumed.catch(function () {});
+        var pr = audio.play();
+        if (pr && typeof pr.then === 'function') {
+          return pr.then(
+            function () {
+              AudioEngine.resume();
+              return undefined;
+            },
+            function (err) {
               // Autoplay bloqué : on signale l'état PAUSED pour que l'UI
               // reste cohérente (le bouton montre 'play' au lieu de 'pause').
               reportState(STATE.PAUSED);
               throw err;
-            });
-          }
-          return undefined;
-        });
+            },
+          );
+        }
+        return undefined;
       },
 
       pauseVideo: function () { audio.pause(); },

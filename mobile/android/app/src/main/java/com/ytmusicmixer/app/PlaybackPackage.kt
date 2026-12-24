@@ -8,7 +8,11 @@ import com.facebook.react.uimanager.ViewManager
 /** Registers the mobile folder and playback native bridges. */
 class PlaybackPackage : ReactPackage {
     override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
-        listOf(PlaybackModule(reactContext), MobileFolderModule(reactContext))
+        listOf(
+            PlaybackModule(reactContext),
+            MobileFolderModule(reactContext),
+            WebViewTuningModule(reactContext),
+        )
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
         emptyList()

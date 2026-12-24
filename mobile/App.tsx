@@ -32,6 +32,7 @@ type WebViewHandle = {
 /** Native side of background playback (PlaybackModule.kt). */
 type PlaybackHandle = {
   start: (title: string) => void;
+  pause: (title: string, detail?: string) => void;
   stop: () => void;
 };
 /**
@@ -117,10 +118,10 @@ true;
       if (!media[i].paused && !media[i].ended && media[i].currentTime > 0) return true;
     }
     // Mode YouTube : le lecteur vit dans une iframe cross-origin, donc aucun
-    // <audio> de la page ne joue. Le relais sait, lui, si une voie produit du son.
-    if (window.MobileBackgroundAudio && typeof window.MobileBackgroundAudio.isPlaying === 'function') {
+    // <audio> de la page ne joue. MediaButtons tient l'état des voies.
+    if (window.MediaButtons && typeof window.MediaButtons.isPlaying === 'function') {
       try {
-        if (window.MobileBackgroundAudio.isPlaying()) return true;
+        if (window.MediaButtons.isPlaying()) return true;
       } catch (error) { /* module pas prêt */ }
     }
     var icons = document.querySelectorAll('.dt-play .dt-icon, .dt-icon');
@@ -151,15 +152,33 @@ true;
   }
 
   function pauseEverything() {
+    if (window.MediaButtons) { window.MediaButtons.pause(); return; }
     var media = document.querySelectorAll('audio, video');
     for (var i = 0; i < media.length; i++) media[i].pause();
   }
 
   function resumeEverything() {
+    if (window.MediaButtons) { window.MediaButtons.play(); return; }
     var media = document.querySelectorAll('audio, video');
     for (var i = 0; i < media.length; i++) {
       if (media[i].currentTime > 0) media[i].play().catch(function () {});
     }
+  }
+
+  // Un morceau est chargé quelque part : le service doit alors rester en vie
+  // (donc garder sa Media Session active) même en pause, sinon la touche play
+  // du casque n'a plus aucun destinataire.
+  function hasTrack() {
+    if (window.MediaButtons && typeof window.MediaButtons.hasTrack === 'function') {
+      try {
+        if (window.MediaButtons.hasTrack('A') || window.MediaButtons.hasTrack('B')) return true;
+      } catch (error) { /* module pas prêt */ }
+    }
+    var media = document.querySelectorAll('audio, video');
+    for (var i = 0; i < media.length; i++) {
+      if (media[i].currentSrc || media[i].src) return true;
+    }
+    return false;
   }
 
   if (navigator.mediaSession) {
@@ -171,10 +190,22 @@ true;
     }
   }
 
+  // Ce que la page croit, voie par voie (« A▶ B⏸c »), affiché dans la
+  // notification pendant la pause : c'est aussi le seul diagnostic lisible
+  // sans câble quand une touche de casque ne relance pas.
+  function describe() {
+    if (window.MediaButtons && typeof window.MediaButtons.describe === 'function') {
+      try { return window.MediaButtons.describe(); } catch (error) { /* module pas prêt */ }
+    }
+    return '';
+  }
+
   function report(force) {
     var playing = isPlaying();
     var title = playing ? deckTitle() : '';
-    var key = playing + '|' + title;
+    var loaded = playing || hasTrack();
+    var detail = describe();
+    var key = playing + '|' + loaded + '|' + title + '|' + detail;
     if (key === lastKey && !force) return;
     lastKey = key;
     updateSession(playing, title);
@@ -182,7 +213,9 @@ true;
     window.ReactNativeWebView.postMessage(JSON.stringify({
       type: 'playback',
       playing: playing,
+      hasTrack: loaded,
       title: title,
+      detail: detail,
     }));
   }
 
@@ -217,7 +250,10 @@ function MixerScreen() {
   // Path reported by the injected hook, so back knows whether it is on the mixer.
   const pathRef = useRef('/index.html');
   // Mirrors the native playback service, so it is started/stopped on change only.
-  const playbackRef = useRef(false);
+  const playbackRef = useRef<'playing' | 'paused' | 'stopped' | null>(null);
+  // Last title reported by the page, kept so the paused notification still
+  // names the track.
+  const titleRef = useRef('');
 
   // Android 13+ hides the foreground-service notification without this grant;
   // the service still runs, but the user loses the visible control.
@@ -251,14 +287,30 @@ function MixerScreen() {
     return () => subscription.remove();
   }, []);
 
-  const handleLoadEnd = useCallback(() => setLoading(false), []);
+  // A Bluetooth headset (or the lock screen) hits the native media session, not
+  // the WebView. PlaybackService leaves the command in a queue that the page
+  // reads over the embedded server (`js/mobile-command-poll.js`): injecting
+  // JavaScript from here would only run when the app comes back to the
+  // foreground, which is exactly when the keypress no longer matters.
+
+  const handleLoadEnd = useCallback(() => {
+    setLoading(false);
+    // La page doit rester réactive en arrière-plan : sans cela Android gèle le
+    // rendu, et les touches du casque n'ont plus d'effet (ni play ni pause).
+    const tuning = NativeModules.WebViewTuning as
+      | { keepRendererAlive: () => Promise<number> }
+      | undefined;
+    tuning?.keepRendererAlive().catch(() => undefined);
+  }, []);
   const handleMessage = useCallback((event: WebViewMessageEvent) => {
     try {
       let message: {
         type?: string;
         path?: string;
         playing?: boolean;
+        hasTrack?: boolean;
         title?: string;
+        detail?: string;
       };
       message = JSON.parse(event.nativeEvent.data);
       if (message.type === 'pick-folder') {
@@ -292,13 +344,23 @@ function MixerScreen() {
       }
       if (message.type === 'playback') {
         const playing = message.playing === true;
-        if (playing === playbackRef.current) {
+        const hasTrack = message.hasTrack === true || playing;
+        // 'playing' | 'paused' | 'stopped': the service is kept alive while a
+        // track is loaded, so a headset play key still has a media session.
+        const next = playing ? 'playing' : hasTrack ? 'paused' : 'stopped';
+        if (message.title) {
+          titleRef.current = message.title;
+        }
+        if (next === playbackRef.current) {
           return;
         }
-        playbackRef.current = playing;
+        playbackRef.current = next;
         const module = playbackModule();
-        if (playing) {
-          module?.start(message.title || 'YT Music Web Mixer');
+        const title = titleRef.current || 'YT Music Web Mixer';
+        if (next === 'playing') {
+          module?.start(title);
+        } else if (next === 'paused') {
+          module?.pause(title, message.detail || '');
         } else {
           module?.stop();
         }

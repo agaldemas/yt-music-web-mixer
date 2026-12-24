@@ -3,4 +3,6 @@
     <string name="playback_channel_name">Playback</string>
     <string name="playback_channel_description">Keeps the mixer playing when the app is in the background.</string>
     <string name="playback_notification_text">Playing in the background</string>
+    <string name="playback_command_received">Reçu : %1$s</string>
+    <string name="playback_notification_paused">Paused — play from the headset or the app</string>
 </resources>

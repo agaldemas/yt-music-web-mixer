@@ -7,11 +7,12 @@
  */
 import React from 'react';
 import ReactTestRenderer, { act } from 'react-test-renderer';
-import { BackHandler, NativeModules, Text } from 'react-native';
+import { BackHandler, DeviceEventEmitter, NativeModules, Text } from 'react-native';
 import App from '../App';
 
 const mockInjectJavaScript = jest.fn();
 const mockPlaybackStart = jest.fn();
+const mockPlaybackPause = jest.fn();
 const mockPlaybackStop = jest.fn();
 const mockPickDirectory = jest.fn();
 
@@ -44,10 +45,12 @@ let exitApp: jest.SpyInstance;
 beforeEach(() => {
   mockInjectJavaScript.mockClear();
   mockPlaybackStart.mockClear();
+  mockPlaybackPause.mockClear();
   mockPlaybackStop.mockClear();
   // App.tsx resolves the bridge at call time, so a plain assignment is enough.
   (NativeModules as Record<string, unknown>).Playback = {
     start: mockPlaybackStart,
+    pause: mockPlaybackPause,
     stop: mockPlaybackStop,
   };
   mockPickDirectory.mockReset();
@@ -159,13 +162,50 @@ describe('MixerScreen', () => {
     expect(mockPlaybackStop).not.toHaveBeenCalled();
   });
 
-  it('stops the background service when playback pauses', async () => {
+  it('keeps the service alive while paused so a headset play key still lands', async () => {
     const tree = await renderApp();
     await sendPage(tree, JSON.stringify({ type: 'playback', playing: true, title: 'A' }));
-    await sendPage(tree, JSON.stringify({ type: 'playback', playing: false }));
+    await sendPage(
+      tree,
+      JSON.stringify({ type: 'playback', playing: false, hasTrack: true, title: 'A' }),
+    );
 
-    expect(mockPlaybackStart).toHaveBeenCalledTimes(1);
+    expect(mockPlaybackStart).toHaveBeenCalledWith('A');
+    // The media session must survive the pause: released, the headset key
+    // would have no recipient and playback could never resume from it.
+    // 2e argument : le résumé des voies affiché dans la notification en pause.
+    expect(mockPlaybackPause).toHaveBeenCalledWith('A', expect.any(String));
+    expect(mockPlaybackStop).not.toHaveBeenCalled();
+  });
+
+  it('stops the background service once nothing is loaded anymore', async () => {
+    const tree = await renderApp();
+    await sendPage(tree, JSON.stringify({ type: 'playback', playing: true, title: 'A' }));
+    await sendPage(tree, JSON.stringify({ type: 'playback', playing: false, hasTrack: false }));
+
+    expect(mockPlaybackPause).not.toHaveBeenCalled();
     expect(mockPlaybackStop).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards a Bluetooth media key to the page transport', async () => {
+    await renderApp();
+    await act(async () => {
+      DeviceEventEmitter.emit('ytwmMediaCommand', 'toggle');
+      DeviceEventEmitter.emit('ytwmMediaCommand', 'play');
+      DeviceEventEmitter.emit('ytwmMediaCommand', 'skip');
+    });
+
+    // Un bouton unique de casque envoie 'toggle' : un appui, une bascule.
+    expect(mockInjectJavaScript).toHaveBeenCalledWith(
+      'window.MediaButtons&&window.MediaButtons.toggle(); true;',
+    );
+    expect(mockInjectJavaScript).toHaveBeenCalledWith(
+      'window.MediaButtons&&window.MediaButtons.play(); true;',
+    );
+    // Unknown commands never reach the page. (Listeners of the trees mounted by
+    // earlier tests are still subscribed, so count by content, not by call.)
+    const injected = mockInjectJavaScript.mock.calls.map(call => String(call[0]));
+    expect(injected.some(code => code.includes('skip'))).toBe(false);
   });
 
   it('does not restart the service for an unchanged playback state', async () => {

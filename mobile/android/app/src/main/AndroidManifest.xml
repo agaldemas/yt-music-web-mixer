@@ -45,5 +45,16 @@
         android:excludeFromRecents="true"
         android:exported="false"
         android:foregroundServiceType="mediaPlayback" />
+      <!-- Touche d'un casque quand notre session média n'est pas celle que le
+           système choisit (typiquement après une pause, d'autres apps ayant une
+           session) : Android diffuse alors ACTION_MEDIA_BUTTON au dernier
+           récepteur déclaré. Sans lui, la touche play n'arrivait nulle part. -->
+      <receiver
+        android:name=".MediaButtonReceiver"
+        android:exported="true">
+        <intent-filter>
+          <action android:name="android.intent.action.MEDIA_BUTTON" />
+        </intent-filter>
+      </receiver>
     </application>
 </manifest>

@@ -69,12 +69,36 @@ const AP=window.AudioPlayer;
  cueAudio.play = () => { cueAudio.playCalls++; cueAudio.paused = false; return Promise.resolve(); };
  p.cueVideoById('cue00000001'); await new Promise(r=>setTimeout(r,10));
  assert('cue ne lance pas la lecture sans demande', cueAudio.playCalls === 0);
+ // Une source fraîchement cue n'a pas encore de durée connue.
+ cueAudio.duration = 0;
  const playAfterLoad = p.playVideo();
  await new Promise(r=>setImmediate(r));
  assert('play demandé pendant le chargement attend canplay', cueAudio.playCalls === 0);
  cueAudio.readyState = 4; cueAudio._emit('canplay');
  await playAfterLoad; await new Promise(r=>setImmediate(r));
  assert('la demande play en attente démarre au premier canplay', cueAudio.playCalls === 1 && !cueAudio.paused);
+ // Un contexte Web Audio suspendu (page cachée) laisse ctx.resume() en attente
+ // pour toujours : la reprise demandée par une touche média ne doit pas être
+ // bloquée derrière cette promesse, sinon « play » ne fait rien.
+ const realResume = window.AudioEngine.resume;
+ let resumeCalls = 0;
+ window.AudioEngine.resume = () => { resumeCalls++; return new Promise(() => {}); };
+ cueAudio.readyState = 4; cueAudio.paused = true; cueAudio.playCalls = 0;
+ const stuckResume = p.playVideo();
+ await new Promise(r => setImmediate(r));
+ assert('play lancé sans attendre resume()', cueAudio.playCalls === 1 && !cueAudio.paused);
+ await stuckResume;
+ assert('playVideo résout malgré un contexte muet', resumeCalls >= 1);
+ // Reprise d'une piste déjà chargée dont le tampon a été évincé (page
+ // cachée) : readyState est retombé, mais la durée est connue — la lecture
+ // doit repartir, sinon la touche du casque ne relance rien en mode DJ.
+ cueAudio.readyState = 2; cueAudio.duration = 180; cueAudio.paused = true;
+ cueAudio.playCalls = 0;
+ const bufferEvicted = p.playVideo();
+ await new Promise(r => setImmediate(r));
+ assert('reprise malgré un tampon évincé', cueAudio.playCalls === 1 && !cueAudio.paused);
+ await bufferEvicted;
+ window.AudioEngine.resume = realResume;
  streamImpl=()=>Promise.resolve({bestAudio:null}); p.loadVideoById('nostream001'); await new Promise(r=>setTimeout(r,10)); assert('erreur sans flux explicite',errors.some(e=>/Aucun flux/.test(e.message)));
 
  // Test chargement fichier local (loadLocalFile)

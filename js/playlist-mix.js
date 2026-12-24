@@ -34,6 +34,8 @@
     deck: 'A',
     fadeSec: 4,
     fading: false,
+    // Fondu en vol ({from, to, nextIdx}) : une pause doit le terminer.
+    pendingSwitch: null,
     skipped: 0,
     ready: { A: false, B: false },
     expected: { A: null, B: null },
@@ -53,6 +55,10 @@
     // Lecture forcée en cours (§28.14) : le mix reste armé mais le tick est
     // suspendu le temps que le morceau demandé soit chargé puis adopté.
     manual: false,
+    // Pause demandée (touche du casque, bouton d'arrêt) : le mix reste armé
+    // mais son horloge est gelée — aucun fondu ne doit partir pendant que
+    // l'utilisateur a demandé le silence.
+    paused: false,
     timer: null,
     gen: 0,
     hint: '',
@@ -315,6 +321,7 @@
       total: state.order.length,
       deck: state.deck,
       fading: state.fading,
+      paused: state.paused,
       skipped: state.skipped,
       fadeSec: state.fadeSec,
       title: titleOf(state.order[state.idx]),
@@ -581,6 +588,9 @@
     if (!state.ready[to] || !player(to)) { retryNext(nextIdx, to, dur === 0); return; }
 
     state.fading = true;
+    // Bascule en vol : une pause peut tomber entre le démarrage de la voie
+    // entrante et la fin du fondu. `pause()` la termine d'un coup (voir plus bas).
+    state.pendingSwitch = { from: from, to: to, nextIdx: nextIdx };
     var target = to === 'B' ? 100 : 0;
 
     // La voie entrante démarre à gain nul : aucun son ne fuit avant la courbe.
@@ -612,6 +622,7 @@
     state.scheduled[to] = false;
     state.silentSince[from] = 0;
     state.silentSince[to] = 0;
+    state.pendingSwitch = null;
     state.idx = nextIdx;
     state.deck = to;
     state.fading = false;
@@ -622,7 +633,10 @@
   }
 
   function tick() {
-    if (!state.running || state.fading || state.manual) return;
+    // En pause, l'horloge du mix est gelée : sans ça le rendez-vous de fondu
+    // déjà armé partait pendant la pause et lançait la piste suivante alors
+    // que l'utilisateur venait de couper le son.
+    if (!state.running || state.fading || state.manual || state.paused) return;
     var deck = state.deck;
     var p = player(deck);
     var entry = state.order[state.idx];
@@ -691,6 +705,52 @@
     }
     // Voie active prête mais pas lancée (play() perdu) : on relance.
     if (ps === 5 || ps === -1) ensurePlaying(deck);
+  }
+
+  // ===== Pause / reprise ====================================================
+
+  /**
+   * Gèle le mix sans le désarmer : la voie en cours est mise en pause par
+   * l'appelant (`MediaButtons`), les rendez-vous de fondu déjà programmés sont
+   * annulés et le tick se tait. Reprendre repart de la même entrée, au même
+   * point, avec la bascule réarmée au tick suivant.
+   */
+  function pause() {
+    if (!state.running || state.paused) return false;
+    // Un fondu déjà en vol a lancé la voie entrante à pleine puissance alors
+    // que le crossfader est encore sur l'ancienne : geler maintenant laisserait
+    // deux morceaux audibles. On termine la bascule, puis on gèle.
+    if (state.fading && state.pendingSwitch) {
+      var sw = state.pendingSwitch;
+      state.pendingSwitch = null;
+      clearPending();
+      var target = sw.to === 'B' ? 100 : 0;
+      if (engine().applyCrossfade) engine().applyCrossfade(target / 100);
+      if (mixer().setCrossfade) mixer().setCrossfade(target);
+      finishSwitch(sw.from, sw.to, sw.nextIdx);
+    }
+    state.paused = true;
+    clearPending();
+    state.scheduled.A = false;
+    state.scheduled.B = false;
+    state.silentSince.A = 0;
+    state.silentSince.B = 0;
+    state.lastRetryAt = 0;
+    notify();
+    return true;
+  }
+
+  /** Reprise après `pause()` : relance la voie du mix et réarme son horloge. */
+  function resume() {
+    if (!state.running || !state.paused) return false;
+    state.paused = false;
+    var p = player(state.deck);
+    if (p) {
+      if (engine().resume) engine().resume();
+      Promise.resolve(p.playVideo()).catch(function () { /* tick retentera */ });
+    }
+    notify();
+    return true;
   }
 
   // ===== Cycle de vie =======================================================
@@ -841,7 +901,9 @@
     if (!state.running) return status();
     state.running = false;
     state.fading = false;
+    state.pendingSwitch = null;
     state.manual = false;
+    state.paused = false;
     state.gen += 1;
     clearPending();
     if (state.timer) { window.clearInterval(state.timer); state.timer = null; }
@@ -1035,7 +1097,10 @@
     tick: tick,           // exposé pour les tests (horloge simulée)
     plan: plan,           // périmètre du mix (pur : playlist + filtre → ordre)
     status: status,
+    pause: pause,
+    resume: resume,
     isRunning: function () { return state.running; },
+    isPaused: function () { return !!(state.running && state.paused); },
     setFadeSec: setFadeSec,
     getFadeSec: function () { return state.fadeSec; },
     // Réglages de temporisation, utilisés par les tests uniquement.

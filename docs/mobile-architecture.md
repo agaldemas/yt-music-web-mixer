@@ -47,7 +47,8 @@ L'application est un empilement de trois couches dans un seul processus Android 
 | **DJ / DSP** | `WebView` → `/api/streams/:id` → `/api/audio/:id` → `AudioCache` (yt-dlp + ffmpeg) → MP3 → `MediaElementAudioSourceNode` | EQ 3 bandes, filtre DJ, pitch/tempo, BPM, cue/loop, visualiseur, scratch. |
 
 | **SoundCloud** | `WebView` → `w.soundcloud.com/player` (widget) pour l'écoute, et `js/search.js` → `/api/sc/search` → `Soundcloud.kt` (yt-dlp `scsearch`) pour la recherche | recherche, résolution, volume par deck. Aucun DSP via le widget ; en mode DJ la piste passe par le même cache MP3 (`?src=sc`). |
-| **Arrière-plan (tous les modes)** | `PlaybackService` garde le processus vivant ; en mode YouTube, `js/mobile-background-audio.js` bascule la voie sur un `<audio>` `/api/audio/:id` | le son continue app quittée, écran éteint ; le relais YouTube est resynchronisé au retour. |
+| **Arrière-plan (tous les modes)** | `PlaybackService` garde le processus vivant et la `MediaSession` active ; `js/mobile-keepalive.js` maintient la page éveillée | la touche du casque agit même app quittée : la page relève la commande native (`/api/mobile/command`) et pilote son lecteur, sans lecteur natif donc sans contourner le DSP. |
+| **Casque Bluetooth / écran verrouillé** | `MediaSession` du `PlaybackService` → file `/api/mobile/command` → `js/mobile-command-poll.js` → `window.MediaButtons` | play/pause sur le morceau en cours, premier plan comme arrière-plan. |
 
 Le mode DJ s'active quand `GET /api/health` renvoie `capabilities.audio = true` ; sans cela le client affiche « Mode DJ indisponible » et garde le mode courant.
 
@@ -55,11 +56,39 @@ Le mode DJ s'active quand `GET /api/health` renvoie `capabilities.audio = true` 
 
 Le son doit continuer quand l'utilisateur change d'app ou éteint l'écran. Trois pièces doivent être en place, sinon le son meurt en quelques secondes :
 
-1. **Service de premier plan.** `PlaybackService` (type `mediaPlayback`, wake lock partiel, notification) est démarré par `PlaybackModule.start()` dès qu'une voie produit du son, et arrêté au silence. Sans lui, Android gèle le processus : c'est ce qui coupait le son au bout de quelques secondes.
+1. **Service de premier plan.** `PlaybackService` (type `mediaPlayback`, wake lock partiel, notification) est démarré par `PlaybackModule.start()` dès qu'une voie produit du son, mis en pause (`PlaybackModule.pause()`, service et session maintenus, wake lock libéré) tant qu'un morceau reste chargé, et arrêté seulement quand plus rien n'est chargé. Sans lui, Android gèle le processus : c'est ce qui coupait le son au bout de quelques secondes.
 2. **Media Session.** Le hook JS injecté maintient `navigator.mediaSession` (`metadata` + `playbackState`) : sans session active, Chromium abandonne l'audio focus d'une page `hidden`.
-3. **Relais des lecteurs distants.** Un embed cross-origin (YouTube, et le widget SoundCloud) ne peut pas être forcé à continuer : `js/mobile-background-audio.js` prépare un `<audio src="/api/audio/:id">` (avec `?src=sc` pour une voie SoundCloud) pendant la lecture au premier plan (`POST /api/prepare/:id` pour que la conversion soit déjà faite), puis au passage en `hidden` démarre le relais à la position de l'embed et mute celui-ci — mais uniquement quand le relais est réellement jouable (`readyState >= 3`), sinon l'embed garde le son. Au retour, l'embed est seeké sur la position du relais, réactivé et relancé.
+3. **Transport, une seule voie.** `js/media-buttons.js` ne connaît que `pause()`, `play()` et `toggle()` sur les lecteurs réels des deux voies. `pause()` retient les voies qu'il a arrêtées ; `play()` relance exactement celles-là. `toggle()` applique l'inverse du dernier appui, sinon l'état réel : en arrière-plan l'iframe YouTube rapporte « en pause » alors que le son continue, et s'y fier rendait la pause inatteignable.
 
-Le hook natif demande l'état au module (`MobileBackgroundAudio.isPlaying()`) parce qu'en mode YouTube aucun `<audio>` de la page ne joue : sans cela le service ne démarrait jamais.
+4. **Touche du casque en arrière-plan.** Deux faits mesurés sur appareil, qui dictent l'architecture :
+   - Chromium **diffère l'exécution du JavaScript injecté** depuis React Native (`injectJavaScript`) jusqu'au retour au premier plan — la touche semblait perdue. La page **relève** donc la commande elle-même : `PlaybackService` la dépose dans une file, `GET /api/mobile/command` la vide, `js/mobile-command-poll.js` interroge toutes les 300 ms et appelle `MediaButtons`.
+   - La page n'est pas gelée tant qu'un média y joue : `js/mobile-keepalive.js` boucle un WAV de silence dès qu'un morceau est chargé, ce qui maintient le graphe Web Audio (EQ, filtre, crossfade, pitch) intact — aucun lecteur natif, donc aucun traitement contourné.
+
+Le hook natif demande l'état au module (`MediaButtons.isPlaying()`) parce qu'en mode YouTube aucun `<audio>` de la page ne joue : sans cela le service ne démarrait jamais.
+
+### Casque Bluetooth (touches média)
+
+Une WebView ne reçoit jamais les touches matérielles : le play/pause AVRCP d'un casque ou l'écran verrouillé s'adressent à une **Media Session** Android. Le chemin complet est donc natif → page :
+
+1. `PlaybackService` crée une `MediaSession` (`android.media.session`, API 21+, aucune dépendance Gradle) et la garde active tant qu'un morceau est chargé. Son callback couvre `onPlay`/`onPause` et `onMediaButtonEvent` (`KEYCODE_MEDIA_PLAY`, `PAUSE`, `PLAY_PAUSE`, `HEADSETHOOK`) ; le bouton unique envoie la commande `toggle` et **c'est la page qui décide**, jamais le service : un état mémorisé côté natif retarde d'un cran et coûtait un second appui pour revenir en lecture. Les autres touches sont consommées pour qu'aucune autre app n'y réagisse.
+2. La commande est déposée dans une file (`PlaybackService.takePendingCommand()`), lue par la page via `GET /api/mobile/command` toutes les 300 ms (`js/mobile-command-poll.js`). Aucune injection JavaScript : Chromium la diffère jusqu'au retour au premier plan, ce qui rendait la touche inopérante app quittée.
+4. `js/media-buttons.js` est l'entrée unique du transport externe : pause arrête toutes les voies audibles, play reprend toute voie qui tient un morceau sans jouer. En mode YouTube relayé, le son est d'abord rendu à l'embed (`MobileBackgroundAudio.handBack()`) avant la pause, et le relais reprend au play si la page est cachée.
+
+Les deux commandes sont idempotentes et anti-rebondies (200 ms) : la session native et les handlers `navigator.mediaSession` de la page peuvent livrer la même touche sans basculer l'état deux fois. La session survit volontairement à la pause — la relâcher serait ce qui rendrait la touche play du casque sans destinataire.
+
+La touche arrive par deux chemins, parce que le premier ne suffit pas : tant que l'app joue, notre `MediaSession` est la session média du téléphone et reçoit les touches ; après une pause elle ne l'est plus, et Android diffuse alors `ACTION_MEDIA_BUTTON` au dernier récepteur déclaré — d'où `MediaButtonReceiver` (déclaré au manifeste, `exported`), qui passe la touche au service. C'est ce qui manquait : la pause arrivait, la reprise n'arrivait nulle part. Trois pièges, tous constatés sur appareil :
+
+- **Android 13+ ne joint pas toujours le `KeyEvent` à l'intent du callback.** `super.onMediaButtonEvent()` répond alors « non traité », et le système ne rediffuse la touche que s'il n'existe aucune session : en pause, l'appui disparaissait. Une touche destinée à notre session est donc toujours `toggle`, quelle qu'elle soit.
+- **Le même appui arrive deux fois** (callback de session + broadcast au receiver) : `dispatch()` absorbe la répétition de la même commande à moins de 400 ms, sinon deux bascules s'annulent.
+- **La ligne `touches : N k85`** (sous-texte de la notification) ne peut pas être écrasée par la page : elle dit si la touche est arrivée au service, ce que le titre — réécrit par la page — ne peut pas dire.
+
+Les commandes ne tiennent aucun état côté page : `pause()` arrête tout ce qui produit du son, `play()` reprend toute voie qui tient un morceau sans jouer, `toggle()` lit l'état réel des lecteurs. Pendant la pause, la notification affiche ce résumé (`A⏸c B·` : voie A en pause, relais compagnon prêt, voie B vide) — c'est aussi le seul diagnostic lisible sans câble quand une touche ne relance pas.
+
+Reprendre est plus fragile que mettre en pause (une pause est toujours permise, un `play` peut être refusé sans erreur exploitable) ; trois garde-fous, appris d'un « le 2e appui ne relance pas » constaté sur téléphone :
+
+- **Contexte Web Audio suspendu** (`js/audio-player.js`) : `ctx.resume()` reste en attente sans jamais se résoudre quand la page est cachée. `playVideo()` ne l'attend donc plus avant `audio.play()` — c'est l'élément qui débloque le contexte — puis retente `resume()` une fois la lecture lancée.
+- **Reprise refusée par un embed** (`js/media-buttons.js` + `MobileBackgroundAudio.relay()`) : YouTube exige une activation utilisateur pour reprendre, et une touche de casque n'en produit aucune. 600 ms après le `play`, toute voie encore muette repart par le MP3 compagnon (`<audio>`, toujours autorisé par la WebView). L'embed n'est coupé qu'une fois le MP3 lancé : jamais de silence, et rien n'est tenté hors mode embed (DJ et fichiers locaux jouent déjà par `<audio>`).
+- **Relais d'arrière-plan** : `handOff()` n'est appelé qu'après un délai de 300 ms, car le relais se croit inutile tant que l'état du lecteur n'a pas basculé (page cachée sinon muette).
 
 Mesures sur l'émulateur API 37, bascule automatique par `KEYCODE_HOME` : relais en lecture 8 s puis 33 s après le passage en arrière-plan (36,8 → 69,3 s de piste), service au premier plan, `/api/health` 200, mémoire stable (383 Mo app / 298 Mo renderer). Validé sur téléphone.
 
@@ -92,11 +121,13 @@ Mesures sur l'émulateur API 37 : extraction à froid **7,5 s** (3,2 Mo), piste 
 | `mobile/App.tsx` | écran unique : `SafeAreaProvider` + `WebView` sur `http://localhost:18734/index.html`, injection du hook de navigation, `BackHandler` |
 | `mobile/android/.../MainActivity.kt` | démarre `LocalServer` (`onStart`) et ne l'arrête qu'en `onDestroy` — le couper en `onStop` tuait le relais audio d'arrière-plan |
 | `mobile/android/.../PlaybackService.kt` | service de premier plan `mediaPlayback` + wake lock + notification : maintient le processus vivant pendant la lecture |
-| `mobile/android/.../PlaybackModule.kt`, `PlaybackPackage.kt` | pont `start(title)` / `stop()` vers le service (enregistré à la main dans `MainApplication`) |
+| `mobile/android/.../PlaybackModule.kt`, `PlaybackPackage.kt` | pont `start(title)` / `pause(title)` / `update(title)` / `stop()` vers le service, et événement `ytwmMediaCommand` vers la WebView (enregistré à la main dans `MainApplication`) |
+| `mobile/android/.../src/main/res/mipmap-*` | icône de l'app : `adaptive-icon` (`mipmap-anydpi-v26/ic_launcher{,_round}.xml`) sur fond blanc + `ic_launcher_foreground` mdpi → xxxhdpi, dérivés du `favicon.ico` web. Aucune icône bitmap par densité : `minSdk` 26, et un PNG de densité l'emporterait sur l'`anydpi-v26` à la sélection de ressource |
+| `mobile/scripts/make-launcher-icons.sh` | régénère l'avant-plan depuis `favicon.ico` (détourage du champ blanc, motif à 48 % du canevas 108dp pour tenir dans le cercle de 72dp) |
 | `mobile/android/.../LocalServer.kt` | routes `/api/*`, service statique de `assets/web` (allowlist), `Range` audio, 502 custom |
 | `mobile/android/.../Soundcloud.kt` | recherche `scsearch` et résolution de pistes SoundCloud via yt-dlp, validation id/URL, détection des pistes en aperçu |
 | `mobile/android/.../AudioCache.kt` | extraction yt-dlp, téléchargement, transcode ffmpeg, cache disque, étapes de progression |
-| `js/mobile-background-audio.js` | relais des voies YouTube (iframe) vers un `<audio>` same-origin quand la page passe en `hidden` ; expose `isPlaying()` au hook natif |
+| `js/mobile-debug-log.js` | journal dans l'app, masqué par défaut : le bouton 📋 de l'en-tête l'ouvre et le referme ; lit ce que la page a réellement fait |
 | `mobile/scripts/sync-web-assets.sh` | copie `index.html`, `sequencer.html`, `js/`, `css/`, `locales/` vers `assets/web` (tâche `preBuild`) |
 | `mobile/android/app/src/main/assets/python/` | wheel yt-dlp épinglé |
 | `mobile/android/app/src/main/res/xml/network_security_config.xml` | cleartext autorisé pour `localhost` uniquement |
@@ -126,8 +157,8 @@ Trois suites, côté JS, relais d'arrière-plan et serveur Android réel :
 
 | Suite | Commande | Ce qu'elle prouve |
 |---|---|---|
-| Unitaire (Jest, 15 tests) | `cd mobile && npm test` | `App.tsx` : origine `localhost:18734`, verrouillage de la WebView, hook de navigation, retour matériel (mixer → `exitApp`, autre écran → `history.back()`), messages malformés ignorés, démarrage/arrêt de `PlaybackService` (sans redémarrage à état égal), splash, écrans d'erreur `onError`/`onHttpError` |
-| Relais d'arrière-plan (26 vérifs) | `node tests/test_mobile_background_audio.js` | `js/mobile-background-audio.js` : aucun relais en mode DJ, bascule à position/volume égaux, embed non muté tant que le relais n'est pas jouable, resynchronisation au retour, `isPlaying()` exposé au natif |
+| Unitaire (Jest, 17 tests) | `cd mobile && npm test` | `App.tsx` : origine `localhost:18734`, verrouillage de la WebView, hook de navigation, retour matériel (mixer → `exitApp`, autre écran → `history.back()`), messages malformés ignorés, démarrage/arrêt de `PlaybackService` (sans redémarrage à état égal), splash, écrans d'erreur `onError`/`onHttpError` |
+| Journal dans l'app (15 vérifs) | `node tests/test_mobile_debug_log.js` | `js/mobile-debug-log.js` : lignes horodatées, plafond de 60, panneau fermé par défaut et ouvert/fermé par l'icône |
 | Instrumentée (Android, 24 tests) | `cd mobile && npm run test:android` | `LocalServer` en HTTP loopback réel : `health` (`audio:true`), token de session, 501 sur route absente, ids vidéo invalides, `/` → `index.html`, 404 asset, HEAD sans corps, `Range` → 206 borné sur l'audio en cache, path traversal refusé, dossier SAF vide renvoyé comme non configuré, échec d'écriture sans dossier sélectionné, URI du dernier dossier passée comme dossier initial SAF, asset hors allowlist refusé ; `SoundcloudTest` : validation id/URL, normalisation des lignes `scsearch`, détection des aperçus, pagination |
 
 La suite instrumentée démarre le serveur sur le **port 0**, donc elle tourne même quand l'app écoute déjà sur 18734. Elle a mis au jour trois défauts du serveur, corrigés depuis :

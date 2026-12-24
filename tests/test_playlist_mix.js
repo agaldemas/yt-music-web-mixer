@@ -767,6 +767,76 @@ function ytEntry(id, extra) {
     delete t.win.QueuePanel.orderPositions;
   }
 
+  // --- Pause depuis un casque : le mix gèle, puis repart au même point -----
+  {
+    const order = [ytEntry('PAUSEAAAAA1'), ytEntry('PAUSEBBBBB2'), ytEntry('PAUSECCCCC3')];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t.Mix.setFadeSec(1);
+
+    const st = await t.Mix.start();
+    ok(t.Mix.isPaused() === false, 'pause : le mix démarre actif');
+    ok(st.paused === false, 'pause : le statut expose paused = false');
+
+    // Un appui sur le casque : le mix gèle, la voie est mise en pause.
+    t.players.A.cur = 100;
+    const frozen = t.Mix.pause();
+    ok(frozen === true, 'pause : pause() gèle le mix');
+    ok(t.Mix.isPaused() === true, 'pause : isPaused() le confirme');
+    t.pause(['A']);
+    ok(t.players.A.status === 2, 'pause : la voie en cours est en pause');
+    ok(t.players.B.status === 2, 'pause : la voie préchargée reste en pause');
+
+    // Le tick est gelé : même la fin de piste ne fait pas avancer le mix.
+    t.players.A.cur = 250;
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.Mix.status().index === 0 && t.Mix.status().deck === 'A',
+      'pause : le tick ne fait pas avancer le mix');
+    ok(t.calls.ramp.length === 0, 'pause : aucun fondu ne part pendant la pause');
+    ok(t.players.B.status === 2, 'pause : la voie libre n’est pas lancée');
+
+    // Second appui : reprise au même point, la bascule repart ensuite.
+    const resumed = t.Mix.resume();
+    ok(resumed === true && t.Mix.isPaused() === false, 'reprise : resume() réactive le mix');
+    ok(t.players.A.status === 1, 'reprise : la voie du mix rejoue');
+
+    t.players.A.cur = 199.5;
+    t.Mix.tick();
+    await sleep(60);
+    ok(t.calls.ramp.length === 1 && t.calls.ramp[0].to === 1,
+      'reprise : la bascule repart une fois la lecture rendue [ramps=' + JSON.stringify(t.calls.ramp) + ']');
+    await sleep(60);
+    ok(t.Mix.status().index === 1 && t.Mix.status().deck === 'B',
+      'reprise : le fondu interrompu se termine normalement');
+    t.Mix.stop();
+    ok(t.Mix.isPaused() === false, 'arrêt : la pause est oubliée');
+  }
+
+  // --- Pause en plein fondu : la bascule se termine, puis le mix gèle -------
+  {
+    const order = [ytEntry('FADEA000001'), ytEntry('FADEB000002'), ytEntry('FADEC000003')];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t.Mix.setFadeSec(1);
+
+    await t.Mix.start();
+    // Seuil de fondu franchi : la voie entrante B démarre, le fondu est en vol.
+    t.players.A.cur = 199.6;
+    t.Mix.tick();
+    ok(t.players.B.status === 1 && t.calls.ramp.length === 0, 'fondu en vol : B démarre, courbe pas encore partie');
+
+    // Pause au milieu du fondu : les deux voies ne doivent pas rester audibles.
+    t.Mix.pause();
+    ok(t.Mix.status().index === 1 && t.Mix.status().deck === 'B',
+      'fondu en vol : la bascule est terminée avant le gel');
+    ok(t.calls.crossfade.indexOf(100) !== -1, 'fondu en vol : crossfader sur B, plus deux morceaux');
+    ok(t.players.A.status === 2, 'fondu en vol : l’ancienne voie est arrêtée');
+    ok(t.Mix.isPaused() === true, 'fondu en vol : le mix est gelé');
+    await sleep(40);
+    ok(t.calls.ramp.length === 0, 'fondu en vol : aucune courbe ne part après le gel');
+  }
+
   if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }
   console.log('Mix de playlist : toutes les assertions passent.');
 })().catch((err) => { console.error(err); process.exit(1); });

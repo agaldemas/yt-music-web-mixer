@@ -114,6 +114,8 @@
       playBtn.addEventListener('click', function () {
         var p = getPlayer();
         if (!p || !getReady()) return;
+        // Action à l'écran : la touche du casque repartira de l'état réel.
+        if (window.MediaButtons && window.MediaButtons.forget) window.MediaButtons.forget();
         var st = (typeof p.getPlayerState === 'function') ? p.getPlayerState() : STATE.UNSTARTED;
         if (st === STATE.PLAYING || st === STATE.BUFFERING) {
           if (typeof p.pauseVideo === 'function') p.pauseVideo();
