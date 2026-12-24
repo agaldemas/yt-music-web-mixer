@@ -1669,24 +1669,32 @@ body.mode-iframe .mixer-voiceover { display: none; }
   .decks { grid-template-columns: minmax(0, 1fr); }
 }
 /* Fenêtre étroite (téléphone, portrait comme paysage) : la barre reste collée
-   en bas et tient sur une seule ligne défilante. Le crossfader puis le master
-   sont en tête, pour rester atteignables sans défiler dans la barre. */
+   en bas et passe sur autant de lignes qu'il faut — jamais de défilement
+   horizontal, qui cachait des commandes. Le crossfader vient en premier, puis
+   le master : les deux réglages les plus utilisés restent en haut de la barre. */
 @media (max-width: 980px) {
   .mixer-bar {
-    flex-wrap: nowrap;
-    gap: 14px;
-    padding: 6px 10px;
-    overflow-x: auto;
-    overflow-y: hidden;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 8px 10px;
+    overflow: visible;
   }
-  .mixer-group { flex-wrap: nowrap; flex: 0 0 auto; }
-  .mixer-crossfade { order: 1; flex: 1 1 160px; min-width: 140px; padding-block: 0; }
-  .mixer-master { order: 2; padding-left: 10px; border-left: 1px solid #2e3444; }
-  .mixer-transport { order: 3; }
+  .mixer-group { flex-wrap: nowrap; flex: 0 1 auto; min-width: 0; }
+  .mixer-crossfade { order: 1; flex: 1 1 180px; min-width: 0; padding-block: 0; }
+  .mixer-crossfade input { flex: 1 1 auto; min-width: 0; width: auto; }
+  .mixer-master { order: 2; flex: 0 1 auto; padding-left: 0; border-left: 0; }
+  .mixer-master input { flex: 1 1 auto; min-width: 0; width: auto; }
+  .mixer-transport { order: 3; flex-wrap: wrap; }
   .mixer-voiceover { order: 4; }
-  .mixer-sync { order: 5; }
-  .mixer-visualizer { order: 6; }
-  .mixer-crossfade input, .mixer-master input { min-width: 90px; }
+  .mixer-sync { order: 5; flex-wrap: wrap; }
+  .mixer-visualizer { order: 6; margin-left: auto; }
+}
+/* Très étroit (petit téléphone en portrait) : une commande par ligne plutôt
+   que des boutons coupés au milieu du mot. */
+@media (max-width: 430px) {
+  .mixer-transport, .mixer-sync { flex: 1 1 100%; flex-wrap: wrap; }
+  .mixer-btn, .mixer-check { flex: 1 1 auto; text-align: center; }
 }
 
 /* Paysage sur téléphone (hauteur faible) : en-tête compact et decks resserrés,
@@ -1832,26 +1840,41 @@ body.mode-piped .deck-dj { display: flex; }
   color: #9aa0ac;
   min-height: 0.9rem;
 }
-/* BPM détecté (phase 9) : badge compact à droite des contrôles DJ */
+/* BPM détecté (phase 9) : badge compact à droite des contrôles DJ.
+ * Il rétrécit (flex-shrink + min-width:0) au lieu de déborder du cadre du deck
+ * sur un écran étroit ou en paysage serré. */
 .dj-bpm {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  flex: 0 0 auto;
-  padding: 6px 8px;
+  gap: 2px;
+  flex: 0 1 auto;
+  /* Pas d'étirement sur la hauteur du bloc DJ : le badge garde sa taille de
+   contenu et reste aligné au centre des contrôles. */
+  align-self: center;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 5px 7px;
   margin-left: 4px;
   background: #1a1f2b;
   border: 1px solid #2a3243;
   border-radius: 6px;
-  min-width: 52px;
 }
 .dj-bpm-value {
-  font-size: 0.95rem;
+  font-size: clamp(0.72rem, 2.2vw, 0.95rem);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: #e5e7eb;
+  line-height: 1;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dj-bpm .dj-band-label {
+  font-size: clamp(0.5rem, 1.6vw, 0.62rem);
   line-height: 1;
 }
 .deck-a .dj-bpm-value { color: #93c5fd; }

@@ -48,6 +48,7 @@ const TESTS = [
   'test_library.js',
   'test_playlist_mix.js',
   'test_bpm_detector.js',
+  'test_mixer_bar_layout.js',
   'test_local_api.js',
   'test_music_recognition.js',
   'test_identify_routes.js',

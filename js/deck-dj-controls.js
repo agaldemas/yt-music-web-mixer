@@ -91,7 +91,9 @@
           // clignote pas.
           var changed = BPMDetector.getEffectiveBPMIfChanged(deck);
           if (changed !== null) {
-            el.textContent = changed + ' BPM';
+            // Pas de suffixe « BPM » : l'étiquette est déjà sous la valeur, et
+            // trois caractères de plus débordaient du cadre du deck.
+            el.textContent = String(changed);
           }
         } else if (st === 'estimating') {
           // BPM provisoire (orange) : on affiche la valeur provisoire dès
@@ -101,12 +103,12 @@
             ? BPMDetector.getProvisionalBPMEffective(deck)
             : BPMDetector.getProvisionalBPM(deck);
           if (prov > 0) {
-            el.textContent = prov + ' BPM';
+            el.textContent = String(prov);
           }
         } else {
-          // idle / detecting : pas encore de valeur. On garde le texte
-          // courant (reset garde l'ancienne valeur en grisé) ou '—'.
-          if (!el.textContent || el.textContent === '—' || /BPM$/.test(el.textContent) === false) {
+          // idle / detecting : aucune mesure. Le tiret ne remplace pas une
+          // valeur déjà affichée (elle reste lisible, simplement en rouge).
+          if (!el.textContent) {
             el.textContent = '—';
           }
         }

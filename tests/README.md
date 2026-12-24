@@ -37,6 +37,7 @@ Un seul fichier : `node tests/test_playlist_mix.js`.
 | `test_audio_player.js` | `AudioPlayer` : lecture, chargement local, changement de source |
 | `test_mixer.js` | Crossfader, transport, synchronisation, bascule de mode |
 | `test_bpm_detector.js` | Détection BPM et sync sur analyseurs synthétiques |
+| `test_mixer_bar_layout.js` | Barre du bas sur plusieurs lignes (jamais de défilement horizontal) et badge BPM qui rétrécit dans le cadre du deck, sans suffixe « BPM » |
 | `test_visualizer.js` | Cycle de vie, appels de dessin, throttling des frames |
 | `test_track_waveform.js` | Génération du tracé SVG (transport DJ et séquenceur) |
 | `test_track_silence.js` | Silence de tête et vraie fin mesurés sur des signaux synthétiques |

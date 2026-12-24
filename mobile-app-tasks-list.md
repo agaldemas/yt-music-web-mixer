@@ -283,7 +283,7 @@ Socle de départ : projet React Native Android déjà fonctionnel sur cette mach
 
 ## 9. Adaptations Android du CSS existant [ ]
 
-Le CSS empile les decks sous 980 px **en portrait** (`@media (max-width: 980px) and (orientation: portrait)`). En portrait mobile (~390-414px), l'app passe donc en layout 1 colonne (deck A empilé au-dessus du deck B), et un téléphone en **paysage** (667-915 px de large) garde les deux decks côte à côte. La barre de mixage est `sticky`, au bas du viewport, avec un `z-index` supérieur aux lecteurs, dans tous les modes (YouTube, DJ, SoundCloud) et à toutes les tailles. Sous 980 px, elle reste une ligne horizontalement défilante, avec crossfader et master en premier ; le bloc paysage compacte seulement l'en-tête et les decks.
+Le CSS empile les decks sous 980 px **en portrait** (`@media (max-width: 980px) and (orientation: portrait)`). En portrait mobile (~390-414px), l'app passe donc en layout 1 colonne (deck A empilé au-dessus du deck B), et un téléphone en **paysage** (667-915 px de large) garde les deux decks côte à côte. La barre de mixage est `sticky`, au bas du viewport, avec un `z-index` supérieur aux lecteurs, dans tous les modes (YouTube, DJ, SoundCloud) et à toutes les tailles. Sous 980 px, elle passe sur plusieurs lignes (aucun défilement horizontal : il cachait des commandes sans indice), crossfader et master en premier ; le bloc paysage compacte seulement l'en-tête et les decks. Le badge BPM n'affiche que le chiffre et se comprime dans la largeur du deck.
 
 - [x] Barre de mixage visible et calée en bas en desktop, portrait et paysage, dans les trois modes : vérifié en Chromium par géométrie et hit-test de la barre
 - [x] Rendu 1 colonne en portrait : deck A → deck B, barre de mixage collante
