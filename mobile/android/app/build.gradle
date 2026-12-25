@@ -101,8 +101,8 @@ android {
         applicationId "com.ytmusicmixer.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 28
-        versionName "1.28-ok"
+        versionCode 29
+        versionName "1.29-ok"
         // Instrumented tests exercise LocalServer over real loopback HTTP.
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
