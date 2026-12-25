@@ -255,7 +255,10 @@ function serverStub(context, buffers) {
         .concat([ctx.covers.get('p0.mp3'), ctx.covers.get('p1.mp3')]),
     );
     ok(all.every((url) => typeof url === 'string' && url.indexOf('blob:') === 0), 'toutes les pochettes résolues');
-    ok(server.maxInflight() <= 3, 'au plus 3 lectures simultanées (' + server.maxInflight() + ')');
+    // La fenêtre de la playlist va jusqu'à 120 lignes : une pochette se lit
+    // pendant que la ligne se construit, la borne évite 120 lectures d'un coup.
+    ok(server.maxInflight() <= 6, 'au plus 6 lectures simultanées (' + server.maxInflight() + ')');
+    ok(server.maxInflight() > 1, 'les pochettes se lisent en parallèle (' + server.maxInflight() + ')');
     ok(server.calls.length === 8, 'une requête par piste, doublons dédupliqués');
   }
 

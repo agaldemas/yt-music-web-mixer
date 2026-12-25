@@ -115,6 +115,15 @@ async function waitFor(predicate, label) {
     }),
   };
 
+  // Pochettes : on compte les demandes. Une ligne construite réclame son image
+  // tout de suite — elle ne doit pas attendre d'être peinte pour la demander.
+  const coverCalls = [];
+  win.PlaylistCovers = {
+    get: (coverPath) => { coverCalls.push(coverPath); return Promise.resolve(null); },
+    forget: () => false,
+    clear: () => {},
+  };
+
   const rows = () => doc.querySelectorAll('#queue-body .queue-row');
   const body = doc.getElementById('queue-body');
 
@@ -128,6 +137,8 @@ async function waitFor(predicate, label) {
     'ouverture : moins de 3 000 nœuds au lieu de 21 000');
   ok(win.QueuePanel.count() === TOTAL, 'le compte annoncé reste la playlist entière');
   ok(!!body.querySelector('.queue-more'), 'une sentinelle de bas de liste attend la suite');
+  ok(coverCalls.length === 120, 'les 120 lignes construites demandent leur pochette aussitôt ('
+    + coverCalls.length + ')');
 
   // Fin de liste atteinte (défilement) → tranche suivante. jsdom n'a pas de
   // mise en page : scrollHeight/clientHeight valent 0, donc tout défilement
@@ -135,6 +146,8 @@ async function waitFor(predicate, label) {
   body.dispatchEvent(new win.Event('scroll'));
   await waitFor(() => rows().length === 240, 'défilement : tranche suivante');
   ok(rows().length === 240, 'défilement : 120 lignes de plus (240)');
+  ok(coverCalls.length === 240, 'défilement : les nouvelles lignes demandent aussi leur pochette ('
+    + coverCalls.length + ')');
 
   // Le filtre ne construit que les correspondances, même hors première tranche.
   win.QueuePanel.setQuery('salif');

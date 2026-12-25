@@ -62,14 +62,11 @@
     infoIdentify: null };
   var infoState = { token: 0, item: null };
 
-  // Vignettes des MP3 locaux : un seul observateur pour le défilement.
-  var coverObserver = null;
   // Rendu par tranches. 1 500 entrées = 21 000 nœuds et ~440 ms de thread
   // principal sur une machine rapide ; sur un poste modeste c'est la page qui
   // ne répond plus. On construit ROW_CHUNK lignes, et la sentinelle de fin de
   // liste en ajoute ROW_CHUNK de plus quand elle entre dans la zone visible.
   var ROW_CHUNK = 120;
-  var COVER_FALLBACK_ROWS = 30; // sans IntersectionObserver, premières lignes seulement
 
   // Formats audio locaux qui ouvrent le popup d'identification. La liste vit
   // dans `js/audio-info.js` ; sans ce module, on retombe sur le MP3.
@@ -659,7 +656,9 @@
     img.className = 'queue-thumb';
     img.src = url;
     img.alt = '';
-    img.loading = 'lazy';
+    // Une pochette ID3 est un object URL déjà en mémoire : `loading="lazy"`
+    // n'économise rien et ne fait que retarder son apparition.
+    if (url.indexOf('blob:') !== 0) img.loading = 'lazy';
     img.addEventListener('error', function () {
       if (img.parentNode) img.parentNode.replaceChild(el('span', 'queue-thumb queue-thumb-empty', '♪'), img);
     });
@@ -674,25 +673,14 @@
       .catch(function () { /* la note ♪ reste */ });
   }
 
-  // Une pochette n'est lue que pour les lignes qui entrent dans la zone
-  // visible (+ 300 px) : le rendu d'une liste de 1 274 entrées reste immédiat.
-  function coverObserverFor() {
-    if (coverObserver || !els.body || typeof window.IntersectionObserver !== 'function') return coverObserver;
-    coverObserver = new window.IntersectionObserver(function (entries) {
-      for (var i = 0; i < entries.length; i++) {
-        if (!entries[i].isIntersecting) continue;
-        coverObserver.unobserve(entries[i].target);
-        loadCover(entries[i].target);
-      }
-    }, { root: els.body, rootMargin: '300px 0px' });
-    return coverObserver;
-  }
-
-  function observeCover(wrap, path, position) {
+  // La pochette se lit dès la construction de la ligne, avec le titre : la
+  // fenêtre est bornée à 120 lignes, donc « toutes les lignes construites » est
+  // déjà « celles qu'on peut voir ». Attendre qu'une ligne soit peinte pour
+  // demander son image (IntersectionObserver) faisait arriver les pochettes au
+  // fil du défilement, alors qu'une lecture ID3 de 256 Ko coûte ~1 ms en local.
+  function startCover(wrap, path) {
     wrap.dataset.coverPath = path;
-    var observer = coverObserverFor();
-    if (observer) { observer.observe(wrap); return; }
-    if (position < COVER_FALLBACK_ROWS) loadCover(wrap);
+    loadCover(wrap);
   }
 
   // Extrait programmé d'une entrée : « début → fin », ou début seul. Une entrée
@@ -921,7 +909,7 @@
       thumbWrap.appendChild(el('span', 'queue-thumb queue-thumb-empty', '♪'));
       // MP3 local : la pochette ID3 remplace la note dès que la ligne est
       // visible (js/playlist-covers.js). Sans pochette, la note reste.
-      if (item.src === 'local' && item.path) observeCover(thumbWrap, item.path, position);
+      if (item.src === 'local' && item.path) startCover(thumbWrap, item.path);
     }
     row.appendChild(thumbWrap);
 
@@ -1021,7 +1009,6 @@
     if (!els.body) return;
     var list = els.body.querySelector('.queue-list');
     if (!list) return;
-    if (coverObserver) coverObserver.disconnect();
     list.textContent = '';
     state.windowStart = Math.max(0, Math.min(start, Math.max(0, state.positions.length - 1)));
     state.rendered = state.windowStart;
@@ -1060,9 +1047,6 @@
   function render() {
     if (!els.body) return;
     els.body.textContent = '';
-    // Les lignes sont reconstruites : les observateurs ne doivent plus viser
-    // les anciennes vignettes (les nouvelles sont ré-observées par buildRow).
-    if (coverObserver) coverObserver.disconnect();
 
     state.signature = signatureOf(state.items);
     state.keys = state.items.map(searchKey);

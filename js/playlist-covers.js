@@ -23,7 +23,7 @@
 
   var FIRST_CHUNK = 256 * 1024;    // la quasi-totalité des APIC tiennent ici
   var MAX_TAG = 4 * 1024 * 1024;   // borne dure : au-delà on renonce (♪)
-  var MAX_PARALLEL = 3;            // lectures simultanées
+  var MAX_PARALLEL = 6;            // lectures simultanées (fenêtre de 120 lignes)
   var MAX_CACHED = 300;            // object URLs conservés (LRU)
 
   var cache = new Map();    // path → url | null (négatif mis en cache)
