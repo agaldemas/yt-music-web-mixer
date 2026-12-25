@@ -2532,6 +2532,17 @@ body.mode-iframe .deck-scratch { display: none; }
   min-height: 0;
 }
 .queue-mix-status:empty { display: none; }
+/* Avis du dossier (playlist reconstruite, écriture de playlist.json non
+ * confirmée...) : une ligne de statut, pas une alerte bloquante. Elle disparaît
+ * seule au bout de 6 s, ou au clic. */
+.queue-notice {
+  margin: 0;
+  padding: 6px 14px 0;
+  color: #fbbf24;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.queue-notice[hidden] { display: none; }
 .queue-totals {
   margin-left: auto;
   margin-right: 10px;

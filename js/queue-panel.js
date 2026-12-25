@@ -50,6 +50,8 @@
     // jamais produire 21 000 nœuds d'un coup : le navigateur y perd la main.
     windowStart: 0,
     rendered: 0,
+    // Minuteur de l'avis affiché dans la popup (dossier) : un seul à la fois.
+    noticeTimer: null,
     matchCount: 0,
     positions: [],
     signature: null,
@@ -1751,6 +1753,16 @@
     };
   }
 
+  // Avis du dossier : ligne de statut dans la popup, jamais une alerte
+  // bloquante — elle exigeait un clic pour « Playlist reconstruite : 269
+  // pistes », alors que le résultat est déjà visible dans la liste.
+  var NOTICE_MS = 6000;
+
+  function hideNotice() {
+    if (state.noticeTimer) { clearTimeout(state.noticeTimer); state.noticeTimer = null; }
+    if (els.notice) { els.notice.hidden = true; els.notice.textContent = ''; }
+  }
+
   function folderNotice(key, params) {
     var messages = {
       'playlist.folderTracksReplaced': 'Playlist reconstruite depuis le dossier : {{count}} pistes, playlist.json mis à jour.',
@@ -1763,7 +1775,14 @@
       ? window.I18n.t(key, params)
       : String(messages[key] || messages['playlist.folderOperationFailed'])
         .replace('{{count}}', String(params && params.count !== undefined ? params.count : ''));
-    if (typeof window.alert === 'function') window.alert(message);
+    if (!els.notice) return;
+    if (state.noticeTimer) clearTimeout(state.noticeTimer);
+    // Vider d'abord : deux avis de même texte se succèdent (deux dossiers
+    // enchaînés), et le second doit réapparaître comme un avis neuf.
+    els.notice.textContent = '';
+    els.notice.textContent = message;
+    els.notice.hidden = false;
+    state.noticeTimer = setTimeout(hideNotice, NOTICE_MS);
   }
 
   function addFolderRows(FL) {
@@ -1902,6 +1921,7 @@
     els.mixToggle = document.getElementById('queue-mix-toggle');
     els.folderLink = document.getElementById('queue-folder-link');
     els.mixStatus = document.getElementById('queue-mix-status');
+    els.notice = document.getElementById('queue-notice');
     els.search = document.getElementById('queue-search-input');
     els.searchClear = document.getElementById('queue-search-clear');
     els.searchCount = document.getElementById('queue-search-count');
@@ -1945,6 +1965,8 @@
     }
 
     if (els.root) {
+      // Avis du dossier : clic pour le faire disparaître avant les 6 s.
+      if (els.notice) els.notice.addEventListener('click', hideNotice);
       els.root.querySelectorAll('[data-close-modal="queue"]').forEach(function (node) {
         node.addEventListener('click', close);
       });

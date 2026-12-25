@@ -47,7 +47,8 @@ const HTML = `
         <button id="queue-next" class="queue-file-btn queue-next-btn"><span aria-hidden="true">&gt;&gt;</span></button>
         <button id="queue-close" class="modal-close" data-close-modal="queue" aria-label="Fermer">✕</button>
       </header>
-      <div class="queue-search" role="search">
+      <p id="queue-notice" class="queue-notice" role="status" aria-live="polite" hidden></p>
+      <div class="queue-search-row">
         <label class="queue-include-visible"><input id="queue-include-visible" type="checkbox" /><span>Morceaux affichés</span></label>
         <input id="queue-search-input" class="queue-search-input" type="search" />
         <button id="queue-search-clear" class="queue-search-clear" type="button" hidden>✕</button>
@@ -567,7 +568,18 @@ async function waitFor(predicate, label) {
     },
   };
   win.FolderLibrary = folderLib;
-  win.alert = (message) => folderState.alerts.push(message);
+  // Les avis passent par une ligne de statut (#queue-notice), plus par une
+  // alerte bloquante : l'historique est alimenté par un observateur du DOM, et
+  // toute alerte déclenchée serait un échec.
+  let blockingAlerts = 0;
+  win.alert = () => { blockingAlerts += 1; };
+  const noticeNode = win.document.getElementById('queue-notice');
+  new win.MutationObserver(() => {
+    const text = noticeNode.textContent;
+    // Un avis = une entrée, même si le texte répète le précédent (deux dossiers
+    // enchaînés) ; la disparition de l'avis laisse le texte vide, ignoré.
+    if (text) folderState.alerts.push(text);
+  }).observe(noticeNode, { childList: true, characterData: true, subtree: true });
   const folderPosts = calls.post.length;
   const clearsBeforeScan = calls.clear || 0;
   win.QueuePanel.open();
@@ -595,6 +607,10 @@ async function waitFor(predicate, label) {
   ok(folderState.scans === 1 && folderState.picks === 1, 'premier appui ouvre le picker puis scanne');
   ok(folderState.metadataReads === 0, 'scan ne lit pas les tags ID3 avant affichage');
   ok(folderState.alerts[0] === 'playlist.folderTracksReplaced', 'remplacement par scan indiqué à l’utilisateur');
+  ok(blockingAlerts === 0 && !noticeNode.hidden && noticeNode.getAttribute('role') === 'status',
+    'l’avis est une ligne de statut dans la popup, jamais une alerte bloquante');
+  noticeNode.click();
+  ok(noticeNode.hidden && noticeNode.textContent === '', 'un clic referme l’avis sans rien bloquer');
 
   const scanPosts = calls.post.length;
   const clearsBeforeSecondScan = calls.clear || 0;
