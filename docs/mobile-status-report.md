@@ -106,7 +106,40 @@ manquantes et leur conséquence réelle :
 - [ ] **M9. Préparation Play Store** — voir `docs/publication-stores-android.md` (AAB signé,
       politique de confidentialité, captures). Non commencé dans le code.
 
-## 6. Ce qu'il ne faut pas refaire
+## 6. D'où viennent les limites du serveur (et ce qu'il en reste)
+
+Historique utile pour M2 : `maxTrackDurationSec` n'a pas été posé comme une règle produit mais
+comme une **protection de la machine locale**, dans la fournée de durcissement `29be1f6`
+(« bound extraction concurrency, queue capacity, disk cache size and entry count »). À l'époque la
+valeur par défaut était **30 min** : refuser une piste de deux heures évitait d'occuper un
+`yt-dlp` + `ffmpeg` pendant des minutes sur un petit portable, avec un cache borné à 2 Gio / 100
+entrées et deux extractions simultanées au maximum. Le commit `d30f1fa` l'a rendue réglable dans
+l'onglet « Serveur » et a relevé le défaut à 4 h ; `85e0b91` l'a mise à `0` = illimité, donc
+**plus aucune limite par défaut** — une valeur explicite reste respectée.
+
+Ce qui subsiste aujourd'hui côté serveur, et pourquoi :
+
+| Réglage | Défaut | Raison |
+|---|---|---|
+| `maxTrackDurationSec` | 0 (illimité) | protection optionnelle d'une machine fragile |
+| `ytdlpBinTimeoutMs` | 600 000 ms (10 min) | une extraction qui ne rend pas la main bloque une place de la file (2 max) |
+| `scratchMaxDurationSec` | 600 s | le scratch charge une tranche, pas la piste entière |
+| `EXTRACT_CONCURRENCY` / `EXTRACT_MAX_PENDING` | 2 / 16 | deux `ffmpeg` en parallèle saturent un petit CPU |
+| `CACHE_MAX_BYTES` / `CACHE_MAX_ENTRIES` | 2 Gio / 100 | le cache est sur le disque de l'utilisateur |
+| `PREFETCH_RPM` / `PREFETCH_MAX_QUEUE` | 5/min / 40 | le préchargement ne doit pas concurrencer la lecture demandée |
+| `META_TIMEOUT_MS` / `DESC_TIMEOUT_MS` | 25 s | une instance Piped lente ne doit pas figer l'UI |
+
+**Conséquence à connaître depuis la levée du plafond de durée** : le plafond effectif n'est plus la
+durée de la piste mais le **délai d'extraction** (10 min). Une très longue piste sur une connexion
+lente échouera donc avec « Délai d'extraction dépassé (600s) » au lieu du message sur la durée. Si
+cela se produit, la bonne réponse est de rendre ce délai proportionnel à la durée annoncée par
+`/api/meta`, pas de réintroduire un plafond de durée.
+
+Côté Android, **aucun de ces réglages n'est lu** : `LocalServer` ne sert ni `POST /api/config` ni
+cette table, et `AudioCache` n'a pas de durée maximale. C'est exactement pourquoi l'onglet
+« Serveur » y est trompeur (M2).
+
+## 7. Ce qu'il ne faut pas refaire
 
 - Ne pas ajouter de lecteur natif (ExoPlayer) pour l'arrière-plan : il contournerait le graphe
   Web Audio et donc l'EQ, le filtre, le crossfade et le pitch du mode DJ.
