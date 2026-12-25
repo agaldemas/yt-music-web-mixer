@@ -2545,6 +2545,9 @@ body.mode-iframe .deck-scratch { display: none; }
   overflow-y: auto;
 }
 .queue-list { display: flex; flex-direction: column; }
+/* Sentinelle de bas de liste : le rendu par tranches ajoute 120 lignes chaque
+ * fois qu'elle entre dans la zone visible. Hauteur nulle utile. */
+.queue-more { height: 1px; flex: 0 0 auto; }
 .queue-row {
   display: grid;
   grid-template-columns: 18px 26px 96px minmax(0, 1fr) 54px 92px 72px 36px 36px 36px;

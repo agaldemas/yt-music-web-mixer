@@ -39,6 +39,7 @@ const TESTS = [
   'test_messages.js',
   'test_queue_playlist.js',
   'test_queue_batching.js',
+  'test_queue_chunk.js',
   'test_queue_routes.js',
   'test_queue_rename.js',
   'test_queue_panel.js',

@@ -937,7 +937,8 @@ async function waitFor(predicate, label) {
   sWin.QueuePanel.setQuery('salif');
   searchInput.value = 'salif';
   await sWin.QueuePanel.refresh();
-  await waitFor(() => sRows().length === 3, 'relecture après suppression');
+  // Le filtre actif ne construit que les correspondances (rendu par tranches).
+  await waitFor(() => sRows().length === 1, 'relecture après suppression');
   ok(visible().length === 1 && searchInput.value === 'salif', 'filtre et saisie conservés après relecture');
 
   searchInput.dispatchEvent(new sWin.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -953,7 +954,7 @@ async function waitFor(predicate, label) {
   ok(sWin.localStorage.getItem('ytwm.queueQuery.v1') === 'beta', 'le filtre en cours est mémorisé');
   sWin.QueuePanel.close();
   sWin.QueuePanel.open();
-  await waitFor(() => sRows().length === 3, 'réouverture');
+  await waitFor(() => sRows().length === 1, 'réouverture');
   ok(searchInput.value === 'beta' && visible().length === 1 && visible()[0].querySelector('.queue-title').textContent === 'Beta',
     'réouverture : le filtre et la liste filtrée reviennent');
   ok(sWin.document.getElementById('queue-search-clear').hidden === false, '✕ reste visible avec le filtre rétabli');
@@ -1292,10 +1293,19 @@ async function waitFor(predicate, label) {
     // Mêmes comportements que sur le desktop, sur la playlist embarquée :
     // suivre le morceau en cours, annoncer l'entrée à venir, forcer un rendu.
     rWin.QueuePanel.open();
-    await waitFor(() => rWin.document.querySelectorAll('.queue-row').length === 1587, 'rendu de la playlist mobile');
+    // Rendu par tranches : la popup ne construit pas 1 587 lignes d'un coup.
+    await waitFor(() => rWin.document.querySelectorAll('.queue-row').length === 120,
+      'rendu de la playlist mobile (première tranche)');
     const mobileScrolled = [];
     rWin.Element.prototype.scrollIntoView = function () { mobileScrolled.push(this.dataset.position); };
     rWin.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'Q0000001585' });
+    // La dernière entrée n'était pas construite : la fenêtre s'ouvre autour
+    // d'elle, sans construire les 1 587 lignes qui la précèdent.
+    ok(rWin.document.querySelectorAll('.queue-row').length <= 130
+      && rWin.document.querySelectorAll('.queue-row[data-position="1586"]').length === 1,
+      'mobile : la fenêtre s’ouvre sur le morceau en cours, sans tout construire');
+    ok(rWin.document.querySelectorAll('.queue-row[data-position="0"]').length === 0,
+      'mobile : les lignes du haut ne sont pas construites pour rien');
     ok(mobileScrolled.length === 1 && mobileScrolled[0] === '1586',
       'mobile : la fenêtre playlist rejoint le morceau en cours');
     ok(rWin.QueuePanel.upcoming() === null, 'mobile : plus rien à venir après la dernière entrée');

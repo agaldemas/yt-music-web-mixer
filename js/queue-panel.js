@@ -45,6 +45,13 @@
     nowPlaying: { A: null, B: null },
     // Position déjà amenée à l'écran : évite de replacer la liste à chaque tick.
     followPosition: -1,
+    // Fenêtre réellement construite dans le DOM [windowStart, rendered) sur les
+    // positions qui passent le filtre. Une playlist de 1 500 entrées ne doit
+    // jamais produire 21 000 nœuds d'un coup : le navigateur y perd la main.
+    windowStart: 0,
+    rendered: 0,
+    matchCount: 0,
+    positions: [],
     signature: null,
     listeners: [],
   };
@@ -57,6 +64,11 @@
 
   // Vignettes des MP3 locaux : un seul observateur pour le défilement.
   var coverObserver = null;
+  // Rendu par tranches. 1 500 entrées = 21 000 nœuds et ~440 ms de thread
+  // principal sur une machine rapide ; sur un poste modeste c'est la page qui
+  // ne répond plus. On construit ROW_CHUNK lignes, et la sentinelle de fin de
+  // liste en ajoute ROW_CHUNK de plus quand elle entre dans la zone visible.
+  var ROW_CHUNK = 120;
   var COVER_FALLBACK_ROWS = 30; // sans IntersectionObserver, premières lignes seulement
 
   // Formats audio locaux qui ouvrent le popup d'identification. La liste vit
@@ -271,13 +283,16 @@
     if (!els.body) return 0;
     var terms = queryTerms();
     var rows = els.body.querySelectorAll('.queue-row');
-    var shown = 0;
+    var seen = 0;
     for (var i = 0; i < rows.length; i++) {
       var key = state.keys[Number(rows[i].dataset.position)] || '';
       var match = !terms.length || matchesKey(key, terms);
       rows[i].hidden = !match;
-      if (match) shown++;
+      if (match) seen++;
     }
+    // Seules les lignes construites sont comptées ici (rendu par tranches) :
+    // le nombre annoncé est celui des entrées qui correspondent réellement.
+    var shown = terms.length ? Math.max(seen, state.matchCount || 0) : seen;
     if (els.searchClear) els.searchClear.hidden = !state.query;
     // Nombre d'entrées trouvées, à droite du champ : « 12 / 1274 » pendant un
     // filtre, total seul sans requête. L'en-tête garde le total + la durée.
@@ -314,7 +329,15 @@
     state.query = next;
     if (els.search && els.search.value !== next) els.search.value = next;
     if (!options || options.persist !== false) storeQuery(next);
-    var shown = applyFilter();
+    // Le filtre change ce qui doit être construit : la liste est re-rendue par
+    // tranches sur les seules correspondances (coût borné, la popup reste
+    // ouverte sur les mêmes entrées).
+    if (changed && state.open && els.body) {
+      render();
+    } else {
+      applyFilter();
+    }
+    var shown = queryTerms().length ? (state.matchCount || 0) : state.items.length;
     // Le filtre définit « la suite » : « >> », bandeaux Playlist et périmètre
     // du mix changent à chaque frappe.
     if (changed) notify();
@@ -322,7 +345,8 @@
   }
 
   function filteredCount() {
-    return queryTerms().length ? applyFilter() : state.items.length;
+    if (!queryTerms().length) return state.items.length;
+    return state.matchCount || visiblePositions().length;
   }
 
   function notify() {
@@ -577,6 +601,15 @@
     state.followPosition = pos;
     if (pos < 0 || !state.open || !els.body) return;
     var row = els.body.querySelector('.queue-row[data-position="' + pos + '"]');
+    if (!row) {
+      // Ligne hors de la fenêtre construite : on ouvre la fenêtre autour d'elle
+      // au lieu de construire toutes les lignes qui la précèdent.
+      var at = state.positions.indexOf(pos);
+      if (at >= 0) {
+        renderAt(Math.max(0, at - 5));
+        row = els.body.querySelector('.queue-row[data-position="' + pos + '"]');
+      }
+    }
     // Une ligne filtrée par la recherche n'est pas amenée à l'écran.
     if (!row || row.hidden || typeof row.scrollIntoView !== 'function') return;
     row.scrollIntoView({ block: 'nearest' });
@@ -603,6 +636,17 @@
         || (state.nowPlaying.B && state.nowPlaying.B.key === key)));
       row.classList.toggle('is-mixing', onDeck);
       if (onDeck && shown < 0) shown = Number(row.dataset.position);
+    }
+    if (shown < 0) {
+      // La piste en cours peut tomber hors des lignes déjà construites (rendu
+      // par tranches) : sa position se déduit de la liste, jamais du DOM.
+      var keys = [state.nowPlaying.A && state.nowPlaying.A.key, state.nowPlaying.B && state.nowPlaying.B.key];
+      for (var k = 0; k < keys.length && shown < 0; k += 1) {
+        if (!keys[k]) continue;
+        for (var j = 0; j < state.items.length; j += 1) {
+          if (itemKey(state.items[j]) === keys[k]) { shown = j; break; }
+        }
+      }
     }
     followPlayingRow(shown);
   }
@@ -935,12 +979,91 @@
     return row;
   }
 
+  // Positions (indices d'entrée) qui passent le filtre courant, calculées sur
+  // `state.keys` — jamais sur le DOM : une liste de 1 500 entrées ne doit pas
+  // être entièrement construite pour savoir ce qui correspond.
+  function visiblePositions() {
+    var terms = queryTerms();
+    var out = [];
+    for (var i = 0; i < state.items.length; i++) {
+      if (!terms.length || matchesKey(state.keys[i] || '', terms)) out.push(i);
+    }
+    return out;
+  }
+
+  // Construit les lignes de `from` à `from + count` (indices dans `positions`)
+  // et met à jour la fenêtre [state.windowStart, state.rendered).
+  function appendRows(list, positions, from, count) {
+    var end = Math.min(positions.length, from + count);
+    for (var i = from; i < end; i++) {
+      list.appendChild(buildRow(state.items[positions[i]], positions[i]));
+    }
+    state.rendered = end;
+    syncMoreSentinel(list, positions, end);
+    return end;
+  }
+
+  // Sentinelle de bas de liste : un simple repère, l'extension est déclenchée
+  // par le défilement (voir extendOnScroll).
+  function syncMoreSentinel(list, positions, end) {
+    var old = els.body.querySelector('.queue-more');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    if (end >= positions.length) return;
+    var sentinel = el('div', 'queue-more');
+    sentinel.setAttribute('aria-hidden', 'true');
+    list.appendChild(sentinel);
+  }
+
+  // Reconstruit la liste à partir de `start` (index dans `positions`) : sert
+  // quand la piste en cours est loin du haut — on ne construit pas 1 500 lignes
+  // pour en afficher une, on ouvre la fenêtre autour d'elle.
+  function renderAt(start) {
+    if (!els.body) return;
+    var list = els.body.querySelector('.queue-list');
+    if (!list) return;
+    if (coverObserver) coverObserver.disconnect();
+    list.textContent = '';
+    state.windowStart = Math.max(0, Math.min(start, Math.max(0, state.positions.length - 1)));
+    state.rendered = state.windowStart;
+    appendRows(list, state.positions, state.windowStart, ROW_CHUNK);
+  }
+
+  // Prépare une tranche précédente avant la première ligne construite, en
+  // conservant la position de lecture (sinon le contenu sauterait sous le doigt).
+  function prependRows() {
+    var body = els.body;
+    var list = body && body.querySelector('.queue-list');
+    if (!list || state.windowStart <= 0) return false;
+    var from = Math.max(0, state.windowStart - ROW_CHUNK);
+    var first = list.firstChild;
+    var before = body.scrollHeight;
+    for (var i = from; i < state.windowStart; i += 1) {
+      list.insertBefore(buildRow(state.items[state.positions[i]], state.positions[i]), first);
+    }
+    state.windowStart = from;
+    body.scrollTop += body.scrollHeight - before;
+    return true;
+  }
+
+  // Défilement : une tranche de plus en bas, une tranche de moins en haut.
+  function extendOnScroll() {
+    var body = els.body;
+    if (!state.open || !body || !state.positions.length) return;
+    if (body.scrollTop < 400) prependRows();
+    if (body.scrollHeight - body.scrollTop - body.clientHeight > 400) return;
+    if (state.rendered >= state.positions.length) return;
+    var list = body.querySelector('.queue-list');
+    if (!list) return;
+    appendRows(list, state.positions, state.rendered, ROW_CHUNK);
+  }
+
   function render() {
     if (!els.body) return;
     els.body.textContent = '';
-    // Les lignes sont reconstruites : l'observateur ne doit plus viser les
-    // anciennes vignettes (les nouvelles sont ré-observées par buildRow).
+    // Les lignes sont reconstruites : les observateurs ne doivent plus viser
+    // les anciennes vignettes (les nouvelles sont ré-observées par buildRow).
     if (coverObserver) coverObserver.disconnect();
+
     state.signature = signatureOf(state.items);
     state.keys = state.items.map(searchKey);
     // Liste neuve : la piste en cours doit être ramenée à l'écran une fois.
@@ -952,13 +1075,15 @@
       : '';
 
     // Aucune entrée : rien à afficher, pas de texte d'erreur ni d'état vide.
-    if (!state.items.length) { applyFilter(); renderMixUi(); return; }
+    if (!state.items.length) { state.positions = []; state.matchCount = 0; state.rendered = 0; applyFilter(); renderMixUi(); return; }
 
+    state.positions = visiblePositions();
+    state.matchCount = state.positions.length;
+    state.rendered = 0;
+    state.windowStart = 0;
     var list = el('div', 'queue-list');
-    for (var i = 0; i < state.items.length; i++) {
-      list.appendChild(buildRow(state.items[i], i));
-    }
     els.body.appendChild(list);
+    appendRows(list, state.positions, 0, ROW_CHUNK);
     applyFilter();
     renderMixUi();
   }
@@ -1840,6 +1965,8 @@
         node.addEventListener('click', close);
       });
       if (els.body) {
+        // Rendu par tranches : la fin de la liste en réclame une autre.
+        els.body.addEventListener('scroll', extendOnScroll, { passive: true });
         els.body.addEventListener('click', onBodyClick);
         // Case d'inclusion : événement `change` (coche/décoche), pas `click`.
         els.body.addEventListener('change', onBodyChange);

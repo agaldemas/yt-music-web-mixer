@@ -104,6 +104,7 @@ Un seul fichier : `node tests/test_playlist_mix.js`.
 | Fichier | Ce qu'il vérifie |
 |---|---|
 | `test_queue_playlist.js` | Ordre persistant, mutations, survie au redémarrage |
+| `test_queue_chunk.js` | Playlist de 1 500 entrées : rendu par tranches de 120 lignes, sentinelle de bas de liste, filtre qui ne construit que les correspondances |
 | `test_queue_batching.js` | Écritures groupées : une seule écriture atomique par rafale |
 | `test_queue_routes.js` | Routes HTTP de la file, noms de fichiers pointés préservés |
 | `test_queue_rename.js` | Renommage d'une entrée : position conservée, chemin assaini |
