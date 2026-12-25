@@ -1,0 +1,7 @@
+# Scripts Windows : stockes en LF dans le depot, ecrits en CRLF au checkout.
+# Sans cette regle, chaque copie depuis un poste Windows apparait comme une
+# reecriture complete du fichier (490 lignes modifiees pour 18 changements).
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+*.ps1   text eol=crlf
+*.sh    text eol=lf

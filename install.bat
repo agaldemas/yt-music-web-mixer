@@ -207,6 +207,7 @@ if not errorlevel 1 (
 )
 
 :skip_node
+call :refresh_persistent_path
 echo.
 
 REM ============================================================================
@@ -258,10 +259,11 @@ REM Ajoute %USERPROFILE%\bin au PATH de la session courante
 set "PATH=%USERPROFILE%\bin;%PATH%"
 
 :after_ytdlp_install
+call :refresh_persistent_path
 where yt-dlp >nul 2>&1
 if errorlevel 1 (
   call :error "yt-dlp introuvable apres installation"
-  call :info "Verifiez que %USERPROFILE%\bin est dans votre PATH systeme."
+  call :info "Verifiez le PATH utilisateur et l'installation, puis ouvrez un nouveau terminal si besoin."
   goto :end_fail
 )
 for /f "delims=" %%v in ('yt-dlp --version 2^>nul') do call :ok "yt-dlp : %%v"
@@ -286,6 +288,7 @@ if "%HAS_WINGET%"=="1" (
   winget install -e --id Gyan.FFmpeg --accept-package-agreements --accept-source-agreements >> "%LOG_FILE%" 2>&1
   if not errorlevel 1 (
     call :ok "ffmpeg installe via winget"
+    call :refresh_persistent_path
     goto :skip_ffmpeg
   ) else (
     call :warn "winget a echoue, fallback PowerShell..."
@@ -410,6 +413,19 @@ exit /b 0
 REM ============================================================================
 REM Fonctions d'affichage
 REM ============================================================================
+:refresh_persistent_path
+REM WinGet/MSI mettent a jour les PATH persistants (utilisateur ou machine), pas
+REM celui de ce processus. Recharge les deux niveaux pour verifier les commandes.
+setlocal DisableDelayedExpansion
+set "PERSISTENT_PATH="
+for /f "usebackq delims=" %%P in (`powershell -NoProfile -Command "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')"`) do set "PERSISTENT_PATH=%%P"
+if defined PERSISTENT_PATH (
+  endlocal & set "PATH=%PATH%;%PERSISTENT_PATH%"
+) else (
+  endlocal
+)
+goto :eof
+
 :log
 echo [%DATE% %TIME%] %~1 >> "%LOG_FILE%"
 goto :eof

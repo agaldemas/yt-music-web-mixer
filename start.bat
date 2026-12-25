@@ -9,6 +9,12 @@ REM Piped publiques. App + API sont same-origin -> le Web Audio DSP fonctionne.
 
 setlocal
 
+REM Rafraichit le PATH persistant : cette session PowerShell peut etre plus ancienne
+REM que l'installation de Node.js ou de yt-dlp.
+set "PERSISTENT_PATH="
+for /f "usebackq delims=" %%P in (`powershell -NoProfile -Command "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')"`) do set "PERSISTENT_PATH=%%P"
+if defined PERSISTENT_PATH set "PATH=%PATH%;%PERSISTENT_PATH%"
+
 set PORT=5400
 set URL=http://127.0.0.1:%PORT%
 REM Ecoute sur toutes les interfaces : app joignable depuis un appareil du
@@ -17,7 +23,7 @@ if not defined HOST set "HOST=0.0.0.0"
 
 REM 1) Dependances : installe express si node_modules est absent.
 if not exist node_modules (
-  echo Installation des dependances (npm install)...
+  echo Installation des dependances - npm install...
   call npm install
   if errorlevel 1 (
     echo npm a echoue. Installez Node.js 22.12+ ou 24 LTS : https://nodejs.org/
