@@ -64,6 +64,7 @@ function setup(order) {
     sourceKind: { A: 'youtube', B: 'youtube' },
     videoIds: { A: '', B: '' },
     localFiles: { A: null, B: null },
+    localQueuePaths: { A: '', B: '' },
     stopAt: { A: null, B: null },
   };
 
@@ -561,6 +562,62 @@ function ytEntry(id, extra) {
     t.Mix.tick();
     ok(t.Mix.isRunning() && t.Mix.status().index === 0,
       'le tick reconnaît la piste SAF chargée et garde le mix armé');
+    t.Mix.stop();
+    setup.folder = false;
+    setup.folderUrl = false;
+  }
+
+  // --- Mobile : morceau lancé à la main (URL du dossier) puis « Lancer le mix »
+  {
+    const order = [0, 1, 2].map((index) => {
+      const name = 'Piste-' + index + '.mp3';
+      return { id: name, src: 'local', path: name, title: name, duration: 0, cueAt: 0, cueEndAt: 0 };
+    });
+    setup.folder = true;
+    setup.folderUrl = true;
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    // ▶ de la 2e ligne, tel que `loadQueuedLocalFile` le fait sur mobile : le
+    // résolveur rend une URL de flux, donc `localFiles` porte la CHAÎNE de
+    // l'URL (pas un `File`), et le chemin relatif ne vit que dans le lecteur.
+    t.win.state.sourceKind.A = 'local';
+    t.win.state.videoIds.A = '';
+    t.win.state.localFiles.A = '/api/mobile-folder/file?path=Piste-1.mp3';
+    t.win.state.localQueuePaths.A = 'Piste-1.mp3';
+    t.players.A.lastLocalPath = 'Piste-1.mp3';
+    t.players.A.status = 1;
+    t.players.A.cur = 30;
+    t.players.A.dur = 120;
+
+    const st = await t.Mix.start();
+    ok(st && st.running === true && st.index === 1 && st.deck === 'A',
+      'mobile : le morceau lancé à la main devient la tête (index 1), le mix ne repart pas du haut');
+    ok(t.players.A.cur === 30 && t.players.A.status === 1,
+      'mobile : le morceau en cours n’est ni rechargé ni rembobiné');
+    ok(t.calls.localUrl.every((c) => c.deck !== 'A'),
+      'mobile : aucun rechargement sur la voie qui joue');
+    ok(t.calls.localUrl.some((c) => c.deck === 'B' && /Piste-2\.mp3/.test(c.url)),
+      'mobile : le morceau suivant de la liste est préparé sur l’autre voie');
+
+    // Le relevé suivant reconnaît la tête : sans le chemin relatif, la voie ne
+    // « portait » plus l'entrée et le mix s'arrêtait au premier tick.
+    t.Mix.tick();
+    ok(t.Mix.isRunning() === true && t.Mix.status().index === 1,
+      'mobile : le mix tient sa tête au tick suivant');
+
+    // ▶ d'une autre ligne du dossier pendant le mix : `playQueueItem` prête la
+    // voie libre puis appelle `adopt()`. La nouvelle tête reste suivie.
+    t.win.state.sourceKind.B = 'local';
+    t.win.state.localFiles.B = '/api/mobile-folder/file?path=Piste-2.mp3';
+    t.win.state.localQueuePaths.B = 'Piste-2.mp3';
+    t.players.B.lastLocalPath = 'Piste-2.mp3';
+    t.players.B.status = 1;
+    t.players.B.cur = 1;
+    t.players.B.dur = 120;
+    t.Mix.adopt(order[2], 'B');
+    t.Mix.tick();
+    ok(t.Mix.isRunning() === true && t.Mix.status().index === 2 && t.Mix.status().deck === 'B',
+      'mobile : un autre morceau du dossier chargé à la main devient la tête sans arrêter le mix');
     t.Mix.stop();
     setup.folder = false;
     setup.folderUrl = false;

@@ -474,13 +474,30 @@
   // La voie porte-t-elle bien cette entrée ? Même identification que
   // `QueuePanel.setNowPlaying` : chemin relatif pour un MP3, identifiant pour
   // une référence distante.
+  //
+  // Le chemin relatif exact est la SEULE identité fiable d'un fichier local.
+  // Une piste servie par URL — playlist d'un dossier, clé USB, route mobile
+  // `/api/mobile-folder/file` — ne laisse ni objet `File` ni `localQueuePaths`
+  // au chargement manuel : `loadQueuedLocalFile` reçoit la chaîne de l'URL,
+  // `localFiles[deck]` la conserve, et seule `player.lastLocalPath` garde le
+  // chemin. Comparée au seul nom, cette voie ne correspondait à aucune ligne :
+  // « Lancer le mix » ne trouvait pas de tête et repartait du haut de la liste.
   function deckHas(deck, entry) {
     var s = window.state;
     if (!s || !entry) return false;
     if (entry.src === 'local') {
+      var rel = String(entry.path || '');
+      if (!rel) return false;
+      var queued = String((s.localQueuePaths && s.localQueuePaths[deck]) || '');
+      if (queued && queued === rel) return true;
+      var holder = player(deck);
+      var last = holder && holder.lastLocalPath ? String(holder.lastLocalPath) : '';
+      if (last && last === rel) return true;
       var file = s.localFiles ? s.localFiles[deck] : null;
-      var name = String(entry.path || '').split('/').pop();
-      return !!file && !!name && String(file.name || '') === name;
+      var name = rel.split('/').pop();
+      // Fichier choisi au sélecteur : `localFiles` porte son nom. Une piste
+      // servie par URL y laisse une chaîne, qui n'a pas de `.name`.
+      return !!name && String((file && file.name) || '') === name;
     }
     if (entry.src === 'yt') return String(s.videoIds ? s.videoIds[deck] : '') === String(entry.id);
     if (entry.src === 'sc') {
