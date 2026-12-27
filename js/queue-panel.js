@@ -1639,22 +1639,31 @@
   // Vider la liste affichée. Une playlist locale n'est vidée qu'en mémoire ;
   // la playlist serveur garde son comportement existant.
   function clearAll() {
+    // Vider la playlist n'est pas une commande de transport : le morceau en
+    // cours continue, comme pour toute autre modification de la liste. Seuls
+    // ▶ sur une ligne et « >> » changent ce qui est joué.
+    stopMixKeepingPlayback();
     if (state.ephemeral) {
-      var localMix = window.PlaylistMix;
-      if (localMix && typeof localMix.isRunning === 'function' && localMix.isRunning()
-        && typeof localMix.stop === 'function') localMix.stop();
       setLocalItems([]);
       return Promise.resolve(true);
     }
     if (!available()) return Promise.resolve(false);
-    var M = window.PlaylistMix;
-    if (M && typeof M.isRunning === 'function' && M.isRunning() && typeof M.stop === 'function') M.stop();
     return api().fetch('/api/queue', { method: 'DELETE' })
       .then(function (res) { return res.ok; })
       .then(function (ok) {
         return refresh().then(function () { return ok; });
       })
       .catch(function () { return false; });
+  }
+
+  // Le mix automatique suit la playlist : la liste vidée le désarme. Sans
+  // `keepPlaying`, PlaylistMix.stop() mettrait les deux voies en pause et
+  // couperait net le morceau que l'utilisateur écoute.
+  function stopMixKeepingPlayback() {
+    var M = window.PlaylistMix;
+    if (M && typeof M.isRunning === 'function' && M.isRunning() && typeof M.stop === 'function') {
+      M.stop({ keepPlaying: true });
+    }
   }
 
   function normalizeImportRow(row) {

@@ -59,6 +59,9 @@
     // mais son horloge est gelée — aucun fondu ne doit partir pendant que
     // l'utilisateur a demandé le silence.
     paused: false,
+    // Échéance de la courbe de fondu en cours (ms epoch), pour savoir combien
+    // de temps il reste avant que la voie sortante soit réellement silencieuse.
+    fadeEndsAt: 0,
     timer: null,
     gen: 0,
     hint: '',
@@ -325,14 +328,16 @@
       skipped: state.skipped,
       fadeSec: state.fadeSec,
       title: titleOf(state.order[state.idx]),
-      next: titleOf(state.order[state.idx + 1]),
+      // La liste tourne : après la dernière entrée, la suivante est la première.
+      next: titleOf(state.order[nextIndex(state.idx)]),
       // Filtre de recherche qui a défini le périmètre du mix ('' = playlist
       // entière) : la popup l'affiche pour que « 3/49 » ne surprenne personne.
       query: state.filterQuery || '',
       // Positions dans la playlist complète (les entrées décochées ne sont pas
-      // dans `order`, donc `index` et `position` diffèrent).
+      // dans `order`, donc `index` et `position` diffèrent). La liste tournant,
+      // la ligne « à suivre » de la dernière entrée est la première.
       position: Number.isInteger(state.positions[state.idx]) ? state.positions[state.idx] : state.idx,
-      nextPosition: Number.isInteger(state.positions[state.idx + 1]) ? state.positions[state.idx + 1] : null,
+      nextPosition: Number.isInteger(state.positions[nextIndex(state.idx)]) ? state.positions[nextIndex(state.idx)] : null,
       // MP3 locaux sans source utilisable : la ligne d'état le dit.
       folderMissing: !!(localCount && !(FL && typeof FL.hasFolder === 'function' && FL.hasFolder())
         && !(window.MusicLibrary && typeof window.MusicLibrary.available === 'function' && window.MusicLibrary.available())),
@@ -555,15 +560,19 @@
     });
   }
 
+  // Entrée qui suit `index` dans le mix. La playlist TOURNE : après la dernière
+  // entrée on revient à la première, indéfiniment — une liste d'un seul morceau
+  // se rejoue donc en boucle, A → B → A.
+  function nextIndex(index) {
+    var total = state.order.length;
+    if (!total) return -1;
+    return index + 1 < total ? index + 1 : 0;
+  }
+
   function advance(force) {
     var to = OTHER[state.deck];
-    var nextIdx = state.idx + 1;
-    if (nextIdx >= state.order.length) {
-      // Dernière entrée de la liste : on s'arrête seulement quand elle est
-      // réellement finie (fin naturelle, seek au-delà du cue, ou fin du fichier).
-      if (force) stop();
-      return;
-    }
+    var nextIdx = nextIndex(state.idx);
+    if (nextIdx < 0) { stop(); return; }
     if (!state.ready[to] || !player(to)) { retryNext(nextIdx, to, force); return; }
     transition(switchDuration(force));
   }
@@ -583,14 +592,15 @@
   function transition(dur) {
     var from = state.deck;
     var to = OTHER[from];
-    var nextIdx = state.idx + 1;
-    if (nextIdx >= state.order.length) { stop(); return; }
+    var nextIdx = nextIndex(state.idx);
+    if (nextIdx < 0) { stop(); return; }
     if (!state.ready[to] || !player(to)) { retryNext(nextIdx, to, dur === 0); return; }
 
     state.fading = true;
     // Bascule en vol : une pause peut tomber entre le démarrage de la voie
     // entrante et la fin du fondu. `pause()` la termine d'un coup (voir plus bas).
     state.pendingSwitch = { from: from, to: to, nextIdx: nextIdx };
+    state.fadeEndsAt = Date.now() + Math.max(0, Number(dur) || 0) * 1000;
     var target = to === 'B' ? 100 : 0;
 
     // La voie entrante démarre à gain nul : aucun son ne fuit avant la courbe.
@@ -629,7 +639,8 @@
     if (mixer().applyVolumes) mixer().applyVolumes();
     notify();
     // Précharge la piste d'après sur la voie libérée, sans bloquer le tick.
-    loadEntry(state.idx + 1, from).then(notify);
+    // Après la dernière entrée, c'est la première de la liste (boucle).
+    loadEntry(nextIndex(state.idx), from).then(notify);
   }
 
   function tick() {
@@ -652,7 +663,7 @@
     // Le préchargement de la voie libre a été écrasé par un chargement manuel :
     // on l'oublie, l'enchaînement rechargera la bonne entrée au moment du fondu.
     var spare = OTHER[deck];
-    if (state.ready[spare] && state.expected[spare] && !deckHas(spare, state.order[state.idx + 1])) {
+    if (state.ready[spare] && state.expected[spare] && !deckHas(spare, state.order[nextIndex(state.idx)])) {
       state.ready[spare] = false;
       state.expected[spare] = null;
     }
@@ -661,34 +672,25 @@
     var end = audibleEnd(entry, deck);
     var t = Number(p.getCurrentTime()) || 0;
     var ps = typeof p.getPlayerState === 'function' ? p.getPlayerState() : 1;
-    var isLast = state.idx + 1 >= state.order.length;
     // Un fondu ne dure jamais plus que l'extrait audible lui-même.
     var fade = Math.min(state.fadeSec, Math.max(0.5, end - startOf(deck)));
 
     // Durée réelle ou fin de piste signalée par le lecteur — y compris quand
     // l'onglet a été throttlé et que le seuil de fondu a été sauté, ou après un
-    // seek au-delà du cue.
-    if (fin > 0 && t >= fin) {
-      if (isLast) stop(); else advance(true);
-      return;
-    }
-    if (ps === 0) {
-      if (isLast) stop(); else advance(true);
-      return;
-    }
+    // seek au-delà du cue. La liste tourne : la dernière entrée enchaîne elle
+    // aussi sur la première, jamais sur un arrêt du mix.
+    if (fin > 0 && t >= fin) { advance(true); return; }
+    if (ps === 0) { advance(true); return; }
     // Plus de son : la fin mesurée est atteinte alors que le fichier continue
     // (silence de fin). On enchaîne tout de suite, sans fondu dans le vide.
-    if (end > 0 && end < fin && t >= end) {
-      if (isLast) stop(); else advance(true);
-      return;
-    }
+    if (end > 0 && end < fin && t >= end) { advance(true); return; }
     // Filet pour une piste non mesurée : le niveau live est muet alors que la
     // voie joue encore.
-    if (!isLast && trackSilenceLevel(deck, ps === 1)) { advance(true); return; }
+    if (trackSilenceLevel(deck, ps === 1)) { advance(true); return; }
 
-    // Seuil de fondu sur la fin AUDIBLE, jamais sur la fin du fichier — et
-    // jamais sur la dernière entrée de la liste, qui finit simplement.
-    if (!isLast && end > 0) {
+    // Seuil de fondu sur la fin AUDIBLE, jamais sur la fin du fichier — la
+    // dernière entrée de la liste fond vers la première.
+    if (end > 0) {
       var threshold = Math.max(startOf(deck) + 0.5, end - fade);
       if (t >= threshold) { advance(false); return; }
       // Rendez-vous : la bascule part à l'échéance au lieu d'attendre le tick
@@ -781,6 +783,52 @@
   }
 
   function start() {
+    if (state.running) return Promise.resolve(status());
+    // Un morceau de la playlist est déjà en train de jouer : il devient la tête
+    // du mix et CONTINUE de jouer — il n'est ni rechargé ni coupé. La piste
+    // suivante est préparée sur l'autre voie (`resumeFrom` fait exactement ça
+    // pour une ligne cliquée).
+    var head = playingEntry();
+    if (head) {
+      return Promise.resolve(resumeFrom(head.entry, head.deck)).then(function (st) {
+        return st || startFromTop();
+      });
+    }
+    return startFromTop();
+  }
+
+  // Entrée de la playlist qu'une voie joue en ce moment. Les deux voies peuvent
+  // jouer pendant un fondu : le crossfader tranche, c'est la voie audible qui
+  // est « le morceau en cours ». `null` quand aucune voie ne joue une entrée de
+  // la liste (rien, ou un morceau venu de la recherche).
+  function playingEntry() {
+    var rows = window.QueuePanel && typeof window.QueuePanel.items === 'function'
+      ? window.QueuePanel.items()
+      : [];
+    if (!rows.length) return null;
+    var decks = ['A', 'B'];
+    var slider = window.document && window.document.getElementById
+      ? window.document.getElementById('crossfade')
+      : null;
+    var value = slider ? Number(slider.value) : NaN;
+    if (Number.isFinite(value) && value >= 50) decks = ['B', 'A'];
+    for (var d = 0; d < decks.length; d += 1) {
+      var deck = decks[d];
+      var p = player(deck);
+      if (!p || typeof p.getPlayerState !== 'function') continue;
+      var ps = Number(p.getPlayerState());
+      // 1 = PLAYING uniquement : un élément en pause peut signaler BUFFERING
+      // sur un simple `stalled` (préchargement), et cette voie-là n'est pas
+      // « le morceau en cours ».
+      if (ps !== 1) continue;
+      for (var i = 0; i < rows.length; i += 1) {
+        if (rows[i] && deckHas(deck, rows[i])) return { entry: rows[i], deck: deck };
+      }
+    }
+    return null;
+  }
+
+  function startFromTop() {
     if (state.running) return Promise.resolve(status());
     var QP = window.QueuePanel;
     var all = QP && typeof QP.items === 'function' ? QP.items() : [];
@@ -887,8 +935,9 @@
         notify();
         // Preload de la suivante pendant que la première joue. On attend sa
         // disponibilité : sans ça un fondu déclenché tout de suite trouverait
-        // une voie vide et arrêterait le mix.
-        return loadEntry(state.idx + 1, 'B').then(function () {
+        // une voie vide et arrêterait le mix. Liste d'un seul morceau : c'est
+        // lui-même qui est préchargé sur l'autre voie (boucle).
+        return loadEntry(nextIndex(state.idx), 'B').then(function () {
           if (!state.running || state.gen !== startGeneration) return null;
           notify();
           return status();
@@ -897,8 +946,16 @@
     });
   }
 
-  function stop() {
+  // `opts.keepPlaying` : désarmer le mix sans couper la lecture en cours — c'est
+  // ce qu'attend une modification de la playlist (vider, importer, retirer une
+  // ligne). La voie qui joue continue jusqu'à sa fin naturelle ; une bascule en
+  // vol est menée à son terme, la voie sortante n'étant coupée qu'une fois la
+  // courbe de fondu déjà programmée arrivée à zéro (sinon deux morceaux
+  // resteraient audibles).
+  function stop(opts) {
     if (!state.running) return status();
+    var keepPlaying = !!(opts && opts.keepPlaying);
+    var inFlight = keepPlaying ? state.pendingSwitch : null;
     state.running = false;
     state.fading = false;
     state.pendingSwitch = null;
@@ -907,17 +964,36 @@
     state.gen += 1;
     clearPending();
     if (state.timer) { window.clearInterval(state.timer); state.timer = null; }
-    // Les deux voies engagées dans le mix sont arrêtées, y compris la voie
-    // entrante d'un fondu en cours (elle joue déjà, gain presque nul).
-    ['A', 'B'].forEach(function (deck) {
-      if (!state.expected[deck] && !state.ready[deck]) return;
-      var p = player(deck);
-      if (p && typeof p.pauseVideo === 'function') p.pauseVideo();
-    });
+    if (inFlight) {
+      releaseAfterFade(inFlight);
+    } else if (!keepPlaying) {
+      // Les deux voies engagées dans le mix sont arrêtées, y compris la voie
+      // entrante d'un fondu en cours (elle joue déjà, gain presque nul).
+      ['A', 'B'].forEach(function (deck) {
+        if (!state.expected[deck] && !state.ready[deck]) return;
+        var p = player(deck);
+        if (p && typeof p.pauseVideo === 'function') p.pauseVideo();
+      });
+    }
+    state.fadeEndsAt = 0;
     state.expected = { A: null, B: null };
     state.ready = { A: false, B: false };
     notify();
     return status();
+  }
+
+  // Fin de la courbe de fondu écrite dans le graphe : la voie sortante est mise
+  // en pause, la voie entrante reste audible et devient la lecture courante
+  // (hors mix). Le minuteur ne dépend pas de la génération du mix, qui vient
+  // d'être invalidée.
+  function releaseAfterFade(sw) {
+    var remaining = Number.isFinite(state.fadeEndsAt) && state.fadeEndsAt > 0
+      ? state.fadeEndsAt - Date.now()
+      : 0;
+    window.setTimeout(function () {
+      var p = player(sw.from);
+      if (p && typeof p.pauseVideo === 'function') p.pauseVideo();
+    }, Math.max(0, remaining) + 60);
   }
 
   // Prise de main SANS désarmer le mix (§28.14). La voie libre est renvoyée :
@@ -1044,6 +1120,7 @@
 
     state.order = rows;
     state.positions = positions;
+    state.paused = false;
     state.filterQuery = QP && typeof QP.query === 'function' ? String(QP.query() || '') : '';
     state.idx = resumeIndex;
     state.deck = deck;
@@ -1071,12 +1148,11 @@
     state.timer = window.setInterval(tick, timing.tickMs);
     notify();
 
-    var nextIndex = resumeIndex + 1;
-    if (nextIndex < state.order.length) {
-      loadEntry(nextIndex, OTHER[deck]).then(function () {
-        if (generation === state.gen && state.running) notify();
-      });
-    }
+    // Préchargement de la suite sur l'autre voie — après la dernière entrée du
+    // périmètre, c'est la première (la liste tourne).
+    loadEntry(nextIndex(resumeIndex), OTHER[deck]).then(function () {
+      if (generation === state.gen && state.running) notify();
+    });
     return Promise.resolve(status());
   }
 

@@ -214,11 +214,44 @@ function ytEntry(id, extra) {
     ok(t.calls.ramp.length === ramps + 1, 'fondu suivant déclenché');
     ok(t.Mix.status().deck === 'A', 'alternance B → A');
 
-    // --- Fin de playlist --------------------------------------------------
+    // --- Fin de playlist : retour au début, le mix continue -----------------
+    const rampsLoop = t.calls.ramp.length;
     t.players.A.cur = 200; // fin réelle de la dernière entrée
     t.Mix.tick();
     await sleep(40);
-    ok(t.Mix.isRunning() === false, 'dernière piste : arrêt sans fondu vers le vide');
+    const looped = t.Mix.status();
+    ok(t.Mix.isRunning() === true && looped.index === 0 && looped.deck === 'B',
+      'dernière piste : le mix repart au début de la playlist (index 0, voie B)');
+    ok(t.calls.ramp.length === rampsLoop + 1, 'la boucle passe par un fondu, pas par un arrêt');
+    ok(t.calls.cue.some((c) => c.deck === 'B' && c.id === 'AAAAAAAAAAA'),
+      'la première entrée était préchargée pour la boucle');
+  }
+
+  // --- Une seule entrée : la playlist tourne sur elle-même, sans fin ------
+  {
+    const t = setup([ytEntry('SOLOAAAAAAA')]);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t.Mix.setFadeSec(1);
+    const st = await t.Mix.start();
+    ok(st && st.running === true && st.total === 1, 'une entrée : le mix démarre quand même');
+    ok(t.calls.cue.some((c) => c.deck === 'B' && c.id === 'SOLOAAAAAAA'),
+      'une entrée : elle-même est préchargée sur l’autre voie');
+    ok(st.next === 'Piste SOLOAAAAAAA', 'une entrée : le statut annonce la même piste ensuite');
+
+    t.players.A.cur = 199.5;
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.calls.ramp.length === 1 && t.calls.ramp[0].to === 1, 'une entrée : fondu vers l’autre voie');
+    ok(t.Mix.isRunning() === true && t.Mix.status().deck === 'B' && t.Mix.status().index === 0,
+      'une entrée : la piste repart sur la voie libre, le mix continue');
+    ok(t.calls.cue.filter((c) => c.deck === 'A').length >= 2, 'une entrée : la voie libérée est réarmée');
+
+    t.players.B.cur = 199.5;
+    t.Mix.tick();
+    await sleep(40);
+    ok(t.calls.ramp.length === 2 && t.Mix.status().deck === 'A' && t.Mix.isRunning() === true,
+      'une entrée : la boucle ne s’arrête jamais (2e tour)');
+    t.Mix.stop();
   }
 
   // --- Le mix démarre sur le morceau déjà en lecture ----------------------
@@ -235,25 +268,28 @@ function ytEntry(id, extra) {
     t.players.A.status = 1;
     t.players.A.cur = 42;
 
+    const cuesBefore = t.calls.cue.length;
     const st = await t.Mix.start();
     ok(st && st.running === true, 'mix armé');
     ok(st.index === 2 && st.deck === 'A', 'le mix démarre sur l’entrée en cours (index 2)');
-    ok(t.calls.cue.some((c) => c.deck === 'A' && c.id === 'FFFFFFFFFFF'),
-      'la tête est chargée par le mix comme au premier rang');
-    ok(t.calls.cue.some((c) => c.deck === 'B' && c.id === 'GGGGGGGGGGG'),
-      'l’entrée suivante est préchargée sur B');
+    ok(t.calls.cue.length === cuesBefore + 1
+      && t.calls.cue.some((c) => c.deck === 'B' && c.id === 'GGGGGGGGGGG'),
+      'la tête en lecture n’est pas rechargée, l’entrée suivante est préchargée sur B');
+    ok(t.players.A.cur === 42, 'la position du morceau en cours est conservée');
     t.Mix.stop();
 
-    // Voie B en lecture : même règle, le mix charge cette entrée.
+    // Voie B en lecture : le morceau y reste — même tête, même voie.
     const t2 = setup(order);
     t2.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
     t2.Mix.setFadeSec(1);
     await t2.win.YTMixerApp.cueTrack('B', { id: 'EEEEEEEEEEE' }, 0);
     t2.players.B.status = 1;
     const st2 = await t2.Mix.start();
-    ok(st2.index === 1, 'une lecture sur B devient aussi la tête (index 1)');
-    ok(t2.calls.cue.some((c) => c.deck === 'A' && c.id === 'EEEEEEEEEEE'),
-      'la tête est chargée sur A, comme toujours');
+    ok(st2.index === 1 && st2.deck === 'B', 'une lecture sur B devient la tête (index 1), sur sa voie');
+    ok(!t2.calls.cue.some((c) => c.deck === 'A' && c.id === 'EEEEEEEEEEE'),
+      'la tête n’est pas rechargée sur A : le morceau en cours continue');
+    ok(t2.calls.cue.some((c) => c.deck === 'A' && c.id === 'FFFFFFFFFFF'),
+      'l’entrée suivante est préparée sur A');
     t2.Mix.stop();
 
     // Morceau chargé mais en pause : ce n'est pas une écoute en cours.
@@ -331,6 +367,55 @@ function ytEntry(id, extra) {
     ok(t.Mix.isRunning() === false, 'un morceau hors playlist arrête le mix');
   }
 
+  // --- « Lancer le mix » reprend sur le morceau déjà en lecture ----------
+  {
+    const order = [ytEntry('AAAAAAAAAAA'), ytEntry('BBBBBBBBBBB'), ytEntry('CCCCCCCCCCC')];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    // L'utilisateur a lancé la 2e ligne de la playlist : elle joue sur A.
+    t.win.state.videoIds.A = 'BBBBBBBBBBB';
+    t.players.A.status = 1;
+    t.players.A.cur = 42;
+    t.players.A.dur = 200;
+    const st = await t.Mix.start();
+    ok(st && st.running === true && st.index === 1 && st.deck === 'A',
+      'start() met le morceau en lecture en tête du mix');
+    ok(t.players.A.cur === 42 && t.players.A.status === 1,
+      'le morceau en cours n’est ni rechargé ni rembobiné');
+    ok(t.calls.cue.filter((c) => c.deck === 'A').length === 0,
+      'aucun chargement sur la voie qui joue');
+    ok(t.calls.cue.some((c) => c.deck === 'B' && c.id === 'CCCCCCCCCCC'),
+      'la piste suivante est préparée sur l’autre voie');
+    ok(t.calls.crossfade[0] === 0, 'crossfader ramené côté de la voie qui joue');
+    t.Mix.stop();
+  }
+
+  // --- Reprise sur la voie B et morceau hors playlist --------------------
+  {
+    const order = [ytEntry('DDDDDDDDDDD'), ytEntry('EEEEEEEEEEE')];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t.win.state.videoIds.B = 'EEEEEEEEEEE';
+    t.players.B.status = 1;
+    t.players.B.cur = 12;
+    const st = await t.Mix.start();
+    ok(st && st.index === 1 && st.deck === 'B', 'start() reprend sur la voie qui joue (B)');
+    ok(t.players.B.cur === 12 && t.players.B.status === 1, 'voie B intacte');
+    ok(t.calls.crossfade[0] === 100, 'crossfader sur la voie qui joue');
+    t.Mix.stop();
+
+    const t2 = setup([ytEntry('FFFFFFFFFAA'), ytEntry('FFFFFFFFFBB')]);
+    t2.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t2.win.state.videoIds.A = 'ZZZZZZZZZZZ'; // morceau venu de la recherche
+    t2.players.A.status = 1;
+    const st2 = await t2.Mix.start();
+    ok(st2 && st2.index === 0 && st2.deck === 'A',
+      'un morceau hors playlist ne déplace pas le départ du mix');
+    ok(t2.calls.cue.some((c) => c.deck === 'A' && c.id === 'FFFFFFFFFAA'),
+      'le mix démarre sur la première entrée');
+    t2.Mix.stop();
+  }
+
   // --- Préchargement écrasé par un chargement manuel ---------------------
   {
     const t = setup([ytEntry('DDDDDDDDDDD'), ytEntry('EEEEEEEEEEE'), ytEntry('FFFFFFFFFFFF'.slice(0, 11))]);
@@ -406,6 +491,38 @@ function ytEntry(id, extra) {
     await sleep(30);
     ok(st.running === false && t.Mix.isRunning() === false, 'stop() arrête le mix');
     ok(t.players.B.status !== 1, 'aucune voie ne continue après l’arrêt');
+  }
+
+  // --- Vider la playlist ne coupe pas la lecture en cours -----------------
+  {
+    const order = [ytEntry('VVVVVVVVVVV'), ytEntry('WWWWWWWWWWW')];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    await t.Mix.start();
+    ok(t.players.A.status === 1, 'le mix joue sur A avant l’édition de la playlist');
+    const st = t.Mix.stop({ keepPlaying: true });
+    ok(st.running === false && t.Mix.isRunning() === false,
+      'vider la playlist désarme le mix (keepPlaying)');
+    ok(t.players.A.status === 1, 'le morceau en cours continue de jouer');
+    ok(t.players.B.status !== 1, 'la voie de préchargement reste silencieuse');
+  }
+
+  // --- Vider la playlist pendant un fondu ---------------------------------
+  {
+    const order = [ytEntry('XXXXXXXXXXXXXXXX'), ytEntry('YYYYYYYYYYY')];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t.Mix.setFadeSec(2);
+    await t.Mix.start();
+    t.players.A.cur = 199; // seuil de fondu : la bascule vers B démarre
+    t.Mix.tick();
+    ok(t.players.B.status === 1 && t.Mix.status().fading === true, 'fondu A → B engagé');
+    t.Mix.stop({ keepPlaying: true });
+    ok(t.players.A.status === 1 && t.players.B.status === 1,
+      'pendant un fondu, vider la playlist ne coupe aucune des deux voies à l’instant du clic');
+    await sleep(40);
+    ok(t.players.B.status === 1, 'la voie entrante continue après la courbe');
+    ok(t.players.A.status === 2, 'la voie sortante est coupée à la fin de la courbe déjà programmée');
   }
 
   // --- Fichier local prioritaire ----------------------------------------
@@ -572,7 +689,9 @@ function ytEntry(id, extra) {
     await sleep(40);
     ok(t.Mix.status().index === 1 && t.Mix.status().position === 2,
       'l’enchaînement saute la décochée et joue la suivante cochée');
-    ok(t.Mix.status().nextPosition === null, 'plus de suivante après la dernière cochée');
+    ok(t.Mix.status().nextPosition === 0,
+      'après la dernière cochée, la suite boucle sur la première ligne');
+    t.Mix.stop();
   }
 
   // --- Tout décoché : refus explicite, aucun démarrage --------------------
@@ -661,11 +780,12 @@ function ytEntry(id, extra) {
       'sortante déjà muette : bascule immédiate avec micro-fondu');
     ok(t.Mix.status().deck === 'B', 'la piste suivante prend la main');
 
-    // Dernière entrée : elle s'arrête à sa fin audible, sans fondu vers le vide.
+    // Dernière entrée : elle enchaîne elle aussi — sur la première.
     t.players.B.cur = 151;
     t.Mix.tick();
     await sleep(40);
-    ok(t.Mix.isRunning() === false, 'dernière entrée arrêtée à sa fin audible');
+    ok(t.Mix.isRunning() === true && t.Mix.status().index === 0,
+      'dernière entrée : retour à la première, le mix continue');
     setup.silence = null;
   }
 
@@ -705,8 +825,8 @@ function ytEntry(id, extra) {
     const plain = t.Mix.plan(order.map((e) => Object.assign({}, e, { included: true })), null, '');
     ok(plain.order.length === 5 && plain.query === '', 'plan() sans filtre : toute la playlist');
 
-    // Fin du périmètre : le mix s'arrête après la 2e entrée filtrée, sans
-    // enchaîner sur les 3 morceaux restants de la playlist.
+    // Fin du périmètre : la boucle revient sur la 1re entrée retenue, jamais
+    // sur les morceaux hors filtre.
     t.players.A.cur = 199.5;
     t.Mix.tick();
     await sleep(40);
@@ -715,11 +835,12 @@ function ytEntry(id, extra) {
     t.players.B.cur = 199.5;
     t.Mix.tick();
     await sleep(40);
-    ok(t.calls.ramp.length === ramps, 'filtre : aucun fondu vers les entrées hors périmètre');
-    t.players.B.cur = 200;
-    t.Mix.tick();
-    await sleep(40);
-    ok(t.Mix.isRunning() === false, 'filtre : le mix s’arrête au bout du périmètre filtré');
+    ok(t.calls.ramp.length === ramps + 1 && t.Mix.status().index === 0
+      && t.Mix.status().deck === 'A',
+      'filtre : la boucle repart sur la 1re entrée du périmètre');
+    ok(t.calls.cue.every((c) => !/^AUTRE/.test(c.id)), 'filtre : la boucle ne sort jamais du périmètre');
+    ok(t.Mix.isRunning() === true, 'filtre : le mix continue indéfiniment dans son périmètre');
+    t.Mix.stop();
     setup.filter = null;
     setup.filterQuery = '';
   }

@@ -1749,6 +1749,65 @@ async function waitFor(predicate, label) {
     w.close();
   }
 
+  // Vider la playlist ne doit pas interrompre le morceau en cours : le mix est
+  // désarmé avec `keepPlaying`, jamais par un stop() qui couperait les voies.
+  {
+    const clearDom = makeDom();
+    const w = clearDom.win;
+    const stops = [];
+    let mixRunning = true;
+    w.LocalAPI = {
+      available: () => true,
+      fetch: (url, options) => {
+        const method = (options && options.method) || 'GET';
+        if (method === 'DELETE') {
+          return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, count: 0 }) });
+        }
+        return Promise.resolve({
+          ok: true, status: 200,
+          json: () => Promise.resolve({ ok: true, count: 0, totals: { durationSec: 0 }, items: [] }),
+        });
+      },
+    };
+    w.PlaylistMix = {
+      init() {},
+      status: () => ({ running: mixRunning }),
+      isRunning: () => mixRunning,
+      stop(opts) { stops.push(opts); mixRunning = false; return { running: false }; },
+    };
+    w.QueuePanel.init();
+    await tick();
+    await w.QueuePanel.clearAll();
+    ok(stops.length === 1 && stops[0] && stops[0].keepPlaying === true,
+      'vider la playlist désarme le mix sans couper la lecture (keepPlaying)');
+
+    // Android : même contrat pour une playlist qui vit dans la WebView.
+    const mobileDom = makeDom();
+    const mw = mobileDom.win;
+    mw.ReactNativeWebView = { postMessage() {} };
+    const mobileStops = [];
+    let mobileMixRunning = true;
+    mw.LocalAPI = { available: () => false, fetch: () => Promise.reject(new Error('aucun serveur')) };
+    mw.PlaylistMix = {
+      init() {},
+      status: () => ({ running: mobileMixRunning }),
+      isRunning: () => mobileMixRunning,
+      stop(opts) { mobileStops.push(opts); mobileMixRunning = false; return { running: false }; },
+    };
+    mw.QueuePanel.init();
+    await tick();
+    await mw.QueuePanel.add({ src: 'yt', id: 'abcdefghijk', title: 'Piste mobile' });
+    ok(mw.QueuePanel.count() === 1, 'mobile : une entrée avant Vider');
+    ok((await mw.QueuePanel.clearAll()) === true, 'mobile : Vider réussit sans serveur');
+    ok(mw.QueuePanel.count() === 0, 'mobile : playlist vidée');
+    ok(mobileStops.length === 1 && mobileStops[0] && mobileStops[0].keepPlaying === true,
+      'mobile : vider la playlist désarme le mix sans couper la lecture (keepPlaying)');
+    clearDom.dom.window.close();
+    mobileDom.dom.window.close();
+    w.close();
+    mw.close();
+  }
+
   if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }
   console.log('Popup file d’attente : toutes les assertions passent.');
 })().catch((err) => { console.error(err); process.exit(1); });
