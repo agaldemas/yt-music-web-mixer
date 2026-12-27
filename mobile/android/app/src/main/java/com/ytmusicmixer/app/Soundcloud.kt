@@ -23,6 +23,19 @@ object Soundcloud {
 
     const val SOURCE = "sc"
 
+    /**
+     * Lot « aperçu seulement » (`/api/sc/prefetch-flags`), même contrat que
+     * `server/soundcloud.js` : au plus quatre pistes par requête, verdicts
+     * gardés une heure, deux relevés espacés de douze secondes.
+     *
+     * Chaque relévé lance un yt-dlp : sans ces bornes, afficher une grille de
+     * résultats concurrencerait la lecture demandée par l'utilisateur.
+     */
+    const val PREVIEW_BATCH_MAX = 4
+    private const val PREVIEW_CACHE_MAX = 200
+    private const val PREVIEW_TTL_MS = 60 * 60 * 1000L
+    private const val PREVIEW_GAP_MS = 12_000L
+
     // 12 = multiple of 3: the results grid shows 3 columns; 10 left the last
     // row with a single card. Mirrored by server/soundcloud.js SEARCH_PAGE_SIZE.
     private const val PAGE_SIZE = 12
@@ -119,6 +132,87 @@ object Soundcloud {
         if (MAX_DURATION_SEC > 0 && durationSec > MAX_DURATION_SEC) {
             throw IllegalStateException("Piste SoundCloud trop longue pour le mode DJ.")
         }
+    }
+
+    // --- Aperçu seulement (badge de la grille de résultats) ---------------
+
+    private class Verdict(val status: String, val until: Long)
+
+    private val verdicts = ConcurrentHashMap<String, Verdict>()
+    private val verdictLock = Any()
+    private var nextInspectAt = 0L
+
+    /** Identifiants d'un lot : bornés, décimaux, dédoublonnés dans l'ordre reçu. */
+    fun previewIds(raw: JSONArray?): List<String> {
+        if (raw == null || raw.length() == 0 || raw.length() > PREVIEW_BATCH_MAX) {
+            throw IllegalArgumentException("Liste d’identifiants SoundCloud invalide.")
+        }
+        val ids = LinkedHashSet<String>(raw.length())
+        for (i in 0 until raw.length()) {
+            val value = raw.opt(i) as? String
+            if (value == null || !ID.matches(value)) {
+                throw IllegalArgumentException("Liste d’identifiants SoundCloud invalide.")
+            }
+            ids.add(value)
+        }
+        return ids.toList()
+    }
+
+    /**
+     * Identifiants du lot dont SoundCloud ne sert qu'un extrait.
+     *
+     * Un seul relevé par lot, puis le cache répond : `inspect` est injecté ici
+     * pour que le contrat (validation, cache, cadence) se teste sans réseau.
+     * Un relevé en échec n'est **pas** mémorisé — la piste sera re-testée au lot
+     * suivant, alors qu'un verdict négatif gardé une heure masquerait l'aperçu.
+     */
+    internal fun previewFlags(
+        ids: List<String>,
+        now: Long = System.currentTimeMillis(),
+        inspect: (String) -> String?,
+    ): List<String> {
+        val missing = ids.filter { cachedVerdict(it, now) == null }
+        if (missing.isEmpty()) return ids.filter { cachedVerdict(it, now) == "preview-only" }
+        val allowed = synchronized(verdictLock) {
+            if (now < nextInspectAt) {
+                false
+            } else {
+                nextInspectAt = now + PREVIEW_GAP_MS
+                true
+            }
+        }
+        if (allowed) {
+            for (id in missing) {
+                val status = try { inspect(id) } catch (_: Throwable) { null }
+                if (status != null) rememberVerdict(id, status, now)
+            }
+        }
+        return ids.filter { cachedVerdict(it, now) == "preview-only" }
+    }
+
+    /** Route `/api/sc/prefetch-flags` : mêmes bornes, résolution yt-dlp réelle. */
+    fun previewFlags(context: Context, raw: JSONArray?): List<String> {
+        val ids = previewIds(raw)
+        return previewFlags(ids) { id -> audioAvailability(runYtDlp(context, mediaUrl(id), flat = false)) }
+    }
+
+    /** Réservé aux tests instrumentés : vide le cache et rouvre la cadence. */
+    internal fun resetPreviewState() {
+        verdicts.clear()
+        synchronized(verdictLock) { nextInspectAt = 0L }
+    }
+
+    private fun cachedVerdict(id: String, now: Long): String? {
+        val hit = verdicts[id] ?: return null
+        if (hit.until > now) return hit.status
+        verdicts.remove(id)
+        return null
+    }
+
+    private fun rememberVerdict(id: String, status: String, now: Long) {
+        verdicts.remove(id)
+        if (verdicts.size >= PREVIEW_CACHE_MAX) verdicts.keys.firstOrNull()?.let { verdicts.remove(it) }
+        verdicts[id] = Verdict(status, now + PREVIEW_TTL_MS)
     }
 
     /** Validated search parameters, split out so it can be unit-tested. */

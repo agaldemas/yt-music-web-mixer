@@ -38,12 +38,21 @@ object AudioCache {
     data class Stage(val name: String, val percent: Int)
 
     /**
-     * LAME VBR quality, identical to the desktop server's
-     * `yt-dlp --audio-quality 5` (~130 kbps): the source is already a lossy
-     * bestaudio stream, so a 256 kbps CBR re-encode only burned CPU, disk and
-     * cold-start time (~3.2 s per track on an emulator).
+     * LAME VBR quality of the cached MP3.
+     *
+     * Measured on a 128 kbps AAC source decoded back to back (spectral SNR of
+     * the re-encode, band by band): q5 — the previous value, copied from the
+     * desktop's `--audio-quality 5` — leaves the treble nearly as noisy as the
+     * signal (6 dB SNR at 5–10 kHz, 5 dB at 10–16 kHz: the smeared cymbals and
+     * dull highs a DJ hears as "degraded"). q0 more than doubles that headroom
+     * (17 dB and 16 dB) for a file twice as large (235 vs 118 kbps), which the
+     * bounded cache absorbs. The source stream itself is the ceiling: neither
+     * setting can restore what the provider's own encode removed.
      */
-    private const val MP3_QUALITY = "5"
+    private const val MP3_QUALITY = "0"
+
+    /** Bumped whenever [MP3_QUALITY] changes: old files are re-extracted. */
+    private const val ENCODER_STAMP = "lame-q0"
     private const val MIN_VALID_BYTES = 2048L
 
     /** Pinned yt-dlp wheel shipped in `assets/python`; refresh when YouTube breaks it. */
@@ -97,6 +106,7 @@ object AudioCache {
      * Throws [IllegalStateException] with a user-readable message on failure.
      */
     fun ensure(context: Context, id: String, source: String = "yt"): File {
+        invalidateOutdatedCaches(context)
         val file = mp3File(context, id, source)
         if (isReady(context, id, source)) return file
 
@@ -154,6 +164,23 @@ object AudioCache {
         val files = audioDir(context).listFiles { f -> f.name.endsWith(".mp3") } ?: return
         if (files.size <= keep) return
         files.sortedBy { it.lastModified() }.dropLast(keep).forEach { it.delete() }
+    }
+
+    /**
+     * Drops the tracks encoded with another LAME quality.
+     *
+     * Without this, raising [MP3_QUALITY] would only apply to tracks never
+     * played before: the phone would keep serving the old, duller MP3s from its
+     * cache and the fix would be inaudible for the user who reported it. Files
+     * currently being written (`.tmp.mp3`, `.src.*`) are left alone.
+     */
+    fun invalidateOutdatedCaches(context: Context) {
+        val dir = audioDir(context)
+        val stamp = File(dir, "encoder.stamp")
+        val installed = try { if (stamp.exists()) stamp.readText().trim() else "" } catch (_: Exception) { "" }
+        if (installed == ENCODER_STAMP) return
+        dir.listFiles { f -> f.name.endsWith(".mp3") && !f.name.contains(".tmp.") }?.forEach { it.delete() }
+        try { stamp.writeText(ENCODER_STAMP) } catch (_: Exception) { /* cache is best effort */ }
     }
 
     // --- extraction -------------------------------------------------------
@@ -342,16 +369,24 @@ object AudioCache {
 
     // --- ffmpeg -----------------------------------------------------------
 
+    /**
+     * ffmpeg arguments of the MP3 encode.
+     *
+     * Kept as a pure builder so the settings the user actually hears are pinned
+     * by a test, not only by a comment: no `-ar`/`-ac` either, since forcing
+     * 44.1 kHz stereo would resample a 48 kHz stream for nothing.
+     */
+    internal fun transcodeCommand(sourcePath: String, targetPath: String): String = buildString {
+        append("-hide_banner -nostdin -y -i ")
+        append(quoteArg(sourcePath))
+        append(" -vn -codec:a libmp3lame -q:a ")
+        append(MP3_QUALITY)
+        append(" -id3v2_version 3 ")
+        append(quoteArg(targetPath))
+    }
+
     private fun transcode(source: File, target: File) {
-        val command = buildString {
-            append("-hide_banner -nostdin -y -i ")
-            append(quoteArg(source.absolutePath))
-            append(" -vn -codec:a libmp3lame -q:a ")
-            append(MP3_QUALITY)
-            append(" -id3v2_version 3 ")
-            append(quoteArg(target.absolutePath))
-        }
-        val session = FFmpegKit.execute(command)
+        val session = FFmpegKit.execute(transcodeCommand(source.absolutePath, target.absolutePath))
         if (!ReturnCode.isSuccess(session.returnCode)) {
             val detail = (session.failStackTrace ?: session.output ?: "").takeLast(400)
             throw IllegalStateException("Conversion MP3 échouée : $detail")

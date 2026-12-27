@@ -109,7 +109,7 @@ class LocalServer(
                     // `/api/shazam-lookup`; the desktop server answers `/api/identify`
                     // itself and must not advertise it.
                     """{"ok":true,"ready":true,"port":$port,"host":"$HOST",""" +
-                        """"capabilities":{"metadata":true,"audio":true,"soundcloud":true,"shazamLookup":true,"saveLocal":true,"writeTags":true,"scPreviewBatch":0},""" +
+                        """"capabilities":{"metadata":true,"audio":true,"soundcloud":true,"shazamLookup":true,"saveLocal":true,"writeTags":true,"scPreviewBatch":${Soundcloud.PREVIEW_BATCH_MAX}},""" +
                         """"dependencies":{"ytDlp":true,"ffmpeg":true}}""",
                 )
                 rawPath == "/api/config" -> json(Response.Status.OK, """{"maxTrackDurationSec":0,"scratchMaxDurationSec":600}""")
@@ -135,7 +135,7 @@ class LocalServer(
                 rawPath == "/api/mobile-artwork" -> mobileArtwork(session)
                 rawPath == "/api/shazam-lookup" -> shazamLookup(session)
                 rawPath == "/api/msg/events" -> newFixedLengthResponse(Response.Status.NO_CONTENT, "text/plain", "")
-                rawPath == "/api/sc/prefetch-flags" -> json(Response.Status.OK, """{"previewOnly":[]}""")
+                rawPath == "/api/sc/prefetch-flags" -> scPreviewFlags(session)
                 rawPath == "/api/sc/search" -> scSearch(session)
                 rawPath == "/api/sc/resolve" -> scResolve(session)
                 rawPath.startsWith("/api/sc/streams/") -> scStreams(rawPath.removePrefix("/api/sc/streams/"))
@@ -741,6 +741,47 @@ class LocalServer(
         json(Response.Status.BAD_REQUEST, """{"error":${quote(messageOf(e))},"code":"invalid-track"}""")
     } catch (e: Throwable) {
         gatewayError("""{"error":${quote(messageOf(e))},"code":"notfound"}""")
+    }
+
+    /**
+     * Badge « aperçu seulement » de la grille de résultats.
+     *
+     * `js/search.js` n'appelle cette route que si `/api/health` annonce
+     * `capabilities.scPreviewBatch` ; elle reçoit au plus quatre identifiants et
+     * répond la sous-liste dont SoundCloud ne sert qu'un extrait. Un relevé en
+     * échec garde la grille utilisable : la réponse reste `previewOnly: []`.
+     */
+    private fun scPreviewFlags(session: IHTTPSession): Response {
+        if (session.method != Method.POST) {
+            return json(Response.Status.METHOD_NOT_ALLOWED, """{"error":"method_not_allowed"}""")
+        }
+        val body = mutableMapOf<String, String>()
+        try {
+            session.parseBody(body)
+        } catch (e: Exception) {
+            return json(Response.Status.BAD_REQUEST, """{"error":"invalid_body","code":"invalid-track"}""")
+        }
+        val raw = body["postData"]
+            ?: return json(Response.Status.BAD_REQUEST, """{"error":"missing_body","code":"invalid-track"}""")
+        val ids = try {
+            JSONObject(raw).optJSONArray("ids")
+        } catch (_: Exception) {
+            null
+        }
+        return try {
+            val previewOnly = Soundcloud.previewFlags(context, ids)
+            json(
+                Response.Status.OK,
+                "{\"previewOnly\":[" + previewOnly.joinToString(",") { quote(it) } + "]}",
+            )
+        } catch (e: IllegalArgumentException) {
+            json(
+                Response.Status.BAD_REQUEST,
+                """{"error":${quote(messageOf(e))},"code":"invalid-track"}""",
+            )
+        } catch (e: Throwable) {
+            json(Response.Status.OK, """{"previewOnly":[]}""")
+        }
     }
 
     private fun scStreams(id: String): Response {

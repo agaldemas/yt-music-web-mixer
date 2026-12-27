@@ -13,6 +13,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.BufferedInputStream
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.Socket
 import java.net.URL
@@ -278,6 +279,11 @@ class LocalServerTest {
         // returns the file instead of trying to download anything.
         val id = "FTQbiNvZqaY"
         val file = AudioCache.mp3File(context, id)
+        // The file must look like it came from the current encoder: a cache
+        // written by another quality is purged on access by design.
+        val stamp = File(AudioCache.audioDir(context), "encoder.stamp")
+        val previousStamp = if (stamp.exists()) stamp.readText() else null
+        AudioCache.invalidateOutdatedCaches(context)
         file.writeBytes(ByteArray(5000) { index -> (index % 251).toByte() })
         try {
             val reply = request("/api/audio/$id", headers = mapOf("Range" to "bytes=1000-1999"))
@@ -288,6 +294,7 @@ class LocalServerTest {
             assertEquals(1000, reply.bytes.size)
         } finally {
             file.delete()
+            if (previousStamp == null) stamp.delete() else stamp.writeText(previousStamp)
         }
     }
 
@@ -298,6 +305,80 @@ class LocalServerTest {
         val reply = request("/index.html", headers = mapOf("Accept-Encoding" to "gzip"))
         assertEquals(200, reply.code)
         assertEquals("gzip", reply.headers["content-encoding"])
+    }
+
+    @Test
+    fun healthAdvertisesThePreviewBatchThatEnablesTheBadge() {
+        val reply = request("/api/health")
+        assertEquals(200, reply.code)
+        // 0 would tell js/search.js to skip /api/sc/prefetch-flags entirely, so
+        // the badge must follow the real batch size of the embedded route.
+        assertTrue(
+            "scPreviewBatch missing in ${reply.body}",
+            reply.body.contains("\"scPreviewBatch\":${Soundcloud.PREVIEW_BATCH_MAX}"),
+        )
+    }
+
+    @Test
+    fun previewFlagsRefuseBadRequestsWithoutResolvingAnything() {
+        val json = mapOf("Content-Type" to "application/json")
+        // GET is not the contract: the client posts a bounded id list.
+        assertEquals(405, request("/api/sc/prefetch-flags").code)
+        assertEquals(400, request("/api/sc/prefetch-flags", "POST", json, "{ pas du json").code)
+        assertEquals(
+            400,
+            request("/api/sc/prefetch-flags", "POST", json, """{"ids":[]}""").code,
+        )
+        assertEquals(
+            400,
+            request("/api/sc/prefetch-flags", "POST", json, """{"ids":["https://soundcloud.com/a/b"]}""").code,
+        )
+        // A batch over PREVIEW_BATCH_MAX is refused before any yt-dlp process.
+        val oversized = (1..Soundcloud.PREVIEW_BATCH_MAX + 1).joinToString(",") { "\"8833516$it\"" }
+        assertEquals(
+            400,
+            request("/api/sc/prefetch-flags", "POST", json, """{"ids":[$oversized]}""").code,
+        )
+    }
+
+    @Test
+    fun downloadsKeepTheExtensionOfTheSavedFile() {
+        // Regression: MediaStore treated a `playlist-….json` name as audio and
+        // stored it as `playlist-….json.mp3`, so the exported playlist arrived
+        // under a name no player — nor the app — would open back as JSON.
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) return
+        val name = "playlist-test-" + System.currentTimeMillis() + ".json"
+        val bytes = """{"format":"ytwm-playlist","items":[]}""".toByteArray()
+        assertTrue("save failed", MobileFolderStore.saveToDownloads(context, name, bytes) != null)
+
+        val resolver = context.contentResolver
+        val collection = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        val columns = arrayOf(
+            android.provider.MediaStore.Downloads._ID,
+            android.provider.MediaStore.Downloads.DISPLAY_NAME,
+        )
+        val found = ArrayList<Pair<Long, String>>()
+        resolver.query(collection, columns, "${android.provider.MediaStore.Downloads.DISPLAY_NAME} LIKE ?", arrayOf("playlist-test-%"), null)
+            ?.use { cursor ->
+                while (cursor.moveToNext()) found.add(cursor.getLong(0) to cursor.getString(1))
+            }
+        try {
+            assertTrue("export missing from Downloads", found.isNotEmpty())
+            assertTrue(
+                "name rewritten by MediaStore: ${found.map { it.second }}",
+                found.any { it.second == name },
+            )
+        } finally {
+            found.forEach { (id, _) ->
+                runCatching {
+                    resolver.delete(
+                        android.content.ContentUris.withAppendedId(collection, id),
+                        null,
+                        null,
+                    )
+                }
+            }
+        }
     }
 
     @Test

@@ -154,10 +154,14 @@ object MobileFolderStore {
      */
     fun saveToDownloads(context: Context, rawName: String, bytes: ByteArray): String? {
         val name = sanitizeName(rawName) ?: return null
+        // MediaStore renomme un document dont l'extension ne correspond pas au
+        // MIME déclaré : un export `playlist-….json` annoncé en `audio/mpeg`
+        // arrivait dans Téléchargements sous le nom `playlist-….json.mp3`.
+        val mime = mimeFor(name)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
-                put(MediaStore.Downloads.MIME_TYPE, "audio/mpeg")
+                put(MediaStore.Downloads.MIME_TYPE, mime)
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val resolver = context.contentResolver
