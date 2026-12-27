@@ -61,6 +61,13 @@ Légende : `[x]` terminé · `[~]` en cours · `[ ]` à faire.
   **réinitialisé** à la fermeture de la popup.
 - `▶` et `🗑` fonctionnent sur les lignes filtrées ; le surlignage du morceau en cours et du mix
   (`is-mixing`, `is-next`) continue de s'appliquer aux lignes visibles.
+- **Le filtre verrouille la lecture** : `▶ Lancer le mix`, `>>`, les bandeaux Playlist et la tête de
+  playlist sont bornés aux lignes affichées (`matchesQuery`). Le mix fige ce périmètre au démarrage
+  (`Mix 3/49 filtrés « salif »`) et, tant qu'il tourne, le champ est **désactivé**
+  (`syncSearchLock`, infobulle `tooltips.playlist.searchLocked`, ✕ comprise) et `setQuery()` refuse
+  toute nouvelle valeur : le mix joue son instantané, un filtre changé ferait annoncer par `>>` et
+  les bandeaux une suite qu'il ne jouera jamais. À l'arrêt du mix le champ redevient actif, avec la
+  valeur du périmètre qui vient de jouer.
 
 ## Phases
 
@@ -171,6 +178,12 @@ Légende : `[x]` terminé · `[~]` en cours · `[ ]` à faire.
 - ⚠️ **Tags ID3 locaux** : ne pas ajouter de lecture disque à la création de playlist (§28.4 :
   1 278 fichiers, l'affichage doit rester immédiat). Voir « Hors v1 » si la recherche par tags devient
   nécessaire.
+- ⚠️ **Le verrou du champ vit dans `renderMixUi()`**, pas dans les gestionnaires d'événements : le mix
+  publie son statut par `onChange`, et la popup peut être fermée puis rouverte pendant qu'il tourne —
+  `open()` rejoue `render()` → `renderMixUi()` → `syncSearchLock(running)`. Verrouiller seulement sur
+  l'événement `input` laisserait un champ actif après réouverture. Même raison pour `setQuery()` :
+  il refuse la valeur au niveau de la fonction, sinon un remplissage programmatique (autofill,
+  restauration `localStorage`, Échap) contournerait le `disabled`.
 
 ## Hors v1
 

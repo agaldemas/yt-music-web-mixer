@@ -1493,6 +1493,167 @@ async function waitFor(predicate, label) {
     rWin.close();
   }
 
+  // --- Longue playlist : tête du mix hors fenêtre et ouverture en tête ---
+  // Une playlist de 1 500 entrées n'est construite que par tranches de 120
+  // lignes : la piste en cours tombe presque toujours hors du DOM. Elle doit
+  // malgré tout être mise en évidence (bordure de gauche) et, à l'ouverture de
+  // la popup, ramenée en tête de liste.
+  {
+    const longDom = makeDom();
+    const w = longDom.win;
+    const scrolls = [];
+    w.Element.prototype.scrollIntoView = function (opts) {
+      scrolls.push({ pos: this.dataset.position, block: opts && opts.block });
+    };
+    const many = [];
+    for (let i = 0; i < 300; i++) {
+      many.push(makeEntry(i, { id: 'long' + String(i).padStart(5, '0'), title: 'Piste ' + i }));
+    }
+    w.LocalAPI = {
+      available: () => true,
+      fetch: (url) => {
+        const p = new URL(url, 'http://127.0.0.1:5400/').pathname;
+        if (p === '/api/queue') {
+          return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ items: many.slice(), totals: { durationSec: 0 } }) });
+        }
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+      },
+    };
+    let longStatus = { running: false };
+    let onLongMix = null;
+    w.PlaylistMix = {
+      init(options) { onLongMix = options.onChange; },
+      status() { return longStatus; },
+    };
+    w.I18n = { t: (key) => key, bindText(node, key) { node.textContent = key; }, bindAttribute() {} };
+    w.QueuePanel.init();
+    await waitFor(() => w.QueuePanel.count() === 300, 'longue playlist : les 300 entrées sont lues');
+    w.QueuePanel.open();
+    await waitFor(() => w.document.querySelectorAll('.queue-row').length === 120, 'longue playlist : première tranche de 120 lignes');
+    ok(w.document.querySelector('.queue-row[data-position="200"]') === null,
+      'longue playlist : la ligne 200 n’est pas construite au départ');
+
+    // Le mix joue la position 200 : hors des lignes d'abord construites.
+    longStatus = { running: true, index: 200, total: 300, deck: 'A', title: 'Piste 200', position: 200, nextPosition: 201 };
+    onLongMix();
+    await waitFor(() => w.document.querySelector('.queue-row[data-position="200"]') !== null,
+      'longue playlist : la fenêtre est reconstruite autour de la tête du mix');
+    const head200 = w.document.querySelector('.queue-row[data-position="200"]');
+    ok(head200 && head200.classList.contains('is-mixing'),
+      'longue playlist : la tête du mix hors fenêtre est mise en évidence (bordure bleue)');
+    ok(w.document.querySelectorAll('.queue-row.is-mixing').length === 1,
+      'longue playlist : une seule ligne porte la teinte du morceau en cours');
+    ok(scrolls.some((s) => s.pos === '200'), 'longue playlist : la ligne du mix est amenée à l’écran');
+
+    // Fermeture puis réouverture : le morceau en cours vient en tête de liste.
+    w.QueuePanel.close();
+    await tick();
+    scrolls.length = 0;
+    w.QueuePanel.open();
+    await waitFor(() => scrolls.some((s) => s.pos === '200' && s.block === 'start'),
+      'ouverture : le morceau en cours est aligné en haut de la liste');
+    const reopened = w.document.querySelector('.queue-row[data-position="200"]');
+    ok(reopened && reopened.classList.contains('is-mixing'),
+      'ouverture : la ligne du morceau en cours reste surlignée');
+    ok(w.QueuePanel.items()[200].title === 'Piste 200', 'la playlist complète reste intacte après la réouverture');
+
+    // Hors mix : la piste chargée sur une voie suit le même chemin.
+    longStatus = { running: false };
+    onLongMix();
+    scrolls.length = 0;
+    w.QueuePanel.setNowPlaying('B', { src: 'yt', id: 'long00250' });
+    await waitFor(() => w.document.querySelector('.queue-row[data-position="250"]') !== null,
+      'voie : la ligne chargée hors fenêtre est construite');
+    const deckRow = w.document.querySelector('.queue-row[data-position="250"]');
+    ok(deckRow && deckRow.classList.contains('is-mixing'),
+      'voie : la ligne chargée hors fenêtre est mise en évidence');
+    await tick();
+    await tick();
+    longDom.dom.window.close();
+    w.close();
+  }
+
+  // --- Filtre de recherche verrouillé pendant le mix ----------------------
+  // Le mix travaille sur l'instantané de la liste filtrée pris à son démarrage :
+  // changer le filtre en cours de route ferait annoncer par « >> » et les
+  // bandeaux Playlist une suite que le mix ne jouera pas.
+  {
+    const lockDom = makeDom();
+    const w = lockDom.win;
+    const titles = ['Alpha', 'Beta', 'Gamma', 'Salif 1', 'Salif 2', 'Salif 3', 'Omega'];
+    const lockItems = titles.map((title, i) => makeEntry(i, { id: 'lock' + i, title: title }));
+    w.LocalAPI = {
+      available: () => true,
+      fetch: (url) => {
+        const p = new URL(url, 'http://127.0.0.1:5400/').pathname;
+        if (p === '/api/queue') {
+          return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ items: lockItems.slice(), totals: { durationSec: 0 } }) });
+        }
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+      },
+    };
+    let lockStatus = { running: false };
+    let onLockMix = null;
+    w.PlaylistMix = { init(options) { onLockMix = options.onChange; }, status() { return lockStatus; } };
+    w.I18n = { t: (key) => key, bindText(node, key) { node.textContent = key; }, bindAttribute(node, attribute, key) { node.setAttribute(attribute, key); } };
+    w.QueuePanel.init();
+    await waitFor(() => w.QueuePanel.count() === 7, 'verrou : les 7 entrées sont lues');
+    w.QueuePanel.open();
+    await waitFor(() => w.document.querySelectorAll('.queue-row').length === 7, 'verrou : la liste est rendue');
+    const searchInput = w.document.getElementById('queue-search-input');
+    const searchClear = w.document.getElementById('queue-search-clear');
+    const nextBtn = w.document.getElementById('queue-next');
+
+    // Filtre posé avant le mix : « salif » retient les positions 3, 4 et 5.
+    searchInput.value = 'salif';
+    searchInput.dispatchEvent(new w.Event('input'));
+    await tick();
+    ok(w.QueuePanel.query() === 'salif', 'verrou : le filtre s’applique hors mix');
+    ok(searchInput.disabled === false, 'verrou : champ actif hors mix');
+
+    // Mix lancé sur ce périmètre, tête sur la dernière entrée filtrée.
+    lockStatus = { running: true, index: 2, total: 3, deck: 'A', title: 'Salif 3', position: 5, nextPosition: null, query: 'salif' };
+    onLockMix();
+    await tick();
+    ok(searchInput.disabled === true, 'verrou : champ désactivé pendant le mix');
+    ok(searchClear.disabled === true, 'verrou : croix de recherche désactivée pendant le mix');
+    ok(searchInput.getAttribute('title') === 'tooltips.playlist.searchLocked',
+      'verrou : le champ annonce pourquoi il est verrouillé');
+    ok(nextBtn.disabled === true, 'verrou : « >> » inactif, le mix est au bout de son périmètre');
+
+    // Frappe, collage, remplissage programmatique : le filtre ne bouge pas.
+    searchInput.value = '';
+    searchInput.dispatchEvent(new w.Event('input'));
+    await tick();
+    ok(w.QueuePanel.query() === 'salif', 'verrou : vider le champ ne change pas le filtre du mix');
+    ok(w.document.querySelectorAll('.queue-row:not([hidden])').length === 3,
+      'verrou : la liste affichée reste celle du périmètre du mix');
+    ok(nextBtn.disabled === true && w.QueuePanel.upcoming() === null,
+      'verrou : « >> » et la suite restent ceux du mix');
+    w.QueuePanel.setQuery('');
+    ok(w.QueuePanel.query() === 'salif', 'verrou : setQuery direct refusé pendant le mix');
+    searchInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await tick();
+    ok(w.QueuePanel.query() === 'salif' && w.document.getElementById('queue-modal').hidden === false,
+      'verrou : Échap n’efface pas le filtre et ne ferme pas la popup');
+
+    // Fin du mix : le champ redevient actif et le filtre modifiable.
+    lockStatus = { running: false };
+    onLockMix();
+    await tick();
+    ok(searchInput.disabled === false, 'verrou : champ réactivé à l’arrêt du mix');
+    ok(searchClear.disabled === false, 'verrou : croix de recherche réactivée');
+    ok(!searchInput.hasAttribute('title') && !searchInput.hasAttribute('data-i18n-title'),
+      'verrou : l’infobulle de verrouillage disparaît');
+    searchInput.value = '';
+    searchInput.dispatchEvent(new w.Event('input'));
+    await tick();
+    ok(w.QueuePanel.query() === '', 'verrou : le filtre redevient modifiable après le mix');
+    await tick();
+    lockDom.dom.window.close();
+    w.close();
+  }
+
   // Android : renommage d'un fichier local après identification. La playlist vit
   // dans la WebView, le chemin et le titre se réécrivent sur place — aucun appel
   // à `/api/queue` (la route n'existe pas sur le serveur embarqué).

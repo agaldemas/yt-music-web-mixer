@@ -2505,6 +2505,10 @@ body.mode-iframe .deck-scratch { display: none; }
 .queue-search-input::-webkit-search-cancel-button { display: none; }
 .queue-search-input::placeholder { color: #6b7280; }
 .queue-search-input:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
+/* Mix en cours : le périmètre est figé, le champ reste lisible mais verrouillé. */
+.queue-search-input:disabled { opacity: 0.6; cursor: not-allowed; }
+.queue-search-clear:disabled { opacity: 0.4; cursor: not-allowed; }
+.queue-search-clear:disabled:hover { color: #9ca3af; }
 .queue-search-clear {
   margin-left: -34px;
   padding: 2px 6px;

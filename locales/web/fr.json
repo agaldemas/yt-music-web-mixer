@@ -51,7 +51,8 @@
       "nextAria": "Passer au morceau suivant de la playlist",
       "shuffle": "Jouer la playlist dans un ordre aléatoire, tiré au hasard",
       "shuffleOn": "Ordre aléatoire actif — cliquer pour revenir à l'ordre de la liste",
-      "searchClear": "Effacer la recherche"
+      "searchClear": "Effacer la recherche",
+      "searchLocked": "Recherche verrouillée pendant le mix : son périmètre est figé jusqu’à « ■ Arrêter le mix »"
     },
     "deck": {
       "clearSearch": "Effacer la recherche",
@@ -255,6 +256,8 @@
     "folderWriteFailed": "Playlist créée depuis le dossier, mais impossible de mettre à jour playlist.json.",
     "folderServerFailed": "Playlist et playlist.json mises à jour localement, mais la synchronisation du serveur n'a pas pu être confirmée ; la liste locale est conservée.",
     "folderOperationFailed": "Impossible de lire le dossier sélectionné.",
+    "exportSaved": "Playlist exportée : {{path}}",
+    "exportFailed": "Export de la playlist impossible.",
     "saveJson": "Sauvegarder",
     "loadJson": "Charger",
     "clear": "Vider",

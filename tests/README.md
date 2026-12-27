@@ -108,7 +108,7 @@ Un seul fichier : `node tests/test_playlist_mix.js`.
 | `test_queue_batching.js` | Écritures groupées : une seule écriture atomique par rafale |
 | `test_queue_routes.js` | Routes HTTP de la file, noms de fichiers pointés préservés |
 | `test_queue_rename.js` | Renommage d'une entrée : position conservée, chemin assaini |
-| `test_queue_panel.js` | Popup ♫ Playlist : recherche, coches, tête de playlist, rendu, métadonnées, renommage local Android |
+| `test_queue_panel.js` | Popup ♫ Playlist : recherche, coches, tête de playlist, rendu, métadonnées, renommage local Android, suivi du morceau en cours hors fenêtre et verrou du filtre pendant le mix |
 | `test_playlist_covers.js` | Pochettes ID3 paresseuses des lignes locales ; sur Android, lecture Range de la pochette via `/api/mobile-folder/file` |
 | `test_queue_row_play.js` | `▶` d'une ligne : voie libre et fondu vers elle |
 | `test_playlist_mix.js` | Mix automatique A→B→A : alternance, préchargement, calendrier du fondu, périmètre |

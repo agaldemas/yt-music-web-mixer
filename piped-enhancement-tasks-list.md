@@ -1325,6 +1325,8 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 70 | 42.2 | Helpers `lsGet`/`lsSet`/`lsRemove` + `byId()` mémorisé dans `js/app.js` : fin du motif try/catch localStorage dupliqué et des `querySelector` répétés des contrôles d'en-tête | 🟢 Interface (refactor) | ✅ |
 | 71 | 42.3 | Règles de chemin (`server/paths.js`) et table MIME (`AUDIO_MIME` dans `server/media.js`) partagées par `library.js` et `queue-store.js` | 🟢 Back-end (refactor DRY) | ✅ |
 | 72 | 42.4 | Écritures de `cache/queue.json` regroupées (50 ms) : une rafale de mutations produit une seule écriture atomique | 🟡 Back-end (persistance) | ✅ |
+| 73 | 43.1 | Popup Playlist : la tête du mix est mise en évidence (barre bleue `is-mixing`) même hors des 120 lignes construites, et l'ouverture de la popup aligne le morceau en cours en tête de liste | 🟢 Interface (rendu par tranches) | ✅ |
+| 74 | 43.2 | Champ de recherche verrouillé pendant le mix (champ et ✕ désactivés, infobulle, `setQuery` refuse) : `>>` et les bandeaux Playlist ne peuvent plus annoncer une suite hors du périmètre figé | 🟢 Interface + i18n | ✅ |
 
 ---
 
@@ -3313,6 +3315,66 @@ soit plusieurs centaines de réécritures d'un fichier de plusieurs centaines de
       Non reproduit en pratique ; à instrumenter avant de toucher.
 - [x] **`progress.js` sans TTL** : faux positif de la revue. Les deux chemins d'extraction (YouTube
       `extract.js`, SoundCloud `routes/audio.js`) appellent déjà `clearProgress()` dans un `finally`.
+
+## 43. Suivi du morceau en cours et filtre verrouillé dans la popup Playlist
+
+**Demande.** « Dans la fenêtre playlist, lorsqu'en mix de la playlist, il faut mettre en évidence le
+morceau en cours, avec la barre bleu à gauche de l'élément et que lorsque l'on ouvre la fenêtre
+playlist, il faut que le morceau en play soit affiché en haut de la liste. » Puis : « vérifies le
+comportement du filtre de recherche dans la playlist vis à vis du mix en cours, il faudrait avoir un
+verrou pour interdire le changement lors d'un mix en cours. »
+
+### 43.1 Tête du mix hors fenêtre, ouverture en tête (`js/queue-panel.js`)
+
+La popup ne construit que `ROW_CHUNK` (120) lignes : sur une playlist de 1 425 entrées, la piste en
+cours est presque toujours absente du DOM. L'appel `followPlayingRow()` vivait **dans** la boucle sur
+les lignes rendues, donc il ne partait jamais pour une tête de mix lointaine — ligne non surlignée et
+ouverture sans repère.
+
+- [x] `paintMixRows(st)` peint les lignes construites (tête `is-mixing` = barre bleue, suite
+      `is-next`) et renvoie la position de la tête ; `paintDeckRows()` fait le même travail pour les
+      pistes chargées sur les voies, hors mix.
+- [x] `followPlayingRow(pos, align)` reconstruit la fenêtre autour de la ligne et renvoie `true`
+      quand il l'a fait ; l'appelant repeint alors (`if (current >= 0 && followPlayingRow(current))
+      paintMixRows(st)`, idem `applyNowPlaying()`).
+- [x] `open()` appelle `followPlayingRow(playingPosition(), 'start')` : le morceau en cours vient en
+      tête de liste (les lignes du dessus restent atteignables en remontant) ; les changements
+      suivants utilisent `'nearest'` pour ne pas déplacer la liste sous la main.
+- [x] Clé de suivi `state.followKey = position + ':' + alignement` : sans l'alignement dans la clé, le
+      tick du mix qui précède avalait le réalignement d'ouverture.
+- [x] Aucun CSS nouveau : `.queue-row.is-mixing`, déjà présent, porte la barre bleue
+      `inset 3px 0 #3b82f6`.
+
+### 43.2 Filtre verrouillé pendant le mix (`js/queue-panel.js`, `css/styles.css`, locales)
+
+Le champ de recherche est un **périmètre de lecture** : `▶ Lancer le mix`, `>>`, les bandeaux Playlist
+et la tête de playlist s'y bornent. Le mix fige ce périmètre à son démarrage, mais rien n'empêchait de
+le changer ensuite : mesuré, un mix lancé sur « salif » et arrivé à sa dernière piste voyait `>>`
+réactivé sur « Omega » (hors périmètre) et le bandeau Playlist annoncer une suite que le mix ne
+jouerait jamais.
+
+- [x] `syncSearchLock(running)` est appelé depuis `renderMixUi()` — pas depuis le gestionnaire
+      `input` : une popup rouverte en pleine lecture rejoue `render()` → `renderMixUi()` et retrouve
+      donc le verrou. Il pose `disabled` sur `#queue-search-input` et `#queue-search-clear`, une
+      infobulle `tooltips.playlist.searchLocked`, et retire `title`/`data-i18n-title` à l'arrêt.
+- [x] `setQuery()` refuse toute valeur différente pendant le mix : un remplissage programmatique
+      (Échap, autofill, restauration `localStorage`) contourne `disabled`. Une réapplication à
+      l'identique reste permise, `open()` faisant `setQuery(state.query, { persist: false })`.
+- [x] Le champ garde sa valeur (le périmètre du mix) et reste lisible ; `.queue-search-input:disabled`
+      baisse l'opacité à 0,6 avec `cursor: not-allowed`.
+- [x] i18n : `tooltips.playlist.searchLocked` en FR et EN, registres `locales/web/generated`
+      régénérés.
+
+### 43.3 Validation
+
+- [x] `tests/test_queue_panel.js` : deux blocs (playlist de 300 entrées, tête du mix en position 200
+      hors fenêtre ; verrou du champ) — les 8 assertions du verrou passent en rouge en sabordant le
+      code, vertes après restauration.
+- [x] Navigateur réel : barre `rgb(59, 130, 246) 3px 0 0 0 inset`, `row.top − body.top = 0` après
+      réouverture ; champ `disabled`, opacité 0,6, focus impossible, saisie sans effet.
+- [x] `npm run check:syntax` 151/151 ; `npm test` 61/62 (seul `test_scratch_slice.js` échoue : tranche
+      de 6,0 Mo pour un plafond de test à 5 Mo, cache réencodé en `-q:a 0`) ; `npm run i18n:check`
+      valide.
 
 ---
 

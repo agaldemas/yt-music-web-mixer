@@ -43,8 +43,13 @@
     totalsBase: '',
     // Clé de l'entrée chargée sur chaque voie : sert à surligner sa ligne.
     nowPlaying: { A: null, B: null },
-    // Position déjà amenée à l'écran : évite de replacer la liste à chaque tick.
-    followPosition: -1,
+    // Ligne déjà amenée à l'écran : « position:alignement ». Évite de replacer
+    // la liste à chaque tick du mix ; la clé garde l'alignement pour qu'une
+    // ouverture puisse rejouer la même ligne en tête de liste.
+    followKey: '',
+    // Champ de recherche verrouillé : vrai tant que le mix tourne (son
+    // périmètre est un instantané pris au démarrage).
+    searchLocked: false,
     // Fenêtre réellement construite dans le DOM [windowStart, rendered) sur les
     // positions qui passent le filtre. Une playlist de 1 500 entrées ne doit
     // jamais produire 21 000 nœuds d'un coup : le navigateur y perd la main.
@@ -305,6 +310,34 @@
     return shown;
   }
 
+  // Le mix tourne-t-il ? Son périmètre est alors figé : la recherche ne doit
+  // plus bouger (voir `syncSearchLock` / `setQuery`).
+  function mixRunning() {
+    var M = mix();
+    var st = M && typeof M.status === 'function' ? M.status() : null;
+    return !!(st && st.running);
+  }
+
+  // Verrouille le champ de recherche pendant un mix : l'instantané du mix a
+  // retenu la liste filtrée au démarrage, et changer le filtre ferait annoncer
+  // par « >> » et les bandeaux Playlist une suite que le mix ne jouera pas.
+  // Le champ garde sa valeur (le périmètre du mix) et redevient actif à l'arrêt.
+  function syncSearchLock(locked) {
+    if (state.searchLocked === locked) return;
+    state.searchLocked = locked;
+    if (els.search) {
+      els.search.disabled = locked;
+      if (window.I18n) {
+        if (locked) window.I18n.bindAttribute(els.search, 'title', 'tooltips.playlist.searchLocked');
+        else {
+          els.search.removeAttribute('title');
+          els.search.removeAttribute('data-i18n-title');
+        }
+      }
+    }
+    if (els.searchClear) els.searchClear.disabled = locked;
+  }
+
   // Filtre mémorisé : une chaîne vide est une absence de filtre, pas une valeur
   // à conserver — la clé est donc supprimée plutôt que stockée vide.
   function readStoredQuery() {
@@ -324,6 +357,14 @@
   // `persist: false` réapplique un filtre déjà mémorisé sans le réécrire.
   function setQuery(value, options) {
     var next = String(value === undefined || value === null ? '' : value);
+    // Mix en cours : son périmètre est un instantané figé au démarrage, la
+    // recherche est donc verrouillée (voir `syncSearchLock`) — sinon « >> » et
+    // les bandeaux Playlist annonceraient une autre suite que le mix qui tourne.
+    // Une réapplication à l'identique (ouverture de la popup) reste permise.
+    if (next !== state.query && mixRunning()) {
+      if (els.search && els.search.value !== state.query) els.search.value = state.query;
+      return filteredCount();
+    }
     var changed = next !== state.query;
     state.query = next;
     if (els.search && els.search.value !== next) els.search.value = next;
@@ -492,7 +533,7 @@
   // être reconstruite pour relire la vignette.
   function invalidate() {
     state.signature = null;
-    state.followPosition = -1;
+    state.followKey = '';
     // Android : la playlist vit dans la WebView (aucune route /api/queue), il
     // n'y a rien à relire — le rendu est simplement forcé.
     if (state.ephemeral) {
@@ -593,38 +634,46 @@
 
   // Suit le morceau en cours : la ligne mise en avant est amenée dans la zone
   // visible quand elle change, jamais à chaque passage (re-rendu, tick du mix).
-  // `-1` = aucune piste de la playlist en cours.
-  function followPlayingRow(position) {
+  // `align` vaut `'start'` à l'ouverture de la popup — le morceau en cours se
+  // place alors en tête de liste — et `'nearest'` le reste du temps, pour ne pas
+  // déplacer la liste sous la main de celui qui la parcourt.
+  // `-1` = aucune piste de la playlist en cours. Renvoie `true` quand la fenêtre
+  // a été reconstruite autour de la ligne : les lignes neuves sont alors à
+  // repeindre par l'appelant.
+  function followPlayingRow(position, align) {
     var pos = Number.isInteger(position) ? position : -1;
-    if (state.followPosition === pos) return;
-    state.followPosition = pos;
-    if (pos < 0 || !state.open || !els.body) return;
+    var block = align === 'start' ? 'start' : 'nearest';
+    var key = pos + ':' + block;
+    if (state.followKey === key) return false;
+    state.followKey = key;
+    if (pos < 0 || !state.open || !els.body) return false;
     var row = els.body.querySelector('.queue-row[data-position="' + pos + '"]');
+    var rebuilt = false;
     if (!row) {
       // Ligne hors de la fenêtre construite : on ouvre la fenêtre autour d'elle
       // au lieu de construire toutes les lignes qui la précèdent.
       var at = state.positions.indexOf(pos);
-      if (at >= 0) {
-        renderAt(Math.max(0, at - 5));
-        row = els.body.querySelector('.queue-row[data-position="' + pos + '"]');
-      }
+      if (at < 0) return false;
+      renderAt(Math.max(0, at - 5));
+      rebuilt = true;
+      row = els.body.querySelector('.queue-row[data-position="' + pos + '"]');
     }
     // Une ligne filtrée par la recherche n'est pas amenée à l'écran.
-    if (!row || row.hidden || typeof row.scrollIntoView !== 'function') return;
-    row.scrollIntoView({ block: 'nearest' });
+    if (row && !row.hidden && typeof row.scrollIntoView === 'function') {
+      row.scrollIntoView({ block: block });
+    }
+    return rebuilt;
   }
 
   // Passe légère sur les lignes déjà rendues : pas de re-rendu complet (une
   // playlist de 1 278 entrées ne doit pas être reconstruite à chaque morceau).
   // Réutilise la teinte `.is-mixing` (morceau courant de la liste) : aucune
   // règle CSS nouvelle. Pendant le mix, c'est `renderMixUi()` qui commande.
-  function applyNowPlaying() {
-    if (!els.body) return;
-    syncNextButton();
-    var M = mix();
-    var st = M && typeof M.status === 'function' ? M.status() : null;
-    if (st && st.running) return;
-    var rows = els.body.querySelectorAll('.queue-row');
+  // Peint la teinte `.is-mixing` sur les lignes déjà construites d'après la clé
+  // des pistes chargées sur les voies. Renvoie la position de la première ligne
+  // marquée, `-1` si aucune.
+  function paintDeckRows() {
+    var rows = els.body ? els.body.querySelectorAll('.queue-row') : [];
     var shown = -1;
     for (var i = 0; i < rows.length; i++) {
       var row = rows[i];
@@ -636,6 +685,16 @@
       row.classList.toggle('is-mixing', onDeck);
       if (onDeck && shown < 0) shown = Number(row.dataset.position);
     }
+    return shown;
+  }
+
+  function applyNowPlaying() {
+    if (!els.body) return;
+    syncNextButton();
+    var M = mix();
+    var st = M && typeof M.status === 'function' ? M.status() : null;
+    if (st && st.running) return;
+    var shown = paintDeckRows();
     if (shown < 0) {
       // La piste en cours peut tomber hors des lignes déjà construites (rendu
       // par tranches) : sa position se déduit de la liste, jamais du DOM.
@@ -647,7 +706,8 @@
         }
       }
     }
-    followPlayingRow(shown);
+    // Fenêtre reconstruite autour de la ligne : les lignes neuves sont repeintes.
+    if (followPlayingRow(shown)) paintDeckRows();
   }
 
   // ===== Vignettes des MP3 locaux (js/playlist-covers.js) =====
@@ -1053,7 +1113,7 @@
     state.signature = signatureOf(state.items);
     state.keys = state.items.map(searchKey);
     // Liste neuve : la piste en cours doit être ramenée à l'écran une fois.
-    state.followPosition = -1;
+    state.followKey = '';
 
     var totals = state.totals;
     state.totalsBase = (totals && state.items.length)
@@ -1168,6 +1228,25 @@
     return Number.isInteger(st.position) ? st.position : st.index;
   }
 
+  // Peint les lignes déjà construites : tête et suite du mix quand il tourne,
+  // aucune teinte de mix sinon (`applyNowPlaying` peint alors les voies).
+  // Renvoie la position de la tête du mix dans la playlist complète, `-1` quand
+  // le mix est arrêté.
+  function paintMixRows(st) {
+    var running = !!(st && st.running);
+    var current = running ? currentPosition(st) : -1;
+    var next = running && Number.isInteger(st.nextPosition) ? st.nextPosition : -1;
+    var rows = els.body ? els.body.querySelectorAll('.queue-row') : [];
+    for (var i = 0; i < rows.length; i++) {
+      var pos = Number(rows[i].dataset.position);
+      // `position` / `nextPosition` = position dans la playlist complète ;
+      // `index` compte les seules entrées cochées.
+      rows[i].classList.toggle('is-mixing', pos === current);
+      rows[i].classList.toggle('is-next', pos === next);
+    }
+    return current;
+  }
+
   // État du mix : un seul bouton marche/arrêt (aria-pressed), deux classes sur
   // les lignes concernées, une ligne de texte. Aucun bouton par ligne.
   function renderMixUi() {
@@ -1190,6 +1269,7 @@
     }
     // Bouton global de playlist de l'en-tête : rouge tant que le mix tourne,
     // même popup fermée — c'est le seul repère de l'état de lecture du mix.
+    syncSearchLock(running);
     if (els.openBtn) {
       els.openBtn.classList.toggle('is-mixing', running);
       var openTitleKey = running ? 'header.playlistOpenMixing' : 'header.playlistOpenTitle';
@@ -1213,16 +1293,12 @@
         els.mixStatus.textContent = line;
       }
     }
-    var rows = els.body ? els.body.querySelectorAll('.queue-row') : [];
-    for (var i = 0; i < rows.length; i++) {
-      var pos = Number(rows[i].dataset.position);
-      // `position` / `nextPosition` = position dans la playlist complète ;
-      // `index` compte les seules entrées cochées.
-      rows[i].classList.toggle('is-mixing', running && pos === currentPosition(st));
-      rows[i].classList.toggle('is-next', running && pos === st.nextPosition);
-      // Le mix avance : sa ligne courante est ramenée à l'écran.
-      if (running && pos === currentPosition(st)) followPlayingRow(pos);
-    }
+    var current = paintMixRows(st);
+    // La tête du mix peut tomber hors de la fenêtre construite (playlist de
+    // 1 500 entrées) : sa ligne est ramenée à l'écran, et la fenêtre ouverte
+    // autour d'elle. La boucle de `paintMixRows` ne voit que les lignes déjà
+    // présentes dans le DOM, d'où la seconde passe.
+    if (current >= 0 && followPlayingRow(current)) paintMixRows(st);
     // Mix arrêté : c'est le morceau chargé sur une voie qui est surligné.
     applyNowPlaying();
     // La tête du mix avance sans toujours changer la piste d'une voie : le
@@ -1890,6 +1966,10 @@
     // Le filtre de la dernière visite est réappliqué tel quel.
     setQuery(state.query, { persist: false });
     render();
+    // À l'ouverture, le morceau en cours (tête du mix ou piste chargée sur une
+    // voie) vient en tête de liste ; `render()` ne l'a que rendu visible. Si la
+    // fenêtre a dû être reconstruite autour de sa ligne, on repeint l'état.
+    if (followPlayingRow(playingPosition(), 'start')) renderMixUi();
     refresh();
     startTimer();
   }

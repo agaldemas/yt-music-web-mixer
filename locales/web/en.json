@@ -51,7 +51,8 @@
       "nextAria": "Skip to the next track in the playlist",
       "shuffle": "Play the playlist in random order",
       "shuffleOn": "Random order on — click to return to list order",
-      "searchClear": "Clear the search"
+      "searchClear": "Clear the search",
+      "searchLocked": "Search locked while the mix runs: its scope stays fixed until “■ Stop mix”"
     },
     "deck": {
       "clearSearch": "Clear search",
@@ -255,6 +256,8 @@
     "folderWriteFailed": "Playlist built from the folder, but playlist.json could not be updated.",
     "folderServerFailed": "Playlist and playlist.json updated locally, but server sync could not be confirmed; the local list is kept.",
     "folderOperationFailed": "Could not read the selected folder.",
+    "exportSaved": "Playlist exported: {{path}}",
+    "exportFailed": "Playlist export failed.",
     "saveJson": "Save",
     "loadJson": "Load",
     "clear": "Clear",
