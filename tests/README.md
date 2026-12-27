@@ -110,8 +110,8 @@ Un seul fichier : `node tests/test_playlist_mix.js`.
 | `test_queue_rename.js` | Renommage d'une entrée : position conservée, chemin assaini |
 | `test_queue_panel.js` | Popup ♫ Playlist : recherche, coches, tête de playlist, rendu, métadonnées, renommage local Android, suivi du morceau en cours hors fenêtre et verrou du filtre pendant le mix |
 | `test_playlist_covers.js` | Pochettes ID3 paresseuses des lignes locales ; sur Android, lecture Range de la pochette via `/api/mobile-folder/file` |
-| `test_queue_row_play.js` | `▶` d'une ligne : voie libre et fondu vers elle |
-| `test_playlist_mix.js` | Mix automatique A→B→A : alternance, préchargement, calendrier du fondu, périmètre |
+| `test_queue_row_play.js` | `▶` d'une ligne : voie libre et fondu vers elle ; sur mobile, sonde `HEAD` du fichier du dossier (`410` d'une clé démontée annoncée) |
+| `test_playlist_mix.js` | Mix automatique A→B→A : alternance, préchargement, calendrier du fondu, périmètre ; tête du mix sur le morceau en cours d'une playlist de dossier (URL SAF) |
 
 ### UI, démarrage, séquenceur, mobile
 
