@@ -178,8 +178,8 @@ Nouveau module dédié à la récupération et gestion des URLs de flux audio Pi
 > 📌 **Refonte 2026-08-18 (suite)** — le relais CDN googlevideo (`relayOnce` qui fetchait l'URL amont en streaming) a été **abandonné** au profit d'une extraction fichier via `yt-dlp -x` + ffmpeg. Le relais CDN était trop fragile (verrouillage 403 sur Range ouvert, blocage à ~960 Ko, signatures à résoudre côté serveur). L'ancienne version a été supprimée du dépôt le 2026-12-01 (fichier orphelin, jamais `require`, identique octet pour octet à `server/server.js@41d7121`) ; l'historique git la conserve si besoin.
 
 **Principe de la nouvelle approche (FICHIER-CACHÉ) :**
-- Au 1er `GET /api/audio/:id` pour une vidéo, le serveur lance `yt-dlp -x --audio-format mp3 --audio-quality 5 -o cache/audio/<id>.%(ext)s <watchUrl>`.
-- yt-dlp **télécharge le flux complet** puis **extrait l'audio** via ffmpeg → `cache/audio/<id>.mp3` (~5 Mo pour 4 min à qualité 5).
+- Au 1er `GET /api/audio/:id` pour une vidéo, le serveur lance `yt-dlp -x --audio-format mp3 --audio-quality 0 -o cache/audio/<id>.%(ext)s <watchUrl>` (qualité LAME maximale depuis la correction de fidélité ; `5` auparavant, ~124 kbps).
+- yt-dlp **télécharge le flux complet** puis **extrait l'audio** via ffmpeg → `cache/audio/<id>.mp3` (~11 Mo pour 6 min à qualité 0, ~235 kbps).
 - Le fichier est servi via `res.sendFile()` (support **HTTP Range natif** pour le seek, `206` sur `bytes=N-M`).
 - Les appels suivants resservent le fichier depuis le disque → **instantané** (0.038 s mesuré).
 - yt-dlp gère lui-même ses propres requêtes Range, signatures `nsig`, PO-Tokens internes lors du téléchargement complet → il sait passer les verrous que notre relais HTTP ne savait pas passer. **Zéro 403, zéro blocage à 960 Ko** (testé : 12 Mo/s de débit, fichier complet de 5.4 Mo téléchargé).

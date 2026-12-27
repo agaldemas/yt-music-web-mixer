@@ -118,6 +118,8 @@ function mode(name) {
   ok(thumbnailCalls === 1 && popupMetaCalls >= 1, 'la pochette et le popup sont embarqués après succès');
   const args = callsLog()[0] || '';
   ok(args.indexOf('-x') !== -1 && args.indexOf('--audio-format mp3') !== -1, 'yt-dlp reçoit -x et --audio-format mp3');
+  ok(args.indexOf('--audio-quality 0') !== -1, 'yt-dlp encode en qualité LAME maximale (q0)');
+  ok(args.indexOf('--audio-quality 5') === -1, 'l’ancienne qualité q5 n’est plus demandée');
   ok(args.indexOf('https://www.youtube.com/watch?v=EXTOK') !== -1, 'yt-dlp reçoit l’URL canonique');
   ok(args.indexOf('--cookies-from-browser') === -1, 'withCookies=false n’ajoute pas les cookies');
   ok(getExtractProgress('EXTOK') === null, 'l’entrée de progression est nettoyée après succès');
@@ -232,6 +234,34 @@ function mode(name) {
   await rejectsWith(extractAudio('EXTABORT'), 'antibot', 'un échec non lié aux cookies est propagé');
   ok(!extract.extracting.has('EXTABORT'), 'extracting est vidé après échec');
   mode();
+
+  // ===== invalidateOutdatedCache : purge unique du cache audio =====
+  // Un MP3 encodé en q5 garde ce son pour toujours : la première exécution qui
+  // voit un autre tampon doit vider les .mp3, puis ne plus rien toucher.
+  {
+    const cacheDir = fs.mkdtempSync(path.join(workDir, 'cache-'));
+    const keep = path.join(cacheDir, '.encoder');
+    const write = (name) => fs.writeFileSync(path.join(cacheDir, name), 'x'.repeat(64));
+    write('AAAAAAAAAAA.mp3');
+    write('sc-88335161.mp3');
+    write('notes.txt');
+    const messages = [];
+    fs.writeFileSync(keep, 'lame-q5');
+    const removed = extract.invalidateOutdatedCache((m) => messages.push(m), cacheDir);
+    ok(removed === 2, 'deux MP3 d’un ancien encodage supprimés (' + removed + ')');
+    ok(!fs.existsSync(path.join(cacheDir, 'AAAAAAAAAAA.mp3'))
+      && !fs.existsSync(path.join(cacheDir, 'sc-88335161.mp3')),
+      'YouTube et SoundCloud purgés ensemble');
+    ok(fs.existsSync(path.join(cacheDir, 'notes.txt')), 'les fichiers non audio sont laissés');
+    ok(fs.readFileSync(keep, 'utf8').trim() === extract.ENCODER_STAMP, 'le tampon passe à la qualité courante');
+    ok(messages.length === 1 && messages[0].indexOf('2') !== -1, 'la purge est annoncée avec son compte');
+
+    // Second démarrage : tampon à jour, le cache survit.
+    write('BBBBBBBBBBB.mp3');
+    ok(extract.invalidateOutdatedCache(() => {}, cacheDir) === 0, 'aucune purge quand le tampon est à jour');
+    ok(fs.existsSync(path.join(cacheDir, 'BBBBBBBBBBB.mp3')), 'le cache reconstruit n’est plus touché');
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+  }
 
   // Nettoyage
   createdIds.forEach((id) => { try { fs.unlinkSync(cachePathFor(id)); } catch (_) {} });

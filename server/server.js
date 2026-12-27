@@ -57,6 +57,7 @@ const { createMessageStore } = require('./messages');
 const config = require('./config');
 const { isPrivateAddress, restrictToPrivateNetwork, requireLocalToken, securityHeaders, requestLogger } = require('./middleware');
 const { cacheManager } = require('./queues');
+const { invalidateOutdatedCache } = require('./extract');
 
 const registerSystem = require('./routes/system');
 const registerMessages = require('./routes/messages');
@@ -138,6 +139,9 @@ async function startServer() {
   caps.ytdlp = values[1];
   const app = createApp();
   await cacheManager.cleanupTemps().catch(() => {});
+  // Purge unique : un MP3 encodé avec un ancien réglage de qualité garderait ce
+  // son pour toujours, et le nouveau réglage passerait inaperçu.
+  try { invalidateOutdatedCache((message) => console.log('  ⚠ ' + message)); } catch (_) {}
   return new Promise((resolve, reject) => {
     httpServer = app.listen(PORT, HOST, () => {
       // Adresses réellement utilisables : 0.0.0.0 n'est pas une URL.

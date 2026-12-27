@@ -264,7 +264,9 @@ function createSoundCloud({ queue, bin, maxDuration, extractionTimeout, searchBi
     try {
       report({ percent: 5, stage: 'download', label: '⏳ Téléchargement… 0%' });
       await ytDlpProgress(['-f', 'bestaudio[format_id!*=preview][format_note!*=?preview]', '-x', '--audio-format', 'mp3',
-        '--audio-quality', '5', '--embed-metadata', '--progress', '--newline',
+        // Même qualité que la voie YouTube (`server/extract.js`) : q5 rendait le
+        // haut du spectre presque aussi bruyant que le signal.
+        '--audio-quality', '0', '--embed-metadata', '--progress', '--newline',
         '-o', path.join(dir, 'track.%(ext)s'), '--', url], extractionTimeout(), report);
       report({ percent: 97, stage: 'convert', label: '⏳ Vérification du MP3…' });
       let duration;

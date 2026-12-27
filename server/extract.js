@@ -34,6 +34,34 @@ function hasCached(videoId) {
   } catch (_) { return false; }
 }
 
+/**
+ * Qualité d'encodage des MP3 présents dans `cache/audio`.
+ *
+ * Un cache écrit avec un autre réglage sonne comme l'ancien réglage pour
+ * toujours : sans cette invalidation, passer à q0 ne s'entendrait que sur les
+ * morceaux jamais écoutés. Le tampon est un simple fichier texte ; la purge ne
+ * touche qu'aux `.mp3` du cache audio (jamais `cache/queue.json`), et le cache
+ * se reconstruit à la première lecture.
+ */
+const ENCODER_STAMP = 'lame-q0';
+
+function invalidateOutdatedCache(log = () => {}, dir = CACHE_DIR) {
+  const stampFile = path.join(dir, '.encoder');
+  let installed = '';
+  try { installed = fs.readFileSync(stampFile, 'utf8').trim(); } catch (_) {}
+  if (installed === ENCODER_STAMP) return 0;
+  let removed = 0;
+  let files = [];
+  try { files = fs.readdirSync(dir); } catch (_) { return 0; }
+  for (const name of files) {
+    if (!name.endsWith('.mp3')) continue;
+    try { fs.unlinkSync(path.join(dir, name)); removed += 1; } catch (_) {}
+  }
+  try { fs.writeFileSync(stampFile, ENCODER_STAMP); } catch (_) {}
+  log('cache audio : ' + removed + ' MP3 d\'un ancien encodage supprimé(s), réextraction à la demande');
+  return removed;
+}
+
 // Dédup : évite 2 `yt-dlp -x` pour le même videoId (double-clic, decks A+B).
 const extracting = new Map();
 
@@ -118,7 +146,13 @@ function runExtract(videoId, withCookies) {
     const args = [
       '-x',                       // extract audio (téléchargement + ffmpeg)
       '--audio-format', 'mp3',    // MP3 lisible par <audio> partout
-      '--audio-quality', '5',     // ~64-96 kbps, ~5 Mo / 4 min
+      // Qualité LAME maximale (VBR ~235 kbps). Mesuré contre le flux d'origine
+      // (opus 160 kbps, 48 kHz) sur un morceau réel : à q5 (~124 kbps) le SNR
+      // par bande tombait à 8,7 dB entre 5 et 10 kHz — le haut du spectre était
+      // presque aussi bruyant que le signal, ce qui s'entend comme des cymbales
+      // brouillées et des aigus éteints. q0 remonte ce même SNR à ~20 dB pour
+      // environ le double de taille ; le cache (2 Gio) absorbe l'écart.
+      '--audio-quality', '0',
       '--embed-metadata',         // tags ID3 (title, artist, album, date, genre…) dans le MP3
       '--progress',               // force la sortie de la progression même en mode pipe (non-TTY)
       '--newline',                // émet des retours à la ligne pour le parsing en direct
@@ -232,4 +266,5 @@ function runExtract(videoId, withCookies) {
 
 module.exports = {
   cachePathFor, hasCached, extractAudio, runExtract, getExtractProgress, extracting,
+  invalidateOutdatedCache, ENCODER_STAMP,
 };
