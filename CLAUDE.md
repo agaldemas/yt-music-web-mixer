@@ -90,6 +90,7 @@ yt-music-web-mixer/
     ├── queue-panel.js           # ♫ Playlist popup: search, covers, metadata sheet, play, JSON, mix
     ├── track-waveform.js        # Shared waveform SVG (DJ transport and sequencer)
     └── local-load.js            # File import binding & local library index
+```
 
 ### Module Specifications
 
