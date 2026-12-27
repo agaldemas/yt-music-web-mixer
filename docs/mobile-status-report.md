@@ -1,6 +1,7 @@
 # Application Android — état des lieux face à la version web
 
-Base : commit `00b070a`, APK `1.28-ok`, `mobile/app-yt-mixer.apk`.
+Base : commit `00b070a`, APK `1.28-ok`, `mobile/app-yt-mixer.apk`. M1–M3 (P1) ont été traités
+depuis : voir §2, §3 et §5 pour ce qui est fait et ce qui reste à prouver sur un appareil.
 Méthode : lecture comparée de `mobile/android/app/src/main/java/com/ytmusicmixer/app/LocalServer.kt`
 (seul serveur de l'app) avec `server/*.js` + `server/routes/*.js`, puis lecture des branches
 `window.ReactNativeWebView` de chaque module web. Aucun chiffre de ce rapport ne vient d'une
@@ -35,8 +36,8 @@ manquantes et leur conséquence réelle :
 | Route desktop | Usage web | Conséquence sur Android | Gravité |
 |---|---|---|---|
 | `POST /api/prefetch` | `js/search.js` précharge les MP3 des résultats affichés | 501 silencieux (`.catch(() => {})`) : aucun pré-téléchargement, le premier appui sur un résultat attend l'extraction complète | Moyenne |
-| `POST /api/sc/prefetch-flags` | marque les pistes SoundCloud « aperçu seulement » | route présente mais **stub** `{"previewOnly":[]}` : une piste preview-only n'est pas signalée et peut être mise en cache comme une piste complète | Moyenne |
-| `POST /api/config` | `js/settings-modal.js` enregistre les limites du serveur | 501 : l'onglet « Serveur » affiche les champs, mais l'enregistrement échoue. L'onglet n'est pas masqué dans l'app | Faible |
+| `POST /api/sc/prefetch-flags` | marque les pistes SoundCloud « aperçu seulement » | **implémentée** (`Soundcloud.previewFlags`) : au plus 4 identifiants par lot, verdicts gardés 1 h, deux relevés espacés de 12 s ; `/api/health` annonce `scPreviewBatch: 4`. Un relevé en échec répond `previewOnly: []` et n'est pas mémorisé | Faible (reste la capture d'une piste d'aperçu sur appareil) |
+| `POST /api/config` | `js/settings-modal.js` enregistre les limites du serveur | route toujours absente (501) mais **l'onglet « Serveur » est retiré de la modale** quand `ReactNativeWebView` est présent : plus aucun réglage sans effet n'est proposé | Nulle (choix assumé) |
 | `/api/description/:id` | description YouTube dans les résultats | absence → repli sur Data API puis Piped (cascade déjà prévue) | Faible |
 | `/api/audio-info/:id` | fiche technique d'une entrée de playlist | absence **gérée** : `queue-panel.js` lit alors l'en-tête ID3 autrement | Nulle |
 | `/api/queue` (POST/PATCH/DELETE), `/api/queue/included`, `/api/queue/local-path` | playlist serveur | remplacé : la playlist vit dans localStorage, `queue-panel.js` a des branches `ReactNativeWebView` explicites | Nulle (choix assumé) |
@@ -47,22 +48,27 @@ manquantes et leur conséquence réelle :
 
 ## 3. Écarts fonctionnels réels (au-delà des routes)
 
-1. **Playlist non exportable vers un fichier depuis l'app** — la playlist est en localStorage ;
-   l'export JSON du desktop s'appuie sur un téléchargement de navigateur et `/api/queue`. À
-   confirmer côté appareil, mais rien dans le shell Android ne l'écrit dans un dossier SAF.
+1. **Export JSON de la playlist désormais réellement écrit sur l'appareil** — la playlist est en
+   localStorage ; `⬇ Sauvegarder` envoie le fichier daté à `/api/mobile-save` (dossier associé,
+   sinon Téléchargements), réécrit `playlist.json` du dossier dans la même passe et **annonce la
+   destination** dans la ligne de statut de la popup. L'import reste le sélecteur de documents
+   (`#queue-load-input`). Reste à faire l'aller-retour au doigt sur un appareil.
 2. **Pas de pré-téléchargement** (voir §2) : chaque piste paye l'extraction au moment du clic.
-3. **SoundCloud preview-only non détecté** (voir §2).
-4. **Onglet « Serveur » des réglages actif mais inopérant** (voir §2).
+3. **SoundCloud preview-only détecté** (voir §2) : le badge est calculé par lot de quatre
+   identifiants ; reste la capture d'une vraie piste d'aperçu sur appareil.
+4. **Onglet « Serveur » retiré de la modale sur Android** (voir §2).
 5. **Identification sans AcoustID** : le wasm Shazam ne renvoie qu'une correspondance, pas de
    liste de candidats ; le repli AcoustID/fpcalc du desktop est explicitement hors périmètre v1.
 
 ## 4. Non vérifié sur appareil physique (à ne pas présenter comme acquis)
 
-- Qualité audio du mode DJ, sujet sensible : jamais mesurée, seulement écoutée.
+- Qualité audio du mode DJ : mesurée et corrigée (M8), mais jamais écoutée au casque sur
+  l'appareil de l'utilisateur ; le plafond reste le flux du fournisseur (coupure ~16,7 kHz).
 - Batterie : coût du WAV de silence qui maintient la page éveillée en arrière-plan.
 - Touches média en mode SoundCloud et en mode DJ (validées en mode IFrame sur émulateur).
 - Rotation pendant lecture, encoche/safe area, écran éteint sur plusieurs minutes.
-- Export/import JSON de la playlist depuis l'app.
+- Aller-retour export/import JSON de la playlist au doigt (couvert par un test jsdom, jamais fait
+  sur appareil).
 - Bouton journal (📋) de l'en-tête : visible et fonctionnel sur émulateur, **signalé invisible
   sur le téléphone de l'utilisateur** — cause non établie.
 
@@ -70,19 +76,26 @@ manquantes et leur conséquence réelle :
 
 ### P1 — corriger ce qui trompe l'utilisateur
 
-- [ ] **M1. Détection preview-only SoundCloud** — implémenter `/api/sc/prefetch-flags` (ou
-      interroger la durée à la résolution) et vérifier qu'une piste d'aperçu est marquée comme
-      telle, donc jamais mise en cache comme complète.
-      *Preuve attendue* : test instrumenté Kotlin sur le contrat + capture d'une piste preview.
-- [ ] **M2. Onglet « Serveur » masqué sur Android** — soit implémenter `POST /api/config`
-      (les valeurs pourraient rester informatives : `AudioCache` ne lit aucune durée
-      maximale aujourd'hui), soit masquer l'onglet quand
-      `ReactNativeWebView` est présent. Le minimum honnête est de masquer.
-      *Preuve attendue* : capture de la modale sans l'onglet, ou test instrumenté du POST.
-- [ ] **M3. Export/import JSON de la playlist dans l'app** — écrire `playlist.json` dans le
-      dossier SAF courant via `/api/mobile-folder/write` (déjà existant) et relire par
-      `/api/mobile-folder/playlist`. Aucune nouvelle route nécessaire.
-      *Preuve attendue* : test Jest de la branche mobile + aller-retour sur émulateur.
+- [x] **M1. Détection preview-only SoundCloud** — `/api/sc/prefetch-flags` est branchée sur
+      `Soundcloud.previewFlags` (lot de 4 identifiants, cache 1 h, relevés espacés de 12 s) et
+      `/api/health` annonce `scPreviewBatch: 4` ; `AudioCache` refuse déjà un lot d'aperçus à la
+      résolution, donc une piste d'aperçu n'est jamais mise en cache comme complète.
+      *Preuve* : `SoundcloudTest` (validation du lot, cache, cadence, expiration) et
+      `LocalServerTest` (405/400 sans résolution, `scPreviewBatch` dans `/api/health`).
+      *Reste* : capture d'une piste preview sur appareil.
+- [x] **M2. Onglet « Serveur » masqué sur Android** — l'onglet et son panneau sont retirés du DOM
+      quand `ReactNativeWebView` est présent (`js/settings-modal.js`) ; le desktop garde ses deux
+      onglets. Pas de `POST /api/config` : `AudioCache` ne lit aucune de ces limites, l'onglet
+      n'aurait rien piloté.
+      *Preuve* : `tests/test_settings_modal.js` (vrai `index.html` + vrai module, une passe avec
+      `ReactNativeWebView`, une sans).
+- [x] **M3. Export/import JSON de la playlist dans l'app** — `⬇ Sauvegarder` passe par
+      `/api/mobile-save` (fichier daté dans le dossier associé, sinon Téléchargements), réécrit
+      `playlist.json` du dossier via `FolderLibrary.writePlaylist` et annonce la destination ;
+      l'import reste le sélecteur de documents. Aucune nouvelle route.
+      *Preuve* : cas mobile de `tests/test_queue_panel.js` (fichier daté, `playlist.json` réécrit,
+      destination annoncée, échec signalé).
+      *Reste* : aller-retour au doigt sur émulateur.
 
 ### P2 — parité de confort
 
@@ -100,9 +113,15 @@ manquantes et leur conséquence réelle :
 
 - [ ] **M7. Campagne appareil physique** : mode DJ (qualité + réglages conservés), touches média
       dans les 3 modes, arrière-plan > 10 min, rotation, safe area, batterie.
-- [ ] **M8. Mesure audio du mode DJ** — enregistrer la sortie et comparer le spectre IFrame vs
-      DJ pour objectiver ou écarter la gêne ressentie (« le son DJ est dégradé »). Sans mesure,
-      la remarque restera sans réponse.
+- [x] **M8. Mesure audio du mode DJ** — comparaison bande par bande du MP3 servi
+      contre le flux d'origine (opus 160 kbps, 48 kHz), sur un morceau réel du cache :
+      à l'ancien réglage (`--audio-quality 5`, ~124 kbps) le SNR tombait à **8,7 dB entre
+      5 et 10 kHz** (le haut du spectre aussi bruyant que le signal : cymbales brouillées,
+      aigus éteints). Passé à `q0` (~235 kbps) le même SNR monte à **19,9 dB** (5–10 kHz)
+      et **20,4 dB** (10–16 kHz), soit ~10 dB de mieux sur tout l'aigu. Côté appareil,
+      `AudioCache` encode désormais en `-q:a 0` et un test instrumenté vérifie que
+      l'encodeur embarqué sort bien > 200 kbps (et non un encodeur de repli).
+      *Reste* : écoute comparative au casque sur le téléphone de l'utilisateur.
 - [ ] **M9. Préparation Play Store** — voir `docs/publication-stores-android.md` (AAB signé,
       politique de confidentialité, captures). Non commencé dans le code.
 
@@ -137,7 +156,7 @@ cela se produit, la bonne réponse est de rendre ce délai proportionnel à la d
 
 Côté Android, **aucun de ces réglages n'est lu** : `LocalServer` ne sert ni `POST /api/config` ni
 cette table, et `AudioCache` n'a pas de durée maximale. C'est exactement pourquoi l'onglet
-« Serveur » y est trompeur (M2).
+« Serveur » y était trompeur : il est désormais retiré de la modale dans l'app (M2).
 
 ## 7. Ce qu'il ne faut pas refaire
 

@@ -20,7 +20,7 @@ Vérifié : build debug et release OK, l'app charge la page et exécute le JS (`
 
 ### Mode DJ embarqué (16/12/2026)
 
-- `AudioCache.kt` : yt-dlp (API Python) → téléchargement → `ffmpeg-kit` → MP3 96 kbps dans `cache/audio/<id>.mp3`, un verrou par piste, étapes `extract`/`download`/`convert` exposées par `/api/progress/:id`.
+- `AudioCache.kt` : yt-dlp (API Python) → téléchargement → `ffmpeg-kit` → MP3 LAME `-q:a 0` (VBR ~235 kbps) dans `cache/audio/<id>.mp3`, un verrou par piste, étapes `extract`/`download`/`convert` exposées par `/api/progress/:id`.
 - Routes servies : `/api/streams/:id` (JSON compatible Piped, `audioStreams[].url = /api/audio/:id`), `/api/meta/:id`, `/api/video-info/:id`, `/api/audio/:id` (Range, 206), `/api/progress/:id`, `/api/prepare/:id` (202), `/api/download-ready/:id` (HEAD 200/204), `/api/download/:id`. `/api/health` annonce `capabilities.audio = true`, ce qui active le mode DJ côté client.
 - yt-dlp est épinglé en wheel dans `assets/python/` (`yt_dlp-2026.12.12-py3-none-any.whl`, importé par zipimport et placé avant la version de l'AAR). Raison : l'AAR `yt-dlp-android:2.0.2` embarque yt-dlp 2026.6.9, qui renvoie `HTTP 403` sur toutes les URL média, et refuse la mise à jour in-app. Mettre à jour = remplacer le wheel dans `assets/python` + la constante `YT_DLP_WHEEL`.
 - `dev.ffmpegkit-maintained:ffmpeg-kit-audio:8.1.9` fournit l'API Java `com.arthenica.ffmpegkit.*` et le binaire ffmpeg (arm64-v8a, x86_64) ; le bundle `bundle-audio-shared-lgpl` seul ne contient que `libffmpegkit.so`, sans classes Java.
@@ -30,7 +30,7 @@ Vérifié : build debug et release OK, l'app charge la page et exécute le JS (`
 ### Mode SoundCloud embarqué (17/12/2026)
 
 - `Soundcloud.kt` : même extracteur que le mode DJ (wheel yt-dlp épinglé, `scsearch` pour la recherche, `api.soundcloud.com/tracks/<id>` pour la résolution), avec la même validation qu'en desktop — identifiant numérique ou permalien `soundcloud.com/<auteur>/<piste>`, profils/playlists/recherches refusés, pagination 10 par page sur 10 pages, cache de recherche 10 min, ordre stable entre deux lots.
-- Routes servies : `GET /api/sc/search?q=&page=`, `GET /api/sc/resolve?url=`, `GET /api/sc/streams/:id`, `POST /api/sc/prefetch-flags` (aucun aperçu connu → `{"previewOnly":[]}`), plus `?src=sc` sur `/api/audio/:id`, `/api/download/:id`, `/api/download-ready/:id`, `/api/progress/:id`, `/api/prepare/:id`.
+- Routes servies : `GET /api/sc/search?q=&page=`, `GET /api/sc/resolve?url=`, `GET /api/sc/streams/:id`, `POST /api/sc/prefetch-flags` (lot de 4 identifiants, verdicts gardés 1 h, relevés espacés de 12 s, `{"previewOnly":[...]}` ; `/api/health` annonce `scPreviewBatch: 4` pour activer le badge côté `js/search.js`), plus `?src=sc` sur `/api/audio/:id`, `/api/download/:id`, `/api/download-ready/:id`, `/api/progress/:id`, `/api/prepare/:id`.
 - `AudioCache` gère maintenant deux sources : clé de cache `sc:<id>`, fichier `sc-<id>.mp3` (les MP3 YouTube gardent leur nom historique `<id>.mp3`, le cache existant reste valide), verrou et progression par (source, identifiant), format `bestaudio` sans les variantes *preview*.
 - Pistes en aperçu : SoundCloud ne sert qu'un extrait de 30 s pour beaucoup de titres officiels. `Soundcloud.checkPlayable` refuse l'extraction avec un message explicite (« SoundCloud ne fournit qu'un extrait pour cette piste ») au lieu de cacher un MP3 tronqué, et applique la limite de 30 min du mode DJ.
 - `/api/health` annonce `capabilities.soundcloud` et `dependencies.ytDlp` : c'est ce drapeau qui fait apparaître le mode SoundCloud dans le menu du header (`state.soundCloudAvailable`).
@@ -362,7 +362,7 @@ L'app web est autonome → communication RN↔WebView **minimale**. Prévoir un 
 
 Mesures et décisions détaillées : `docs/mobile-architecture.md` §11 (protocole, médianes, changements écartés).
 
-- [x] **Encodage MP3 aligné sur le desktop** : `-q:a 5` (VBR) au lieu de `-b:a 256k` — 2× plus rapide à encoder, MP3 ~49 % plus petits, même qualité que `yt-dlp --audio-quality 5` du serveur web
+- [x] **Encodage MP3 aligné sur le desktop** : `-q:a 5` (VBR) au lieu de `-b:a 256k` — 2× plus rapide à encoder, MP3 ~49 % plus petits, même qualité que `yt-dlp --audio-quality 5` du serveur web. **Révisé ensuite** : la mesure bande par bande contre le flux du fournisseur a montré 8,7 dB de SNR seulement entre 5 et 10 kHz (le haut du spectre presque aussi bruyant que le signal). Passage à `-q:a 0` (~235 kbps, SNR ~20 dB) côté appareil **et** serveur, avec tampon d'encodeur qui purge une fois le cache ; l'APK 1.33-ok embarque ce réglage, un test instrumenté vérifie que l'encodeur du téléphone sort bien > 200 kbps.
 - [x] **Horodatage des étapes audio** : `AudioCache` logue `python init <ms>` et `cold <id> extract/download/convert` (niveau Debug) pour mesurer sans deviner
 - [x] **Préchauffage Python écarté** : 101–144 ms gagnés mais +38 Mo de PSS permanents (126 → 164 Mo)
 - [x] **R8 écarté** : −3,3 Mo d'APK, aucun gain de démarrage, risque de réflexion Chaquopy/NanoHTTPD

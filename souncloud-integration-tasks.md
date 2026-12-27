@@ -20,7 +20,7 @@ Sondes consignées le 26/11/2026 sur la machine locale ; latences indicatives, n
 |---|---|
 | `yt-dlp --flat-playlist -J 'scsearch3:daft punk'` | 3 entrées avec ID, permalink, titre, durée et vignette ; ~11 s à froid. Pas de formats ni de signal fiable d’extrait dans cette liste. |
 | `yt-dlp -J --skip-download 'https://api.soundcloud.com/tracks/88335161'` | Métadonnées accessibles par ID ; ~9 s. |
-| `yt-dlp -x --audio-format mp3 --audio-quality 5 -o … 'https://api.soundcloud.com/tracks/88335161'` | MP3 produit : 246,4 s, 4,05 Mo. |
+| `yt-dlp -x --audio-format mp3 --audio-quality 5 -o … 'https://api.soundcloud.com/tracks/88335161'` | MP3 produit : 246,4 s, 4,05 Mo. Depuis le passage en `--audio-quality 0`, le même flux donne ~8 Mo (~235 kbps) : `server/soundcloud.js` encode désormais à la même qualité que la voie YouTube. |
 | Métadonnées complètes de la piste `339400425` | Durée annoncée de 30 s et seulement des formats `*_preview`. La durée seule ne détecte donc pas les extraits. |
 
 - [x] La [documentation Widget API](https://developers.soundcloud.com/docs/api/html5-widget) confirme `single_active=false`, les options de `widget.load()` et les getters asynchrones.
