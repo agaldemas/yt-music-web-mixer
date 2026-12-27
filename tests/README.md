@@ -2,7 +2,7 @@
 
 Suite Node.js, sans navigateur : chaque fichier `test_*.js` charge le vrai
 module, lui injecte un faux DOM (`jsdom`) ou un faux graphe Web Audio, et sort
-en code 1 à la première assertion en échec. `npm test` enchaîne 60 suites
+en code 1 à la première assertion en échec. `npm test` enchaîne 62 suites
 (`tests/run-all.js`) ; un fichier ajouté doit être enregistré dans ce tableau,
 sinon il ne tourne jamais.
 
@@ -17,7 +17,7 @@ sinon il ne tourne jamais.
 ## Commandes
 
 ```bash
-npm test            # toute la suite (60 fichiers)
+npm test            # toute la suite (62 fichiers)
 npm run check:syntax # node --check sur js/, server/, tests/
 npm run i18n:check   # cohérence des fichiers de locale
 npm run cov          # couverture V8 ligne à ligne (outil, jamais dans npm test)
@@ -128,6 +128,7 @@ Un seul fichier : `node tests/test_playlist_mix.js`.
 | `test_mobile_keepalive.js` | Veille de page en arrière-plan : lecteur silencieux dès qu'un morceau est chargé |
 | `test_mobile_command_poll.js` | Touche du casque relevée par la page (`/api/mobile/command`), y compris page cachée |
 | `test_media_buttons.js` | Play/pause depuis un casque Bluetooth : pause des voies audibles, reprise, relais IFrame rendu à l'embed, anti-rebond |
+| `test_settings_modal.js` | Modale Réglages sur `index.html` réel : l'onglet « Serveur » disparaît quand la page tourne dans l'app Android (`ReactNativeWebView`), onglets et copies d'API maintenus sur le web |
 
 ## Tests de non-régression
 

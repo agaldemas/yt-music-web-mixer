@@ -1341,6 +1341,65 @@ async function waitFor(predicate, label) {
     mobileQueue.dom.window.close();
   }
 
+  // Android : `<a download>` n'écrit rien dans une WebView. L'export JSON doit
+  // partir au serveur local (fichier daté) ET mettre à jour le playlist.json du
+  // dossier, sinon la playlist exportée et le fichier relu par le desktop
+  // divergent. L'utilisateur doit savoir où le fichier a été déposé.
+  {
+    const expDom = makeDom();
+    const eWin = expDom.win;
+    eWin.ReactNativeWebView = { postMessage() {} };
+    eWin.LocalAPI = {
+      available: () => true,
+      fetch: () => Promise.resolve({ ok: false, status: 501, json: () => Promise.resolve({ error: 'not_implemented' }) }),
+    };
+    eWin.PlaylistMix = { init() {}, status: () => ({ running: false }) };
+    const playlistWrites = [];
+    eWin.FolderLibrary = Object.assign({}, eWin.FolderLibrary, {
+      hasDirectory: () => true,
+      writePlaylist: (text) => { playlistWrites.push(text); return Promise.resolve(true); },
+    });
+    const saves = [];
+    let failSave = false;
+    eWin.MobileSave = {
+      available: () => true,
+      save: (blob, name) => {
+        saves.push({ name, size: blob && blob.size });
+        return failSave
+          ? Promise.reject(new Error('save_failed'))
+          : Promise.resolve({ ok: true, target: 'downloads', location: 'Download/' + name, name });
+      },
+      label: (result) => (result && (result.path || result.location)) || '',
+    };
+    eWin.QueuePanel.init();
+    await tick();
+    await eWin.QueuePanel.importJson(JSON.stringify({
+      items: [{ id: 'EXPORTTRK01', src: 'yt', title: 'Export track' }],
+    }));
+    ok(eWin.QueuePanel.count() === 1, 'playlist mobile prête pour l’export JSON');
+    const notice = eWin.document.getElementById('queue-notice');
+
+    eWin.document.getElementById('queue-save-json').click();
+    await waitFor(() => saves.length === 1 && playlistWrites.length === 1,
+      'export mobile : fichier daté écrit et playlist.json du dossier réécrit');
+    ok(/^playlist-\d{4}-\d{2}-\d{2}-\d{4}\.json$/.test(saves[0].name),
+      'le fichier exporté porte la date complète (' + saves[0].name + ')');
+    const exported = JSON.parse(playlistWrites[0]);
+    ok(exported.items.length === 1 && exported.items[0].id === 'EXPORTTRK01',
+      'playlist.json du dossier reçoit la playlist telle qu’elle est exportée');
+    ok(!notice.hidden && notice.textContent.indexOf('Download/' + saves[0].name) !== -1,
+      'la destination de l’export est annoncée, pas seulement tentée');
+
+    failSave = true;
+    const failedSaves = saves.length;
+    eWin.document.getElementById('queue-save-json').click();
+    await waitFor(() => saves.length === failedSaves + 1 && notice.textContent.indexOf('impossible') !== -1,
+      'échec de l’export signalé dans la ligne de statut');
+    ok(notice.textContent.indexOf('{{path}}') === -1 && notice.textContent.indexOf('playlist.exportFailed') === -1,
+      'message d’échec traduit, sans clé ni gabarit brut');
+    expDom.dom.window.close();
+  }
+
   // --- Ordre aléatoire (🔀) --------------------------------------------
   {
     // DOM dédié : huit entrées stables, l'ordre de lecture est le seul objet

@@ -1591,15 +1591,6 @@
     if (typeof window.Blob !== 'function' || !window.URL
       || typeof window.URL.createObjectURL !== 'function') return false;
     var blob = new window.Blob([text], { type: 'application/json' });
-    // Android : `<a download>` ne télécharge rien dans une WebView ; l'export
-    // part au serveur local, qui écrit dans le dossier associé ou Téléchargements.
-    var mobileSave = window.MobileSave;
-    if (mobileSave && typeof mobileSave.available === 'function' && mobileSave.available()) {
-      mobileSave.save(blob, name).catch(function (err) {
-        if (window.console) console.warn('queue-panel: export JSON impossible — ' + (err && err.message ? err.message : err));
-      });
-      return true;
-    }
     var url = window.URL.createObjectURL(blob);
     var link = document.createElement('a');
     link.href = url;
@@ -1612,9 +1603,37 @@
     return true;
   }
 
+  // Android : `<a download>` n'écrit rien dans une WebView. Les octets partent
+  // au serveur local, qui dépose le fichier daté dans le dossier associé (ou
+  // Téléchargements) ; le playlist.json du dossier est réécrit dans la même
+  // passe, pour que le fichier relu par le desktop suive la playlist exportée.
+  function saveJsonMobile(text, name) {
+    var save = window.MobileSave;
+    if (!save || typeof save.available !== 'function' || !save.available()
+      || typeof save.save !== 'function') return Promise.resolve(false);
+    var FL = window.FolderLibrary;
+    var folderWrite = FL && typeof FL.hasDirectory === 'function' && FL.hasDirectory()
+      && typeof FL.writePlaylist === 'function'
+      ? Promise.resolve().then(function () { return FL.writePlaylist(text); }).catch(function () { return false; })
+      : Promise.resolve(null);
+    return save.save(new window.Blob([text], { type: 'application/json' }), name)
+      .then(function (result) {
+        var where = typeof save.label === 'function' ? save.label(result) : '';
+        folderNotice('playlist.exportSaved', { path: where || name });
+        return folderWrite.then(function () { return true; });
+      })
+      .catch(function () {
+        folderNotice('playlist.exportFailed');
+        return folderWrite.then(function () { return false; });
+      });
+  }
+
   function saveJson() {
     if (!state.items.length) return false;
-    return download(JSON.stringify(serialize(), null, 2), jsonFileName());
+    var text = JSON.stringify(serialize(), null, 2);
+    var name = jsonFileName();
+    if (window.ReactNativeWebView) return saveJsonMobile(text, name);
+    return download(text, name);
   }
 
   // Vider la liste affichée. Une playlist locale n'est vidée qu'en mémoire ;
@@ -1845,12 +1864,16 @@
       'playlist.folderNoAudio': 'Aucun morceau audio : playlist et playlist.json mis à jour, avec 0 piste.',
       'playlist.folderWriteFailed': 'Playlist créée depuis le dossier, mais impossible de mettre à jour playlist.json.',
       'playlist.folderServerFailed': 'Playlist et playlist.json mises à jour localement, mais la synchronisation du serveur n’a pas pu être confirmée.',
+      'playlist.exportSaved': 'Playlist exportée : {{path}}',
+      'playlist.exportFailed': 'Export de la playlist impossible.',
       'playlist.folderOperationFailed': 'Impossible de lire le dossier sélectionné.',
     };
     var message = window.I18n && typeof window.I18n.t === 'function'
       ? window.I18n.t(key, params)
       : String(messages[key] || messages['playlist.folderOperationFailed'])
-        .replace('{{count}}', String(params && params.count !== undefined ? params.count : ''));
+        .replace(/\{\{(\w+)\}\}/g, function (match, name) {
+          return params && params[name] !== undefined ? String(params[name]) : match;
+        });
     if (!els.notice) return;
     if (state.noticeTimer) clearTimeout(state.noticeTimer);
     // Vider d'abord : deux avis de même texte se succèdent (deux dossiers

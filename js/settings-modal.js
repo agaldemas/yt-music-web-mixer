@@ -286,6 +286,17 @@
       });
     });
 
+    // Android : les limites d'extraction vivent dans le serveur embarqué, qui ne
+    // les lit pas (`AudioCache` n'a ni durée maximale ni délai yt-dlp). L'onglet
+    // « Serveur » n'y ferait qu'annoncer un réglage sans effet : il n'est pas
+    // proposé du tout, plutôt que de laisser croire à un enregistrement.
+    if (window.ReactNativeWebView) {
+      const serverTabBtn = modal.querySelector('.modal-tab-btn[data-tab="tab-server"]');
+      const serverPane = document.getElementById('tab-server');
+      if (serverTabBtn && serverTabBtn.parentNode) serverTabBtn.parentNode.removeChild(serverTabBtn);
+      if (serverPane && serverPane.parentNode) serverPane.parentNode.removeChild(serverPane);
+    }
+
     if (btnSaveServerCfg) {
       btnSaveServerCfg.addEventListener('click', async function () {
         const dur = Number(cfgMaxDuration ? cfgMaxDuration.value : 0);
