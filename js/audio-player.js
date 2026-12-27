@@ -310,7 +310,7 @@
       }
       try {
         onError({
-          code: state.sourceKind === 'local' ? 'local-file' : state.sourceKind === 'soundcloud' ? (err && err.code) || 'sc-audio' : 0,
+          code: state.sourceKind === 'local' ? (err && err.code) || 'local-file' : state.sourceKind === 'soundcloud' ? (err && err.code) || 'sc-audio' : 0,
           message: message,
           originalEvent: err,
         });
@@ -619,6 +619,31 @@
       }
       if (state.sourceKind === 'local') {
         state.pendingPlay = false;
+        const src = audio.currentSrc || audio.src || '';
+        // Sur mobile, une piste de playlist ou de dossier passe par
+        // /api/mobile-folder/file : le fichier reste intact alors que le
+        // dossier (clé USB démontée à l'inactivité) a disparu. `audio.error`
+        // ne distingue pas les deux, la sonde si — sans elle l'utilisateur
+        // lisait « fichier introuvable » pour une clé débranchée.
+        if (/\/api\/mobile-folder\/file/.test(src)) {
+          const probe = (window.LocalAPI && typeof window.LocalAPI.fetch === 'function')
+            ? function (url, opts) { return window.LocalAPI.fetch(url, opts); }
+            : function (url, opts) { return fetch(url, opts); };
+          probe(src, { method: 'HEAD' }).then(function (res) {
+            if (res && res.status === 410) {
+              const gone = new Error('Dossier ou clé USB injoignable (démontée). Rebranchez-la puis rejouez la piste.');
+              gone.code = 'folder-unreachable';
+              return reportLoadError(gone);
+            }
+            if (res && res.status === 404) {
+              return reportLoadError(new Error('Fichier absent du dossier associé : il a peut-être été renommé ou déplacé.'));
+            }
+            return reportLoadError(new Error('Fichier local introuvable ou illisible.'));
+          }).catch(function () {
+            reportLoadError(new Error('Fichier local introuvable ou illisible. Vérifiez le dossier associé ou MUSIC_ROOT.'));
+          });
+          return;
+        }
         reportLoadError(new Error('Fichier local introuvable ou illisible. Vérifiez le dossier associé ou MUSIC_ROOT.'));
         return;
       }

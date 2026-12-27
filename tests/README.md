@@ -34,7 +34,7 @@ Un seul fichier : `node tests/test_playlist_mix.js`.
 |---|---|
 | `test_audio_engine.js` | Graphe partagé : crossfade, EQ, filtre, cycle de vie (mock Web Audio) |
 | `test_audio_engine_voice.js` | Crossfade en rampe, décodage XHR, rate/seek du scratch, chaîne voix-off |
-| `test_audio_player.js` | `AudioPlayer` : lecture, chargement local, changement de source |
+| `test_audio_player.js` | `AudioPlayer` : lecture, chargement local, changement de source ; erreur d'une piste de dossier SAF nommée par une sonde (`410` clé démontée / `404` fichier retiré) |
 | `test_mixer.js` | Crossfader, transport, synchronisation, bascule de mode |
 | `test_bpm_detector.js` | Détection BPM et sync sur analyseurs synthétiques |
 | `test_mixer_bar_layout.js` | Barre du bas sur plusieurs lignes (jamais de défilement horizontal) et badge BPM qui rétrécit dans le cadre du deck, sans suffixe « BPM » |

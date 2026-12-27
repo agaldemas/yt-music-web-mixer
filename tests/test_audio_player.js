@@ -143,6 +143,38 @@ assert('un MP3 local de plus de 30 minutes se charge sans erreur de durée',
  await new Promise(resolve => setImmediate(resolve));
  assert('une URL de MP3 locale introuvable remonte comme erreur de lecture', errors.some(e => e.code === 'local-file'));
 
+ // Clé USB démontée : la piste du dossier SAF reste « introuvable » pour
+ // `audio.error`, la sonde HEAD de la route doit nommer la vraie cause.
+ const probeCases = [
+   { status: 410, pattern: /clé USB injoignable/, code: 'folder-unreachable', label: 'un dossier SAF démonté est nommé (410)' },
+   { status: 404, pattern: /absent du dossier associé/, code: 'local-file', label: 'un fichier retiré du dossier est distingué (404)' },
+ ];
+ for (const c of probeCases) {
+   const pGone = AP.createAudioPlayer('D', { onError: (err) => errors.push(err) });
+   fetchImpl = (url, opts) => Promise.resolve({
+     ok: true, status: 200, headers: { get: () => 'audio/mpeg' },
+     arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2, 3]).buffer),
+   });
+   await pGone.loadLocalFile('/api/mobile-folder/file?path=Piste-1.mp3');
+   fetchImpl = (url, opts) => Promise.resolve({ ok: false, status: c.status, headers: { get: () => null } });
+   pGone._getAudioElement()._triggerError(4);
+   await new Promise((resolve) => setTimeout(resolve, 10));
+   const last = errors.at(-1) || {};
+   assert(c.label, c.pattern.test(last.message || '') && last.code === c.code);
+   pGone.dispose();
+ }
+ const pDead = AP.createAudioPlayer('D', { onError: (err) => errors.push(err) });
+ fetchImpl = (url, opts) => Promise.resolve({
+   ok: true, status: 200, headers: { get: () => 'audio/mpeg' },
+   arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2, 3]).buffer),
+ });
+ await pDead.loadLocalFile('/api/mobile-folder/file?path=Piste-2.mp3');
+ fetchImpl = () => Promise.reject(new Error('réseau coupé'));
+ pDead._getAudioElement()._triggerError(4);
+ await new Promise((resolve) => setTimeout(resolve, 10));
+ assert('une sonde muette garde le message générique', /introuvable ou illisible/.test((errors.at(-1) || {}).message || ''));
+ pDead.dispose();
+
  const pNamedLocal = AP.createAudioPlayer('C', {});
  window.state.players.C = pNamedLocal;
  await pNamedLocal.loadLocalFile('/api/library/file?path=Album%2F01%20-%20Titre.mp3&t=jeton');
