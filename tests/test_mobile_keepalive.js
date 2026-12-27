@@ -39,6 +39,7 @@ function load(stateValue, options = {}) {
     },
   };
   const window = { ReactNativeWebView: {}, state: stateValue };
+  if (options.mediaButtons) window.MediaButtons = options.mediaButtons;
   const logs = [];
   window.MobileLog = { add: (line) => logs.push(line) };
   const sandbox = {
@@ -87,6 +88,50 @@ async function run() {
     const env = load({ videoIds: {}, localQueuePaths: { B: 'x.mp3' } });
     await new Promise((resolve) => setImmediate(resolve));
     assert('veille lancée aussi pour un fichier local', env.api.isRunning() === true);
+  }
+
+  // Cas mesuré sur appareil : la playlist d'un dossier (clé USB) charge un
+  // fichier local *servi par le serveur*. `videoIds`/`localQueuePaths` restent
+  // vides — seul le lecteur se souvient de `lastLocalPath`. La veille
+  // s'arrêtait donc au démarrage du mix, et la page gelée au bout de quelques
+  // minutes ne recevait plus la touche du casque.
+  console.log('fichier local servi par URL (playlist, mix, clé USB)');
+  {
+    const player = { getPlayerState: () => 2, getDuration: () => 200, lastLocalPath: 'x.mp3', lastLocalFileName: 'x.mp3' };
+    const mediaButtons = { hasTrack: (deck) => deck === 'A' && !!player.lastLocalPath };
+    const env = load(
+      { videoIds: { A: '' }, localQueuePaths: { A: '' }, sourceKind: { A: 'local' }, players: { A: player } },
+      { mediaButtons },
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    assert('veille lancée sur un fichier local servi par URL', env.api.isRunning() === true);
+    assert('un seul <audio> de veille', env.created.length === 1, env.created.length);
+    env.api.tick();
+    assert('la veille tient au relevé suivant', env.api.isRunning() === true);
+  }
+
+  console.log('règle de MediaButtons prioritaire');
+  {
+    // `hasTrack` de MediaButtons est la règle unique : elle voit des cas que
+    // l'état global ne décrit pas (fichier servi par URL).
+    const env = load({ videoIds: {}, localQueuePaths: {} }, {
+      mediaButtons: { hasTrack: (deck) => deck === 'B' },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert('veille lancée quand MediaButtons annonce un morceau', env.api.isRunning() === true);
+  }
+
+  console.log('veille interrompue par le système');
+  {
+    const env = load({ videoIds: { A: 'abc' }, localQueuePaths: {} });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert('veille lancée', env.api.isRunning() === true);
+    // Une interruption audio met l'élément en pause : sans relance, la page
+    // redevient gelable et la touche se perd.
+    env.created[0].pause();
+    env.api.tick();
+    assert('la veille relance son élément', env.created[0].paused === false);
+    assert('un seul <audio>, pas de doublon', env.created.length === 1, env.created.length);
   }
 
   console.log('morceau déchargé');

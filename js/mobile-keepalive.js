@@ -64,19 +64,45 @@
     return el;
   }
 
-  /** Une voie tient-elle un morceau ? C'est la seule condition. */
+  /**
+   * Une voie tient-elle un morceau ? Une seule règle, celle de `MediaButtons`
+   * (`hasTrack`) : id YouTube, chemin de playlist ou dernier chargement de la
+   * voie. Un fichier local servi par le serveur — playlist du dossier, mix,
+   * clé USB — n'a ni id ni chemin de queue : seule la voie se souvient de son
+   * `lastLocalPath`/`lastLocalFileName`. Tester `videoIds` seul laissait donc
+   * la veille s'arrêter au démarrage du mix, et la page gelée au bout de
+   * quelques minutes emportait la touche du casque avec elle.
+   */
   function hasLoadedTrack() {
+    var buttons = window.MediaButtons;
+    if (buttons && typeof buttons.hasTrack === 'function') {
+      try {
+        if (buttons.hasTrack('A') || buttons.hasTrack('B')) return true;
+      } catch (e) { /* module pas encore chargé */ }
+    }
     var s = window.state;
     if (!s) return false;
     var ids = s.videoIds || {};
     var local = s.localQueuePaths || {};
     if (ids.A || ids.B || local.A || local.B) return true;
     var paths = s.localPaths || {};
-    return !!(paths.A || paths.B);
+    if (paths.A || paths.B) return true;
+    // Repli avant que `media-buttons.js` ne soit évalué (premier tick).
+    var kinds = s.sourceKind || {};
+    return !!(kinds.A === 'local' || kinds.B === 'local');
   }
 
   function start() {
-    if (running) return;
+    if (running) {
+      // L'élément a pu être mis en pause sans nous (interruption audio du
+      // système, changement de focus) : plus aucun média ne joue alors et la
+      // page redevient gelable. Une veille qui ne se relance pas ne sert à rien.
+      if (el && el.paused) {
+        var revived = el.play();
+        if (revived && typeof revived.catch === 'function') revived.catch(function () {});
+      }
+      return;
+    }
     running = true;
     var a = ensureElement();
     var started = a.play();
