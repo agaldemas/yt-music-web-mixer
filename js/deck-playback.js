@@ -61,7 +61,22 @@
       : Promise.resolve(null);
     return resolveFile.then(function (file) {
       if (file && window.YTMixerApp && typeof window.YTMixerApp.loadQueuedLocalFile === 'function') {
-        return window.YTMixerApp.loadQueuedLocalFile(deck, file, item.path, item.cueAt);
+        // Sur mobile `resolve` rend l'URL du dossier SAF, pas un `File` : on
+        // sonde la route avant de charger. Une clé USB que le système a
+        // démontée à l'inactivité répond 410 (« folder-unreachable ») et le
+        // bandeau doit le dire, au lieu du « fichier illisible » générique
+        // levé par l'erreur du lecteur audio.
+        if (typeof file !== 'string' || !window.LocalAPI || typeof window.LocalAPI.fetch !== 'function') {
+          return window.YTMixerApp.loadQueuedLocalFile(deck, file, item.path, item.cueAt);
+        }
+        return window.LocalAPI.fetch(file, { method: 'HEAD' }).then(function (res) {
+          if (res.status === 410) {
+            var gone = new Error('Dossier ou clé USB injoignable (démontée). Rebranchez-la puis rejouez la piste.');
+            gone.code = 'folder-unreachable';
+            throw gone;
+          }
+          return window.YTMixerApp.loadQueuedLocalFile(deck, file, item.path, item.cueAt);
+        });
       }
       if (ML && ML.available() && window.YTMixerApp && typeof window.YTMixerApp.loadLocalUrl === 'function') {
         return ML.playableUrl(item.path).then(function (url) {

@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
@@ -34,10 +35,15 @@ object MobileFolderStore {
         if (treeUri != null) return
         val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(URI_KEY, null)
             ?: return
+        val uri = try { Uri.parse(stored) } catch (_: Exception) { return }
+        // Le scan peut échouer légitimement au démarrage : clé USB pas encore
+        // montée, fournisseur endormi. On garde l'URI persistée — l'oublier ici
+        // rendait la playlist muette jusqu'au prochain choix de dossier — et
+        // chaque lecture retentera le scan (`open`).
         try {
-            select(context, Uri.parse(stored), persist = false)
+            select(context, uri, persist = false)
         } catch (_: Exception) {
-            clear()
+            treeUri = uri
         }
     }
 
@@ -84,7 +90,13 @@ object MobileFolderStore {
     @Synchronized
     fun refresh(context: Context) {
         val tree = treeUri ?: return
-        val scanned = scan(context, tree, DocumentsContract.getTreeDocumentId(tree))
+        // Un fournisseur injoignable (clé USB démontée) lève une exception :
+        // on garde alors l'instantané précédent, et la lecture répond 410.
+        val scanned = try {
+            scan(context, tree, DocumentsContract.getTreeDocumentId(tree))
+        } catch (_: Exception) {
+            return
+        }
         files = scanned.first
         dirs = scanned.second
     }
@@ -202,6 +214,38 @@ object MobileFolderStore {
     fun file(path: String): Uri? {
         if (path.isBlank() || path.startsWith('/') || path.split('/').any { it.isBlank() || it == "." || it == ".." }) return null
         return files[path]?.uri
+    }
+
+    /** Open document: its URI, a live descriptor, and the size read from it. */
+    class Opened(val uri: Uri, val descriptor: ParcelFileDescriptor, val size: Long)
+
+    /**
+     * Opens [path] for streaming, re-scanning the tree once when the cached
+     * document no longer answers.
+     *
+     * A USB stick is unmounted by the system when it idles, then remounted: its
+     * cached size goes stale and a document id can come back different, which
+     * used to leave every playlist row answering 404 until the user picked the
+     * folder again. The size is taken from the descriptor, never from the scan
+     * snapshot — a stale Content-Length truncated playback to the previous
+     * file's length and the `<audio>` element then reported an unreadable file.
+     */
+    @Synchronized
+    fun open(context: Context, path: String): Opened? {
+        openOnce(context, path)?.let { return it }
+        refresh(context)
+        return openOnce(context, path)
+    }
+
+    private fun openOnce(context: Context, path: String): Opened? {
+        val uri = file(path) ?: return null
+        val descriptor = try {
+            context.contentResolver.openFileDescriptor(uri, "r")
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val size = try { descriptor.statSize } catch (_: Exception) { -1L }
+        return Opened(uri, descriptor, size)
     }
 
     /** A file name, never a path: no separator, no traversal, no control byte. */

@@ -2,6 +2,7 @@ package com.ytmusicmixer.app
 
 import android.content.Context
 import android.content.res.AssetManager
+import android.os.ParcelFileDescriptor
 import org.json.JSONObject
 import fi.iki.elonen.NanoHTTPD
 import java.io.ByteArrayInputStream
@@ -576,18 +577,22 @@ class LocalServer(
     /** Streams a selected SAF audio file without copying it into app storage. */
     private fun mobileFolderFile(session: IHTTPSession): Response {
         val path = session.parms["path"] ?: return json(Response.Status.BAD_REQUEST, """{"error":"missing_path"}""")
-        val uri = MobileFolderStore.file(path) ?: return json(Response.Status.NOT_FOUND, """{"error":"not_found"}""")
-        val length = MobileFolderStore.size(path).takeIf { it >= 0 } ?: try {
-            context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
-        } catch (_: Exception) { -1L }
+        if (!MobileFolderStore.isSelected()) {
+            return json(Response.Status.NOT_FOUND, """{"error":"not_found"}""")
+        }
+        // `open` rouvre le document et relit sa taille : une clé USB démontée
+        // puis remontée laisse une taille et un identifiant périmés dans le
+        // dernier scan, ce qui tronquait le flux ou répondait 404 pour toujours.
+        val opened = MobileFolderStore.open(context, path)
+            ?: return json(Response.Status.GONE, """{"error":"folder-unreachable","code":"folder-unreachable"}""")
+        val length = opened.size
         val mime = MobileFolderStore.mimeType(path)
         if (length > 0) {
             val range = session.headers["range"]
             val parsed = range?.let { parseRange(it, length) }
             if (parsed != null) {
                 val (start, end) = parsed
-                val stream = context.contentResolver.openInputStream(uri)
-                    ?: return json(Response.Status.NOT_FOUND, """{"error":"not_found"}""")
+                val stream = ParcelFileDescriptor.AutoCloseInputStream(opened.descriptor)
                 stream.skipFully(start)
                 return newFixedLengthResponse(Response.Status.PARTIAL_CONTENT, mime, stream, end - start + 1).apply {
                     addHeader("Accept-Ranges", "bytes")
@@ -595,15 +600,13 @@ class LocalServer(
                     addHeader("Cache-Control", "no-store")
                 }
             }
-            val stream = context.contentResolver.openInputStream(uri)
-                ?: return json(Response.Status.NOT_FOUND, """{"error":"not_found"}""")
+            val stream = ParcelFileDescriptor.AutoCloseInputStream(opened.descriptor)
             return newFixedLengthResponse(Response.Status.OK, mime, stream, length).apply {
                 addHeader("Accept-Ranges", "bytes")
                 addHeader("Cache-Control", "no-store")
             }
         }
-        val stream = context.contentResolver.openInputStream(uri)
-            ?: return json(Response.Status.NOT_FOUND, """{"error":"not_found"}""")
+        val stream = ParcelFileDescriptor.AutoCloseInputStream(opened.descriptor)
         return newChunkedResponse(Response.Status.OK, mime, stream).apply {
             addHeader("Accept-Ranges", "bytes")
             addHeader("Cache-Control", "no-store")

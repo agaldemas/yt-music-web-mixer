@@ -413,4 +413,27 @@ class LocalServerTest {
             MobileFolderStore.clear()
         }
     }
+
+    @Test
+    fun folderFileAnswersGoneWhileTheSelectedTreeIsUnreachable() {
+        // Clé USB démontée à l'inactivité : l'URI du dossier est toujours
+        // persistée mais aucun document ne répond plus. La route doit le dire
+        // (410 folder-unreachable) au lieu d'un 404 « fichier absent », qui
+        // laissait croire que le morceau avait disparu de la playlist.
+        MobileFolderStore.clear()
+        val preferences = context.getSharedPreferences("mobile-folder", Context.MODE_PRIVATE)
+        preferences.edit()
+            .putString("tree-uri", "content://com.ytmusicmixer.absent/tree/absent%3Aroot")
+            .commit()
+        try {
+            MobileFolderStore.initialize(context)
+            assertTrue("l'URI persistée survit à un scan impossible", MobileFolderStore.isSelected())
+            val reply = request("/api/mobile-folder/file?path=Piste-1.mp3")
+            assertEquals(410, reply.code)
+            assertTrue(reply.body.contains("folder-unreachable"))
+        } finally {
+            preferences.edit().remove("tree-uri").commit()
+            MobileFolderStore.clear()
+        }
+    }
 }

@@ -149,6 +149,30 @@ win.YTMixerApp.loadQueuedLocalFile = function (deck, file, filePath, cueAt) {
       'l’échec est signalé sur la voie (showDeckError du boot)');
   }
 
+  // --- Mobile : dossier SAF démonté (410) puis remonté ---------------------
+  {
+    win.PlaylistMix.status = () => ({ running: false });
+    state.players.A.status = 2;
+    state.players.B.status = 2;
+    // Sur mobile `FolderLibrary.resolve` rend l'URL du dossier, jamais un File.
+    win.FolderLibrary.resolve = () => Promise.resolve('/api/mobile-folder/file?path=' + encodeURIComponent(row.path));
+    calls.loads.length = 0;
+    let probes = 0;
+    win.LocalAPI = { fetch() { probes += 1; return Promise.resolve({ ok: false, status: 410 }); } };
+    let gone = '';
+    try { await win.YTMixerApp.playQueueItem(row); } catch (error) { gone = error.message; }
+    assert.strictEqual(probes, 1, 'une seule sonde HEAD sur le fichier du dossier');
+    assert.match(gone, /clé USB injoignable/, 'un dossier démonté est annoncé comme tel');
+    assert.strictEqual(calls.loads.length, 0, 'rien n’est chargé sur un dossier injoignable');
+
+    probes = 0;
+    win.LocalAPI = { fetch() { probes += 1; return Promise.resolve({ ok: true, status: 200 }); } };
+    await win.YTMixerApp.playQueueItem(row);
+    assert.strictEqual(probes, 1, 'un dossier joignable est sondé une fois');
+    assert.strictEqual(calls.loads.length, 1, 'puis le fichier du dossier est chargé');
+    assert.strictEqual(calls.loads[0].filePath, row.path, 'le chargement garde le chemin relatif de la ligne');
+  }
+
   console.log('Playlist row play: deck selection, crossfade, automatic resume, and local-file fallback verified.');
 })().catch((error) => {
   console.error(error);
