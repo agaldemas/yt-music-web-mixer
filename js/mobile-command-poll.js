@@ -36,10 +36,20 @@
   }
 
   var busy = false;
+  // Dernier relevé réussi. Un trou de plusieurs secondes prouve que la page
+  // n'a pas tourné (page gelée, minuteurs suspendus) : sans cette ligne, la
+  // panne se confond avec « la touche n'arrive pas ».
+  var lastPollAt = 0;
+  var GAP_MS = 3000;
 
   function poll() {
     if (busy) return;
     busy = true;
+    var now = Date.now();
+    if (lastPollAt && now - lastPollAt > GAP_MS) {
+      log('relevé suspendu ' + Math.round((now - lastPollAt) / 1000) + ' s (page gelée ?)');
+    }
+    lastPollAt = now;
     var timer = setTimeout(function () { busy = false; }, 2000);
     fetch('/api/mobile/command', { cache: 'no-store' })
       .then(function (response) { return response.ok ? response.json() : null; })

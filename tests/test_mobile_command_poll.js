@@ -24,6 +24,7 @@ function load(options = {}) {
   const calls = [];
   const logs = [];
   let cookie = options.cookie || null;
+  let nowMs = options.now || 1_000_000;
   const window = {
     ReactNativeWebView: {},
     MediaButtons: {
@@ -39,6 +40,7 @@ function load(options = {}) {
     setTimeout: (fn, ms) => ({ fn, ms }),
     clearTimeout: () => {},
     setInterval: () => 1,
+    Date: { now: () => nowMs },
     fetch: (url, opts) => {
       cookie = { url, opts };
       if (options.fail) return Promise.reject(new Error('réseau'));
@@ -52,7 +54,10 @@ function load(options = {}) {
   };
   vm.createContext(sandbox);
   vm.runInContext(SOURCE, sandbox, { filename: 'js/mobile-command-poll.js' });
-  return { api: window.MobileCommandPoll, calls, logs, chain: () => sandbox.fetch };
+  return {
+    api: window.MobileCommandPoll, calls, logs, chain: () => sandbox.fetch,
+    advance: (ms) => { nowMs += ms; },
+  };
 }
 
 async function run() {
@@ -110,6 +115,31 @@ async function run() {
     const env = load();
     env.api.apply('pause');
     assert('apply() applique la commande', env.calls.join(',') === 'pause', env.calls);
+  }
+
+  console.log('cadence normale');
+  {
+    const env = load();
+    for (let i = 0; i < 5; i++) {
+      env.api.poll();
+      await new Promise((resolve) => setImmediate(resolve));
+      env.advance(300);
+    }
+    assert('relevés réellement exécutés', env.calls.length === 0 && env.logs.length === 0, env.logs);
+    assert('aucune alerte sur une cadence de 300 ms',
+      !env.logs.some((l) => l.includes('suspendu')), env.logs);
+  }
+
+  console.log('page gelée puis réveillée');
+  {
+    const env = load();
+    env.api.poll();
+    await new Promise((resolve) => setImmediate(resolve));
+    env.advance(9000);
+    env.api.poll();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert('le trou de 9 s est tracé',
+      env.logs.some((l) => l.includes('suspendu 9 s')), env.logs);
   }
 
   console.log(`\nRelevé de commande : ${pass} vérifications passées, ${fail} échec(s).`);
