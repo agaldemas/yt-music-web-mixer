@@ -18,11 +18,37 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms || 0));
 
 // ===== Graphe factice =====
 class Param {
-  constructor(value) { this.value = value; this.calls = []; this.curve = null; }
-  cancelScheduledValues(t) { this.calls.push(['cancel', t]); }
+  constructor(value) {
+    this.value = value;
+    this.calls = [];
+    this.curve = null;
+    // Fenêtre de la courbe en cours : le navigateur refuse tout
+    // setTargetAtTime qui la chevauche (NotSupportedError).
+    this.curveStart = 0;
+    this.curveEnd = 0;
+  }
+  cancelScheduledValues(t) {
+    if (this.curveEnd && this.curveStart >= t) this.curveEnd = this.curveStart;
+    this.calls.push(['cancel', t]);
+  }
+  cancelAndHoldAtTime(t) {
+    if (this.curveEnd && t < this.curveEnd) this.curveEnd = Math.max(this.curveStart, t);
+    this.calls.push(['hold', t]);
+  }
   setValueAtTime(v, t) { this.value = v; this.calls.push(['set', v, t]); }
-  setTargetAtTime(v, t, tc) { this.value = v; this.calls.push(['target', v, t, tc]); }
-  setValueCurveAtTime(curve, t, dur) { this.curve = curve; this.calls.push(['curve', t, dur]); }
+  setTargetAtTime(v, t, tc) {
+    if (this.curveEnd && t >= this.curveStart && t < this.curveEnd) {
+      throw new Error('NotSupportedError: setTargetAtTime overlaps setValueCurveAtTime');
+    }
+    this.value = v;
+    this.calls.push(['target', v, t, tc]);
+  }
+  setValueCurveAtTime(curve, t, dur) {
+    this.curve = curve;
+    this.curveStart = t;
+    this.curveEnd = t + dur;
+    this.calls.push(['curve', t, dur]);
+  }
   linearRampToValueAtTime(v, t) { this.value = v; this.calls.push(['linear', v, t]); }
   named(name) { return this.calls.filter((c) => c[0] === name); }
 }
@@ -180,6 +206,18 @@ function makeAudioEl() {
     'applyCrossfade positionne A à cos(p·π/2)');
   AE.rampCrossfade(9, 1);
   ok(chainA.deckGain.gain.curve[63] < 0.001, 'une cible hors [0..1] est bornée (p=1)');
+
+  // ===== recalage en plein fondu : pas de chevauchement de courbe =====
+  // Le fondu programmé par rampCrossfade se termine souvent à quelques ms du
+  // recalage venant de mixer.applyVolumes() : un setTargetAtTime pendant la
+  // courbe levait NotSupportedError.
+  ctx.currentTime = 0.5;
+  AE.rampCrossfade(1, 1); // courbe 0,5 → 1,5
+  AE.applyCrossfade(0);   // pendant la courbe
+  ok(chainA.deckGain.gain.named('hold').length >= 1,
+    'la courbe en cours est coupée (cancelAndHoldAtTime) avant le setTargetAtTime');
+  ok(Math.abs(chainA.deckGain.gain.value - 1) < 1e-9, 'le gain de A revient à 1 (full A) sans lever');
+  ctx.currentTime = 0;
 
   // ===== decodeDeckBuffer =====
   let thrown = null;

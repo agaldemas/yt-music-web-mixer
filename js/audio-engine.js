@@ -284,6 +284,7 @@
       scratchOffset: 0,
       scratchStartTime: 0,
       scratchSyncRaf: 0,   // handle du requestAnimationFrame de synchro audio↔scratch
+      curveEndsAt: 0,      // fin (ctx.currentTime) de la courbe rampCrossfade en cours
       wasPlayingBeforeScratch: false,  // pour le play() au disengage
       lowShelf: lowShelf,
       midPeak: midPeak,
@@ -359,7 +360,33 @@
     if (!chain || !ctx) return;
     // Ramping fluide via setTargetAtTime : évite les clics si on drag le
     // crossfader rapidement. timeConstant=0.015s → ~50ms de transition.
-    chain.deckGain.gain.setTargetAtTime(value, ctx.currentTime, RAMP_TC);
+    const param = chain.deckGain.gain;
+    // Une courbe de rampCrossfade encore en cours interdit tout
+    // setTargetAtTime qui la chevaucherait (NotSupportedError). Le fondu
+    // programmé se termine souvent à quelques ms de ce recalage : on coupe
+    // la courbe en gardant la valeur atteinte, puis on repart en ramping.
+    if (chain.curveEndsAt && ctx.currentTime < chain.curveEndsAt) {
+      cancelCurve(param, ctx.currentTime);
+      chain.curveEndsAt = 0;
+    }
+    try {
+      param.setTargetAtTime(value, ctx.currentTime, RAMP_TC);
+    } catch (e) {
+      // Filet : courbe planifiée par un autre chemin que rampCrossfade.
+      cancelCurve(param, ctx.currentTime);
+      chain.curveEndsAt = 0;
+      try { param.setTargetAtTime(value, ctx.currentTime, RAMP_TC); } catch (_) { /* ignore */ }
+    }
+  }
+
+  // Interrompt la courbe (setValueCurveAtTime) d'un AudioParam en conservant
+  // la valeur courante : cancelAndHoldAtTime quand il existe, sinon purge
+  // complète des événements planifiés.
+  function cancelCurve(param, at) {
+    if (typeof param.cancelAndHoldAtTime === 'function') {
+      try { param.cancelAndHoldAtTime(at); return; } catch (_) { /* ignore */ }
+    }
+    try { param.cancelScheduledValues(0); } catch (_) { /* ignore */ }
   }
 
   // Applique un crossfade à p ∈ [0..1]. 0 = full A, 1 = full B.
@@ -398,6 +425,7 @@
       // Ancre la valeur de départ : sans ça un setTargetAtTime lancé plus tôt
       // reste planifié et la courbe qui suit produit une discontinuité.
       try { param.setValueAtTime(curve[0], now); } catch (_) { /* ignore */ }
+      chain.curveEndsAt = now + dur;
       try {
         param.setValueCurveAtTime(curve, now, dur);
       } catch (_) {
