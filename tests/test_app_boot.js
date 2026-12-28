@@ -219,6 +219,19 @@ function hasListener(win, selector, type) {
     && typeof win.YTMixerApp.cueTrack === 'function', 'YTMixerApp réexporte le module de lecture');
 
   process.removeListener('unhandledRejection', onRejection);
+
+  // Modern Web Guidance (urgency table) : une erreur de lecture bloque la
+  // suite de l'écoute, donc assertive — `role="alert"` sur le bandeau du deck,
+  // pas une simple région polie.
+  const decks = Array.from(dom.window.document.querySelectorAll('.deck-error'));
+  if (decks.length !== 2) { failures++; console.error('✗ deux bandeaux de deck attendus'); }
+  decks.forEach((el) => {
+    if (el.getAttribute('role') !== 'alert') {
+      failures++;
+      console.error('✗ le bandeau d’erreur du deck doit être annoncé (role="alert")');
+    }
+  });
+
   dom.window.close();
 
   if (failures) {

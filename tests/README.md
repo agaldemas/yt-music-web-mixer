@@ -126,7 +126,7 @@ Un seul fichier : `node tests/test_playlist_mix.js`.
 | `test_sequencer_sample_track.js` | Import d'un sample local : boucle, transport, suppression |
 | `test_mobile_debug_log.js` | Journal dans l'app Android : lignes horodatées, plafond, panneau |
 | `test_mobile_keepalive.js` | Veille de page en arrière-plan : lecteur silencieux dès qu'un morceau est chargé, y compris un fichier local servi par URL (playlist, clé USB, mix) ; relance après une interruption système |
-| `test_mobile_command_poll.js` | Touche du casque relevée par la page (`/api/mobile/command`), y compris page cachée ; un trou de plus de 3 s entre deux relevés est journalisé |
+| `test_mobile_command_poll.js` | Touche du casque relevée par la page (`/api/mobile/command`), y compris page cachée ; un trou de plus de 3 s entre deux relevés est journalisé ; `folder-ejected` / `folder-mounted` publiés à `FolderLibrary` |
 | `test_media_buttons.js` | Play/pause depuis un casque Bluetooth : pause des voies audibles, reprise, relais IFrame rendu à l'embed, anti-rebond |
 | `test_settings_modal.js` | Modale Réglages sur `index.html` réel : l'onglet « Serveur » disparaît quand la page tourne dans l'app Android (`ReactNativeWebView`), onglets et copies d'API maintenus sur le web |
 

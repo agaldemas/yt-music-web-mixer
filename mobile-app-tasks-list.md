@@ -82,6 +82,22 @@ Tests : `tests/test_playlist_mix.js` (6 assertions neuves : tête = morceau jou�
 - [x] Route de fichier SAF : taille relue à chaque requête, rescan d'auto-réparation, `410 folder-unreachable`, URI persistée conservée.
 - [ ] Rejouer le scénario sur un vrai téléphone avec une clé USB qui se démonte (l'émulateur ne peut pas éjecter son stockage).
 
+### Veille du dossier et événements de volume (28/12/2026)
+
+Le démontage vient du système, pas d'un débranchement : aucune application ne peut épingler un volume USB OTG sans root. Deux moyens réduisent la panne à défaut de l'empêcher :
+
+- **Veille** (`FolderWatch.kt`, lancé depuis `MainActivity.onStart`) : tant qu'un dossier est associé, la racine du tree SAF est interrogée toutes les 120 s (`MobileFolderStore.probe`). Un volume sollicité est bien moins souvent traité comme inactif ; c'est le seul levier côté app, aucune application ne pouvant épingler un volume USB OTG sans root. Coût : deux requêtes de provider toutes les deux minutes (liste des racines + document racine), aucune lecture de fichier.
+- **Écoute des volumes** : `StorageManager.registerStorageVolumeCallback` (API 24+) déclenche une sonde immédiate à chaque changement d'état de volume, donc à l'éjection comme au remontage.
+- **Conséquence côté page** : une transition publie `folder-ejected` / `folder-mounted` dans la même file unique que les touches média (`/api/mobile/command`, lue toutes les 300 ms) ; `js/mobile-command-poll.js` les remet à `FolderLibrary.setReachable()`, trace « dossier démonté · clé USB injoignable » / « dossier remonté · playlist relue » et, au remontage, **rescane le dossier** avant de relire les lignes (`QueuePanel.invalidate`) : sans ce rescan, `FolderLibrary.resolve` refusait un chemin absent de son dernier scan et la piste restait « introuvable ». `PlaylistMix.status().folderMissing` tient compte du drapeau : la popup affiche « dossier des MP3 non associé (📁 Depuis dossier) » et le lien vers le sélecteur. `/api/mobile-folder` expose `reachable` (sonde faite sur le worker HTTP, jamais sur le fil principal) et la page le lit dès la restauration du dossier, pour ne pas afficher « joignable » après une relance pendant que la clé est absente.
+- **Rescan de rattrapage** : `FolderLibrary.resolve` retente un scan unique quand le chemin manque au dernier scan (clé remontée entre-temps), avec un garde-fou pour ne jamais boucler.
+- **Distinction 410 / 404** : quand un fichier ne s'ouvre pas, la route sonde la racine — elle répond → `404 not_found` (morceau renommé ou retiré), elle ne répond pas → `410 folder-unreachable` (dossier ou clé hors d'atteinte). Le bandeau couvre les deux cas : « Dossier ou clé USB injoignable (démontée ou dossier renommé). Rebranchez la clé ou réassociez le dossier, puis rejouez la piste. », annoncé en `role="alert"` (Modern Web Guidance : une erreur de lecture bloque la suite de l'écoute, donc assertive).
+
+Tests : `tests/test_mobile_command_poll.js` (7 assertions : publication, journaux, aucune action sur les touches, relecture des lignes au remontage — 5 rouges sans le correctif), `tests/test_playlist_mix.js` (`folderMissing` vrai sur dossier injoignable, faux sur dossier joignable — rouge sans le correctif), `LocalServerTest` (`probeReportsAnUnreachableTreeAndPublishesTheFlag` : sonde fausse, drapeau publié, `"reachable":false` dans la réponse).
+
+- [x] Veille périodique du tree SAF et détection immédiate par changement de volume.
+- [x] Commandes `folder-ejected` / `folder-mounted` jusqu'à la page, `folderMissing` alimenté.
+- [ ] Mesurer sur téléphone l'effet réel de la veille sur la durée de montage d'une clé USB OTG (l'émulateur ne démonte pas son stockage).
+
 ## Tests
 
 Deux suites, exécutables séparément :
