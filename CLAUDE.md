@@ -35,7 +35,7 @@ Dual-deck web DJ mixer: vanilla HTML/JS frontend, Express backend on port 5400 (
 ## 🔴 Technical constraints
 
 1. **No YouTube audio in Web Audio**: the IFrame API cannot supply an `AudioBuffer` or a `MediaElementAudioSourceNode` (cross-origin, no CORS) and Web Audio cannot connect to an iframe. IFrame mode is volume-only and gets no DSP (no EQ, filter, analysis, tempo sync).
-2. **Equal-power crossfade**: `vA = cos(p·π/2)*100`, `vB = sin(p·π/2)*100` with `p = crossfade/100`; IFrame uses `player.setVolume(v)`, DSP uses `GainNode.gain.setTargetAtTime()` on the deck gains.
+2. **Equal-power crossfade**: `vA = cos(p·π/2)*100`, `vB = sin(p·π/2)*100` with `p = crossfade/100`; IFrame uses `player.setVolume(v)`, DSP uses `GainNode.gain.setTargetAtTime()` on the deck gains. A scheduled curve (`rampCrossfade`, `setValueCurveAtTime`) forbids any overlapping `setTargetAtTime` (NotSupportedError): `applyDeckGain` first cuts it in place with `cancelAndHoldAtTime` (value reached is kept), so the recalage landing a few ms before a fade ends never throws.
 3. **Autoplay policy**: players start muted, with an explicit "Enable Sound" button per deck; in DSP, unlock the `AudioContext` with `ctx.resume()` on the first user gesture.
 4. **Search without hardcoded keys**: user-supplied YouTube Data API key in `localStorage`, keyless Piped search (`/search?q=…&filter=videos`) by cascade, or manual URL/ID. Never hardcode a key.
 5. **Vanilla frontend**: no bundler, no framework (React, Vue, Vite, Webpack are out); plain HTML + `<script>` in `js/`. One single shared `AudioContext` for all decks, never one per deck.
