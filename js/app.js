@@ -481,8 +481,9 @@
     window.DeckDj.updateCueLoopUI(deck);
     if (!state.loopActive.A && !state.loopActive.B) window.DeckDj.stopLoopWatch();
 
-    // Le widget SoundCloud conserve le mute jusqu'au geste dédié.
-    if (state.resolvedMode !== 'soundcloud') setDeckMuted(deck, false);
+    // Le son repart actif sur un nouveau morceau, widget SoundCloud compris :
+    // son wrapper démarre muet en interne, unMute() lui rend le volume courant.
+    setDeckMuted(deck, false);
 
     hidePlaceholder(deck);
     clearDeckError(deck);
@@ -902,7 +903,8 @@
       if (id) window.DeckMode.seedLastTrack('youtube', deck, { source: 'youtube', videoId: id, currentTime: 0, wasPlaying: false });
       if (resolved === 'soundcloud') {
         state.sourceKind[deck] = 'soundcloud';
-        state.muted[deck] = true;
+        // Le son reste actif, comme dans les autres modes : le wrapper SoundCloud
+        // démarre muet en interne et deck-mode l'unmute à l'onReady.
         updateMuteButtonUI(deck);
       }
       window.DeckMode.createDeckPlayer(deck, resolved === 'soundcloud' ? '' : id);

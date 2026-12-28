@@ -71,6 +71,12 @@ function setup(hasBackend, scPreviewBatch = 0) {
     assert.equal(menu.hidden, true);
     assert.equal(w.document.activeElement, trigger);
     assert.equal(await w.YTMixerApp.switchResolvedMode('soundcloud'), true);
+    // Le son reste actif par défaut, comme en IFrame et en DJ : le widget
+    // SoundCloud démarre muet en interne, deck-mode l'unmute à l'onReady.
+    assert.equal(w.state.muted.A, false, 'voie A non muette en mode SoundCloud');
+    assert.equal(w.state.muted.B, false, 'voie B non muette en mode SoundCloud');
+    assert.equal($('.deck-mute-btn[data-deck=A]').getAttribute('aria-pressed'), 'true', 'bouton A affiche le son actif');
+    assert.equal($('.deck-mute-btn[data-deck=B]').getAttribute('aria-pressed'), 'true', 'bouton B affiche le son actif');
     await w.state.searches.B.search('https://youtu.be/' + ytB);
     assert.equal(w.state.videoIds.B, '');
     const late = w.state.searches.B.search('late');

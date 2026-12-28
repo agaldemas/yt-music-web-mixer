@@ -571,7 +571,7 @@
       S().videoInfo[deck] = track?.info || null;
       S().localFiles[deck] = track?.file || null;
       S().localQueuePaths[deck] = track?.localPath || '';
-      if (target === 'soundcloud') { S().muted[deck] = true; deps.updateMuteButtonUI(deck); }
+      if (target === 'soundcloud') deps.updateMuteButtonUI(deck);
       createDeckPlayer(deck, unavailable ? '' : track?.videoId, unavailable ? null : track);
       const placeholder = document.querySelector('.player-placeholder[data-deck="' + deck + '"]');
       if (placeholder && target === 'soundcloud') {
