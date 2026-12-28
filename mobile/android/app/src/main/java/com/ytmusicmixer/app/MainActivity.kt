@@ -27,6 +27,9 @@ class MainActivity : ReactActivity() {
       android.webkit.WebView.setWebContentsDebuggingEnabled(true)
     }
     startLocalServer()
+    // Android démonte un volume USB OTG resté inactif : la veille garde le
+    // dossier SAF sollicité et prévient la page quand il disparaît ou revient.
+    FolderWatch.start(this)
   }
 
   override fun onStop() {

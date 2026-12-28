@@ -436,4 +436,31 @@ class LocalServerTest {
             MobileFolderStore.clear()
         }
     }
+
+    @Test
+    fun probeReportsAnUnreachableTreeAndPublishesTheFlag() {
+        // La veille (`FolderWatch`) interroge la racine du dossier associé : le
+        // résultat doit être faux ET publié, sinon la page réessaie de charger
+        // une clé absente et retombe sur un message de fichier illisible.
+        MobileFolderStore.clear()
+        val preferences = context.getSharedPreferences("mobile-folder", Context.MODE_PRIVATE)
+        preferences.edit()
+            .putString("tree-uri", "content://com.ytmusicmixer.absent/tree/absent%3Aroot")
+            .commit()
+        try {
+            MobileFolderStore.initialize(context)
+            assertTrue("l'URI persistée survit à un scan impossible", MobileFolderStore.isSelected())
+            // L'état du volume est publié par la sonde, jamais par
+            // l'initialisation : celle-ci tourne sur le fil principal et une
+            // requête au fournisseur y figeait l'écran de lancement.
+            assertTrue("la racine d'un arbre absent ne répond pas", !MobileFolderStore.probe(context))
+            assertTrue("le drapeau est publié pour la page", !MobileFolderStore.reachable)
+            val reply = request("/api/mobile-folder")
+            assertTrue("la route annonce le dossier hors d'atteinte",
+                reply.body.contains("\"reachable\":false"))
+        } finally {
+            preferences.edit().remove("tree-uri").commit()
+            MobileFolderStore.clear()
+        }
+    }
 }

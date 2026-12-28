@@ -395,10 +395,13 @@ class LocalServer(
         if (!MobileFolderStore.isSelected()) {
             return json(Response.Status.OK, """{"configured":false,"name":"","files":[]}""")
         }
+        // Sonde hors fil principal (worker NanoHTTPD) : elle publie l'état réel
+        // du volume pour la page, sans bloquer le démarrage de l'activité.
+        MobileFolderStore.probe(context)
         if (session.parms["refresh"] == "1") MobileFolderStore.refresh(context)
         val files = MobileFolderStore.entries()
         val body = buildString {
-            append("{\"configured\":true,\"name\":${quote(MobileFolderStore.name())},\"files\":[")
+            append("{\"configured\":true,\"name\":${quote(MobileFolderStore.name())},\"reachable\":${MobileFolderStore.reachable},\"files\":[")
             files.forEachIndexed { index, entry ->
                 if (index > 0) append(',')
                 append("{\"path\":${quote(entry.path)},\"name\":${quote(entry.name)},\"size\":${entry.size}}")
@@ -584,7 +587,17 @@ class LocalServer(
         // puis remontée laisse une taille et un identifiant périmés dans le
         // dernier scan, ce qui tronquait le flux ou répondait 404 pour toujours.
         val opened = MobileFolderStore.open(context, path)
-            ?: return json(Response.Status.GONE, """{"error":"folder-unreachable","code":"folder-unreachable"}""")
+        if (opened == null) {
+            // Dossier injoignable (clé démontée) vs fichier retiré du dossier :
+            // un 404 laissait la page accuser le morceau, un 410 lui demande de
+            // signaler la clé. La racine répond encore ? alors c'est le fichier.
+            val alive = MobileFolderStore.probe(context)
+            return if (alive) {
+                json(Response.Status.NOT_FOUND, """{"error":"not_found","code":"not_found"}""")
+            } else {
+                json(Response.Status.GONE, """{"error":"folder-unreachable","code":"folder-unreachable"}""")
+            }
+        }
         val length = opened.size
         val mime = MobileFolderStore.mimeType(path)
         if (length > 0) {

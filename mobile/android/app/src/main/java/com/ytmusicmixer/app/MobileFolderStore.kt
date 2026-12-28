@@ -25,6 +25,15 @@ object MobileFolderStore {
     /** Relative directory path → document id, so a write can target the right folder. */
     @Volatile private var dirs: Map<String, String> = emptyMap()
 
+    /**
+     * True while the selected tree answers. Android démonte un volume USB OTG
+     * resté inactif : l'arbre SAF persisté devient alors injoignable alors que
+     * le dossier reste « associé ». La page lit ce drapeau pour annoncer la
+     * clé démontée plutôt qu'un fichier illisible (`FolderLibrary.isReachable`).
+     */
+    @Volatile var reachable: Boolean = true
+        private set
+
     data class Entry(val path: String, val name: String, val size: Long)
 
     /** Result of a write: the relative path the file now has, and its bytes. */
@@ -44,6 +53,10 @@ object MobileFolderStore {
             select(context, uri, persist = false)
         } catch (_: Exception) {
             treeUri = uri
+            // Pas de sonde ici : `initialize()` tourne sur le fil principal au
+            // démarrage du serveur, et interroger le fournisseur de documents y
+            // bloquait l'écran de lancement. L'état réel est publié par
+            // `/api/mobile-folder` et par `FolderWatch`, hors fil principal.
         }
     }
 
@@ -95,10 +108,89 @@ object MobileFolderStore {
         val scanned = try {
             scan(context, tree, DocumentsContract.getTreeDocumentId(tree))
         } catch (_: Exception) {
+            reachable = false
             return
         }
         files = scanned.first
         dirs = scanned.second
+        reachable = true
+    }
+
+    /**
+     * Le volume du dossier associé est-il encore monté ? Les racines du
+     * fournisseur de documents sont la seule réponse fiable : quand Android
+     * démonte une clé USB OTG, la racine du volume disparaît de la liste, alors
+     * que la racine du dossier continue de répondre aux requêtes — c'est ce qui
+     * faisait croire le dossier joignable. `null` quand le fournisseur ne sait
+     * pas répondre : on retombe alors sur la sonde du document.
+     */
+    private fun volumeListed(context: Context, tree: Uri): Boolean? {
+        val authority = tree.authority ?: return null
+        val rootId = try {
+            DocumentsContract.getTreeDocumentId(tree).substringBefore(':')
+        } catch (_: Exception) {
+            return null
+        }
+        if (rootId.isEmpty()) return null
+        val cursor = try {
+            context.contentResolver.query(
+                DocumentsContract.buildRootsUri(authority),
+                arrayOf(DocumentsContract.Root.COLUMN_ROOT_ID),
+                null, null, null,
+            )
+        } catch (_: Exception) {
+            return null
+        }
+        if (cursor == null) return null
+        return try {
+            cursor.use { c ->
+                var listed = false
+                while (c.moveToNext()) {
+                    if (c.getString(0) == rootId) { listed = true; break }
+                }
+                listed
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Sonde de repli : un fournisseur quelconque répond-il sur la racine ? */
+    private fun documentAnswers(context: Context, tree: Uri): Boolean {
+        val rootId = try {
+            DocumentsContract.getTreeDocumentId(tree)
+        } catch (_: Exception) {
+            return false
+        }
+        val root = DocumentsContract.buildDocumentUriUsingTree(tree, rootId)
+        val cursor = try {
+            query(context, root, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID))
+        } catch (_: Exception) {
+            null
+        }
+        return try {
+            cursor?.use { it.moveToFirst() } == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Le dossier associé répond-il encore ? `FolderWatch` l'appelle pendant la
+     * veille — cette activité est ce qui évite l'éjection du volume resté
+     * inactif — et au retour du volume, où l'arbre est rescané avant de rendre
+     * la main. Un volume démonté laisse un instantané et des URI périmés dans
+     * le dernier scan : c'est cette sonde qui les invalide.
+     */
+    @Synchronized
+    fun probe(context: Context): Boolean {
+        val tree = treeUri ?: selectedUri(context) ?: return false
+        treeUri = tree
+        val alive = volumeListed(context, tree) ?: documentAnswers(context, tree)
+        val was = reachable
+        reachable = alive
+        if (alive && !was) refresh(context)
+        return alive
     }
 
     @Synchronized

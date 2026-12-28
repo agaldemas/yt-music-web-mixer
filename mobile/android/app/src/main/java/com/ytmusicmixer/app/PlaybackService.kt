@@ -59,6 +59,21 @@ class PlaybackService : Service() {
 
         /** Consommée par `LocalServer` : la page interroge, on vide la file. */
         fun takePendingCommand(): String? = pendingCommand.getAndSet(null)
+
+        /**
+         * Dépose une commande pour la page depuis un autre point du processus
+         * (`FolderWatch` signale une clé démontée ou remontée). Même file unique
+         * que les touches média : une seule livraison, lue par `/api/mobile/command`.
+         */
+        fun postCommand(command: String) {
+            pendingCommand.set(command)
+        }
+
+        /** Dossier démonté par le système — `js/mobile-command-poll.js`. */
+        const val COMMAND_FOLDER_EJECTED = "folder-ejected"
+
+        /** Dossier de nouveau joignable : la page rescanne et efface l'alerte. */
+        const val COMMAND_FOLDER_MOUNTED = "folder-mounted"
         private const val SESSION_TAG = "ytwm-media"
 
         /** Commands the page understands (see js/media-buttons.js). */
