@@ -187,25 +187,18 @@ describe('MixerScreen', () => {
     expect(mockPlaybackStop).toHaveBeenCalledTimes(1);
   });
 
-  it('forwards a Bluetooth media key to the page transport', async () => {
+  it('ne réinjecte plus de commande média dans la page', async () => {
+    // Depuis que la page relève elle-même /api/mobile/command toutes les 300 ms
+    // (Chromium diffère le JS injecté tant que la WebView est masquée), React
+    // Native ne doit plus pousser de touche de casque : le contrat est couvert
+    // côté web par tests/test_mobile_command_poll.js.
     await renderApp();
     await act(async () => {
       DeviceEventEmitter.emit('ytwmMediaCommand', 'toggle');
       DeviceEventEmitter.emit('ytwmMediaCommand', 'play');
-      DeviceEventEmitter.emit('ytwmMediaCommand', 'skip');
     });
-
-    // Un bouton unique de casque envoie 'toggle' : un appui, une bascule.
-    expect(mockInjectJavaScript).toHaveBeenCalledWith(
-      'window.MediaButtons&&window.MediaButtons.toggle(); true;',
-    );
-    expect(mockInjectJavaScript).toHaveBeenCalledWith(
-      'window.MediaButtons&&window.MediaButtons.play(); true;',
-    );
-    // Unknown commands never reach the page. (Listeners of the trees mounted by
-    // earlier tests are still subscribed, so count by content, not by call.)
     const injected = mockInjectJavaScript.mock.calls.map(call => String(call[0]));
-    expect(injected.some(code => code.includes('skip'))).toBe(false);
+    expect(injected.some(code => code.includes('MediaButtons'))).toBe(false);
   });
 
   it('does not restart the service for an unchanged playback state', async () => {

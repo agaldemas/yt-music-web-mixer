@@ -73,9 +73,14 @@
   // signal externe (annulation par l'appelant) avec un timeout propre à la
   // requête (si le serveur ne répond pas vite, on enchaîne sur l'instance
   // suivante au lieu de bloquer l'utilisateur).
+  //
+  // Les deux causes doivent rester distinctes en aval : un timeout devient
+  // `TimeoutError` (on essaie la source suivante), une annulation reste
+  // `AbortError` (l'appelant a renoncé, aucun message d'erreur à afficher).
   function fetchWithTimeout(url, ms, signal) {
     const ctrl = new AbortController();
-    const timer = setTimeout(function () { ctrl.abort(); }, ms);
+    let timedOut = false;
+    const timer = setTimeout(function () { timedOut = true; ctrl.abort(); }, ms);
     if (signal) {
       if (signal.aborted) ctrl.abort();
       else signal.addEventListener('abort', function () { ctrl.abort(); });
@@ -84,7 +89,14 @@
     return fetcher(url, {
       signal: ctrl.signal,
       headers: { 'Accept': 'application/json' },
-    }).finally(function () { clearTimeout(timer); });
+    }).finally(function () { clearTimeout(timer); }).catch(function (err) {
+      if (timedOut) {
+        const e = new Error('délai dépassé (' + ms + ' ms) sur ' + url);
+        e.name = 'TimeoutError';
+        throw e;
+      }
+      throw err;
+    });
   }
 
   // ===== Cache en mémoire =====
@@ -243,6 +255,10 @@
     try {
       res = await fetchWithTimeout(url, CFG.LOCAL_BACKEND_TIMEOUT_MS, signal);
     } catch (err) {
+      // Annulation par l'appelant : la propager intacte, sinon fetchStreamInfo
+      // la traite comme un échec réseau et l'UI affiche un message d'erreur
+      // pour une requête que l'utilisateur a lui-même abandonnée.
+      if (err && err.name === 'AbortError') throw err;
       const e = new Error('Backend local : ' + (err.message || 'fetch failed'));
       e.code = 0;
       throw e;
@@ -287,6 +303,7 @@
     try {
       res = await fetchWithTimeout(url, CFG.PIPED_INSTANCE_TIMEOUT_MS, signal);
     } catch (err) {
+      if (err && err.name === 'AbortError') throw err; // annulation, pas une panne
       const e = new Error('Piped ' + instance + ' : ' + (err.message || 'fetch failed'));
       e.code = 0;
       throw e;

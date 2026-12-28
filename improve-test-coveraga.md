@@ -62,14 +62,15 @@ du §1 restent la photographie du 2026-12-13 (65 fichiers) ; sur ce relevé, `js
 
 | Périmètre | Lignes | Couvertes | % |
 |---|---|---|---|
-| Mesuré (65 fichiers `js/` + `server/`) | 17 425 | 13 914 | **79,9 %** |
+| Mesuré (84 fichiers `js/` + `server/`) | 26 003 | 21 762 | **83,7 %** |
 | Non mesuré (aucun module) | 0 | — | — |
-| Code applicatif total (`js/` + `server/`, `vendor/` inclus) | 17 425 | — | — |
+| Code applicatif total (`js/` + `server/`, `vendor/` inclus) | 26 003 | — | — |
 
-La couverture porte sur **100 % des lignes applicatives** : les 65 modules `js/` + `server/` sont
+La couverture porte sur **100 % des lignes applicatives** : les 84 modules `js/` + `server/` sont
 tous chargés par au moins une suite. Trajet mesuré : 72,4 % (phase 1) → 73,8 % (phase 2, +5 modules
-instrumentés) → 77,9 % (phase 3, scratch/extraction/chargement local) → **79,9 %** (phase 4, moteur
-audio : voix-off, fondu programmé, décodage XHR, scratch).
+instrumentés) → 77,9 % (phase 3, scratch/extraction/chargement local) → 79,9 % (phase 4, moteur
+audio : voix-off, fondu programmé, décodage XHR, scratch) → 83,7 % (relevé du 2026-12-28, phase 6
+`piped-streams` à 100 %).
 
 ### 1.1 Sous 40 % — le gros du travail
 
@@ -77,32 +78,34 @@ audio : voix-off, fondu programmé, décodage XHR, scratch).
 |---|---|---|---|
 | `js/sequencer-sample-track.js` | 29/199 | 14,6 | Piste d'exemple du séquenceur, verrouillage |
 
-C'est le seul module restant sous 40 %. La phase 3 a sorti de cette zone `js/scratch.js` (25,7 →
-91,0), `server/extract.js` (26,7 → 99,1), `js/local-load.js` (26,7 → 95,7) et
-`js/track-waveform.js` (28,1 → 100).
+C'est le seul module restant sous 40 %. La phase 3 a sorti de cette zone `js/scratch.js` (25,7 → 91,0),
+`server/extract.js` (26,7 → 99,2), `js/local-load.js` (26,7 → 95,7) et `js/track-waveform.js` (28,1 → 96,2).
 
 ### 1.2 Entre 40 % et 70 %
 
-`user-presets` 41,6 · `youtube-description` 41,8 · `sequencer-transport` 43,7 · `musicca-presets` 44,7 ·
-`sequencer-sound` 45,0 · `vendor/tone` 45,0 · `routes/library` 51,2 · `sequencer-presets` 52,4 ·
-`routes/youtube` 52,7 · `sequencer-grid` 55,7 · `sequencer-mix` 59,1 · `server.js` 59,9 ·
-`deck-controls` 64,9 · **`app.js` 66,5** · `cache-manager` 67,6 · **`piped-streams.js` 68,0**
+`user-presets` 41,6 · `youtube-description` 41,8 · `audio-info` 43,6 · `sequencer-transport` 43,7 ·
+`musicca-presets` 44,7 · `sequencer-sound` 45,0 · `vendor/tone` 45,0 · `sequencer-presets` 52,4 ·
+`routes/youtube` 52,7 · `sequencer-grid` 55,7 · `sequencer-mix` 59,1 · `server.js` 59,6 ·
+`deck-dj-controls` 61,3 · `message-send` 67,3 · `cache-manager` 67,6 · `settings-modal` 67,8
 
 ### 1.3 Au-dessus de 70 % (sain)
 
-`sequencer-drumkit` 72,1 · `youtube-meta` 74,8 · `sequencer-config` 76,3 · `media` 78,9 ·
-`local-save` 79,2 · **`audio-player` 81,9** · **`search` 82,3** · `i18n` 84,8 · `routes/audio` 86,5 ·
-`routes/messages` 87,5 · `youtube.js` 87,7 · `id3` 87,8 · `sequencer-app` 88,1 · `routes/queue` 89,6 ·
-`soundcloud` (serveur) 89,7 · `mp3-slice` 89,7 · `js/soundcloud.js` 90,2 · **`scratch.js` 91,0** ·
-`library` 91,1 · `prefetch` 92,2 · **`playlist-mix` 92,3** · `progress` 92,3 · `queue-panel` 93,5 ·
-**`audio-engine.js` 93,8** · `sequencer-samples` 94,1 · **`local-load.js` 95,7** · **`bpm-detector` 96,2** · `mixer` 96,2 ·
-`folder-library` 96,6 · **`visualizer` 97,7** · **`deck-messages` 98,6** · `queue-store` 98,7 ·
-`routes/system` 98,8 · `middleware` 98,9 · **`extract.js` 99,1** ·
-à 100 % : `config.js`, `factory-presets`, **`local-api`**, `mp3-filename`, **`music-library`**,
-**`track-waveform`**, `server/config.js`, `messages`, `progress`, `queues`, `routes/soundcloud`,
-`routes/static`, `soundcloud-service`, `task-queue`.
+`sequencer-drumkit` 72,1 · `routes/audio` 73,1 · `deck-controls` 76,1 · `deck-playback` 76,1 ·
+`sequencer-config` 76,3 · `local-save` 76,4 · `shazam-local` 77,2 · **`app.js` 78,5** ·
+`routes/identify` 80,0 · `search` 82,8 · `i18n` 84,8 · **`audio-player` 86,2** · `youtube` 86,7 ·
+`media` 86,7 · `identify-song` 87,2 · `track-silence` 87,3 · `deck-mode` 87,4 ·
+`music-recognition` 87,5 · `routes/messages` 87,5 · `routes/queue` 87,6 · `sequencer-app` 88,1 ·
+`mobile-save` 88,7 · `folder-library` 89,0 · `soundcloud` (serveur) 90,0 · **`scratch.js` 90,0** ·
+`js/soundcloud.js` 90,2 · `queue-store` 91,2 · **`audio-engine.js` 92,2** · `prefetch` 92,2 ·
+`youtube-meta` 92,4 · **`playlist-mix` 93,7** · `sequencer-samples` 94,1 · `queue-panel` 94,2 ·
+`playlist-covers` 94,8 · `id3` 95,5 · **`local-load.js` 95,7** · `library` 96,0 · **`bpm-detector` 96,2** ·
+`track-waveform` 96,2 · `mixer` 96,2 · `id3-write` 97,0 · `mobile-keepalive` 97,6 · **`visualizer` 97,7** ·
+`mobile-command-poll` 97,9 · `media-buttons` 97,9 · `mobile-debug-log` 98,1 · **`deck-messages` 98,6** ·
+`routes/system` 98,8 · `middleware` 98,9 · **`extract.js` 99,2**
 
----
+À 100 % : `js/config.js`, `factory-presets`, **`local-api`**, `messages`, `mp3-filename`, `mp3-slice`,
+**`music-library`**, `paths`, **`piped-streams`**, `progress`, `queues`, `routes/library` (100),
+`routes/soundcloud`, `routes/static`, `server/config.js`, `soundcloud-service`, `task-queue`.
 
 ## 2. Zones non couvertes, nommées
 
@@ -258,13 +261,32 @@ injectables (factices `AudioEngine`, `Mixer`, `LocalAPI`, `yt-dlp`).
 - [ ] `setBeatLoop` : bornes dérivées du BPM, refus si BPM inconnu.
 - [ ] Cible : `app.js` **≥ 75 %**.
 
-### Phase 6 — `piped-streams.js` (68 % → 85 %) [ ]
+### Phase 6 — `piped-streams.js` (68 % → 85 %) [x]
 
-- [ ] `selectBestAudio` : priorité OPUS > M4A > WEBMA, `videoOnly` ignoré, liste vide → `null`.
-- [ ] `classifyError` : `invalid-id`, `abort`, `network`, `piped-streams` et leurs messages.
-- [ ] `fetchStreamInfo` : backend local d'abord (503 → cascade Piped), cascade qui s'arrête au premier
-      succès, cache honoré, `refreshStream` qui invalide puis re-fetch.
-- [ ] `buildCorsSafeUrl` / `formatFrenchDate` / `annotate` / `buildStreamEntry`.
+- [x] `selectBestAudio` : priorité OPUS > M4A > WEBMA, `videoOnly` ignoré, liste vide → `null`,
+      bitrate départage à format égal, repli muxé sur le plus petit bitrate.
+- [x] `classifyError` : `abort`, `invalid-id`, `piped-streams` (message d'instance) et
+      `piped-antibot` (orienté IFrame), `network` par défaut.
+- [x] `fetchStreamInfo` : backend local d'abord (503, 500 anti-bot, réseau, JSON illisible, aucun
+      flux → cascade Piped), cascade qui s'arrête au premier succès, cache honoré et expiration
+      évincée, `refreshStream` qui invalide puis re-fetch.
+- [x] `buildCorsSafeUrl` (proxifié conservé, CDN direct proxifié, relatif intact), `formatFrenchDate`
+      (ISO, compacte, timestamp, invalides), `annotate` et `buildStreamEntry` (normalisations,
+      `scratchEligible`, vignette de repli, `views`, date).
+
+Fait le 2026-12-28 : `js/piped-streams.js` **557/557 = 100 %**, suite `tests/test_piped_streams.js`
+(~200 vérifications, aucun réseau réel). Deux défauts révélés par l'écriture des tests, corrigés dans
+le module :
+
+- une requête **annulée** par l'appelant était ré-emballée en erreur réseau (`Backend local : …`),
+  donc classée `network` et affichée à l'utilisateur ; `callLocalStreams` / `callStreamsInstance`
+  propagent désormais `AbortError` intact et la cascade s'arrête.
+- le **timeout** interne (`fetchWithTimeout`) et l'annulation étaient indiscernables (tous deux
+  `AbortError`) ; le timeout devient `TimeoutError` et continue la cascade vers l'instance suivante,
+  comme le documente l'en-tête du module.
+
+Sabotages de non-vacuité : score OPUS `0 → 3` (1 rouge), `videoId` `{6,15} → {3,15}` (1 rouge),
+source restaurée ensuite.
 
 ### Phase 7 — Serveur (reste) [ ]
 
@@ -308,7 +330,7 @@ injectables (factices `AudioEngine`, `Mixer`, `LocalAPI`, `yt-dlp`).
 | 3 | Scratch, extraction, chargement local | `scratch` 26 → 60 %, `extract` 27 → 70 % (fait : 91 / 99 / 96 / 100 %, 77,9 %) | 🟡 Faux binaire `yt-dlp` |
 | 4 | Voix-off, ramp, scratch du moteur | `audio-engine` 67 → 80 % (fait : 93,8 %) | 🟢 Faible (modules déjà stubbés) |
 | 5 | Orchestration `app.js` | `app.js` 67 → 75 % | 🟡 Harnais DOM à maintenir |
-| 6 | `piped-streams` | 68 → 85 % | 🟢 Faible |
+| 6 | `piped-streams` | 68 → 85 % (fait : 100 %) | 🟢 Faible |
 | 7 | Serveur (média, méta, descriptions, bibliothèque) | 4 fichiers > 80 % | 🟡 Faux `yt-dlp`/`ffmpeg` |
 | 8 | Hygiène + seuil | pas de régression silencieuse | 🟢 Faible |
 
@@ -316,12 +338,12 @@ injectables (factices `AudioEngine`, `Mixer`, `LocalAPI`, `yt-dlp`).
 
 - **Baseline mesurée** : 72,4 % (phase 1), 73,8 % (phase 2), 77,9 % (phase 3), 79,9 % (phase 4
   faite, 65/65 fichiers instrumentés).
-- **Relevé du 2026-12-28** : **83,0 %** (21 572/25 986, 84 fichiers) — la phase 5 est atteinte de
-  fait (`app.js` 78,5 %), les cibles des fichiers du plan listées en phase 7 sont atteintes
-  (`media` 86,7 %, `youtube-meta` 92,4 %, `routes/library` 100 %) ; restent ouvertes la phase 6
-  (`piped-streams` 68,0 %), `youtube-description` (41,8 %), `routes/youtube` (52,7 %), `server.js`
-  (59,6 %) et la phase 8 (10 fichiers non enregistrés, plancher `--min`).
-- **Prochaine étape** : phase 6 (`piped-streams` ≥ 85 %), puis `youtube-description` (41,8 %).
+- **Relevé du 2026-12-28, phases 5 et 6 faites** : **83,7 %** (21 762/26 003, 84 fichiers) —
+  `piped-streams` 100 %, `app.js` 78,5 %, cibles de la phase 7 déjà atteintes (`media` 86,7 %,
+  `youtube-meta` 92,4 %, `routes/library` 100 %) ; restent ouverts `youtube-description` (41,8 %),
+  `routes/youtube` (52,7 %), `server.js` (59,6 %) et la phase 8 (10 fichiers non enregistrés,
+  plancher `--min`).
+- **Prochaine étape** : `youtube-description` (41,8 %) puis `routes/youtube` (52,7 %).
 - **Cible de sortie** (phases 1 à 7) : **≥ 85 %** mesurés, aucune zone du §2 laissée à zéro.
 
 ## Hors v1
