@@ -287,6 +287,22 @@ function serverStub(context, buffers) {
     ok(server.calls.length === 2, 'une seconde lecture du fichier réécrit');
   }
 
+  // --- 8. retryMisses() : le dossier vient d'être réassocié --------------
+  // Sans dossier ni bibliothèque, la pochette reste introuvable et le verdict
+  // négatif est mis en cache. Le handle retrouvé (ou une autorisation rendue)
+  // doit rendre les pochettes relisibles sans recharger la page.
+  {
+    const ctx = makeContext();
+    serverStub(ctx, {});
+    ok(await ctx.covers.get('a.mp3') === null, 'sans dossier ni bibliothèque : note ♪');
+    ctx.window.FolderLibrary = {
+      resolve: () => Promise.resolve({ slice: () => ({ arrayBuffer: () => Promise.resolve(asArrayBuffer(WITH_COVER)) }) }),
+    };
+    ok(ctx.covers.retryMisses() === 1, 'retryMisses() oublie le verdict négatif');
+    ok(await ctx.covers.get('a.mp3') === 'blob:1', 'dossier réassocié : la pochette arrive');
+    ok(ctx.covers.retryMisses() === 0, 'retryMisses() garde les pochettes déjà lues');
+  }
+
   console.log('\nPlaylist covers : ' + pass + ' vérifications passées, ' + fail + ' échec(s).');
   if (fail) process.exit(1);
 })();

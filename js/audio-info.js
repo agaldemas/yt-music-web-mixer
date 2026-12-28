@@ -368,9 +368,14 @@
   }
 
   function readSlice(file, end) {
-    var slice = typeof file.slice === 'function' ? file.slice(0, end + 1) : file;
-    return Promise.resolve(slice.arrayBuffer()).then(function (buffer) {
-      return { bytes: new Uint8Array(buffer), size: Number(file.size) || null };
+    // Une source sans `arrayBuffer` (chaîne, objet inattendu) rend null au lieu
+    // de lever : l'appelant garde son repli silencieux.
+    return Promise.resolve().then(function () {
+      var slice = file && typeof file.slice === 'function' ? file.slice(0, end + 1) : file;
+      if (!slice || typeof slice.arrayBuffer !== 'function') return null;
+      return slice.arrayBuffer();
+    }).then(function (buffer) {
+      return buffer ? { bytes: new Uint8Array(buffer), size: Number(file.size) || null } : null;
     });
   }
 
@@ -416,6 +421,11 @@
       ? Promise.resolve(folderApi.resolve(path)).catch(function () { return null; })
       : Promise.resolve(null);
     return folder.then(function (file) {
+      // Un chemin résolu en chaîne est une URL de streaming (dossier SAF de
+      // l'application Android) : le test du type passe AVANT `slice`, que les
+      // chaînes possèdent aussi — sinon la fiche technique restait vide sur
+      // l'appareil alors que la pochette, elle, s'affichait.
+      if (typeof file === 'string') return readUrl(file, end).catch(function () { return null; });
       if (file && typeof file.slice === 'function') return readSlice(file, end).catch(function () { return null; });
       return readServer(path, end).catch(function () { return null; });
     });

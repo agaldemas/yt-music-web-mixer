@@ -284,6 +284,34 @@ function mp4Buffer(timescale, duration, sampleRate, channels) {
     ok(info && info.container === 'MP3' && info.size === 123456, 'taille lue sur le File');
   }
 
+  // --- 10 bis. Lecture : dossier SAF de l'application Android -----------
+  // `FolderLibrary.resolve` rend alors une URL de streaming, pas un File. Le
+  // test doit précéder `slice`, que les chaînes possèdent aussi : sinon la
+  // fiche technique restait vide sur l'appareil.
+  {
+    const calls = [];
+    const win = makeWindow({
+      FolderLibrary: { resolve: () => Promise.resolve('/api/mobile-folder/file?path=Album%2Fa.mp3') },
+      LocalAPI: {
+        getToken: () => Promise.resolve('jeton'),
+        fetch(url, options) {
+          calls.push({ url: String(url), range: options.headers.Range });
+          return Promise.resolve({
+            ok: true,
+            headers: { get: () => 'bytes 0-262143/900000' },
+            arrayBuffer: () => Promise.resolve(asBytes(mpegFrames(HEADER_CBR, FRAME_CBR, 3)).buffer),
+          });
+        },
+      },
+    });
+    const info = await win.AudioInfo.inspect({ kind: 'path', path: 'Album/a.mp3', name: 'Album/a.mp3' });
+    ok(calls.length === 1 && calls[0].url === '/api/mobile-folder/file?path=Album%2Fa.mp3',
+      'Android : la fiche technique se lit sur l’URL du serveur embarqué');
+    ok(calls[0].range === 'bytes=0-262143', 'Android : une seule lecture bornée à 256 Kio');
+    ok(info && info.container === 'MP3' && info.size === 900000,
+      'Android : conteneur et taille réels, pas « informations indisponibles »');
+  }
+
   // --- 11. Lecture : dossier servi par le backend ----------------------
   {
     const calls = [];

@@ -10,10 +10,12 @@
  *   2. le volume où se résolvent réellement les chemins locaux de la playlist
  *      persistée (`cache/queue.json`) — seule information fiable quand
  *      plusieurs disques contiennent de l'audio ;
- *   3. le volume monté qui contient un `playlist.json` (l'app l'écrit elle-même
- *      dans le dossier choisi), à condition qu'il n'y en ait qu'un ;
- *   4. sinon, l'unique volume monté dont la racine contient de l'audio.
- * Deux candidats = ambigu : on ne devine pas, la route répond « aucun dossier »
+ *   3. l'unique dossier (volume ou sous-dossier de volume) qui contient un
+ *      `playlist.json` — l'app l'écrit elle-même dans le dossier choisi ;
+ *   4. plusieurs `playlist.json` : celui dont les entrées recoupent
+ *      `cache/queue.json` — égalité, on ne devine pas ;
+ *   5. sinon, l'unique volume monté dont la racine contient de l'audio.
+ * Aucun candidat = ambigu : on ne devine pas, la route répond « aucun dossier »
  * et l'utilisateur renseigne `MUSIC_ROOT`.
  *
  * Sécurité : chemins relatifs uniquement, extensions audio uniquement, et
@@ -79,19 +81,71 @@ function hasAudioAtRoot(dir) {
 }
 
 // Racine effective, ou null si indéterminée (aucun volume, ou plusieurs).
-function detectRoot(forced, hintPaths) {
+function detectRoot(forced, hintPaths, mounts) {
   if (forced && isDir(forced)) return path.resolve(forced);
+  const hints = hintPaths || queuedLocalPaths();
+  const roots = mounts || mountRoots();
   // Priorité aux chemins réels de la playlist : quand deux volumes contiennent
   // de l'audio, c'est le seul indice qui désigne le bon disque.
-  const hinted = rootForPaths(hintPaths || queuedLocalPaths());
+  const hinted = rootForPaths(hints, roots);
   if (hinted) return hinted;
-  const mounts = mountRoots();
-  const withPlaylist = mounts.filter(hasPlaylist);
+  const withPlaylist = playlistRoots(roots);
   if (withPlaylist.length === 1) return path.resolve(withPlaylist[0]);
-  if (withPlaylist.length > 1) return null;
-  const withAudio = mounts.filter(hasAudioAtRoot);
+  // Plusieurs dossiers portent un playlist.json : on départage par le contenu.
+  if (withPlaylist.length > 1) return rootForPlaylists(withPlaylist, hints);
+  const withAudio = roots.filter(hasAudioAtRoot);
   return withAudio.length === 1 ? path.resolve(withAudio[0]) : null;
 }
+
+// Dossiers candidats : un volume monté, ou un dossier de premier niveau d'un
+// volume — l'utilisateur choisit souvent « /Volumes/DISQUE/Artiste », pas la
+// racine du disque, et l'app y écrit son `playlist.json`.
+function playlistRoots(mounts) {
+  const out = [];
+  for (const mount of (mounts || mountRoots())) {
+    if (hasPlaylist(mount)) out.push(mount);
+    for (const entry of readDirNames(mount)) {
+      if (!entry.isDirectory() || hasAppleDoubleSegment(entry.name)) continue;
+      const dir = path.join(mount, entry.name);
+      if (hasPlaylist(dir)) out.push(dir);
+    }
+  }
+  return out;
+}
+
+// Entrées locales d'un `playlist.json`, bornées : le fichier ne sert qu'à
+// reconnaître le dossier, pas à être relu en entier.
+function playlistPaths(dir) {
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(dir, 'playlist.json'), 'utf8'));
+    const items = Array.isArray(data) ? data : (data.items || data.entries || []);
+    return items
+      .filter((item) => item && item.src === 'local' && item.path)
+      .map((item) => String(item.path))
+      .slice(0, 200);
+  } catch (_) {
+    return [];
+  }
+}
+
+// Départage entre plusieurs `playlist.json` : le bon dossier est celui dont la
+// playlist recoupe le plus la playlist persistée du serveur. égalité ou aucun
+// recoupement → indéterminé (l'utilisateur renseigne `MUSIC_ROOT`).
+function rootForPlaylists(dirs, hintPaths) {
+  const wanted = new Set((hintPaths || []).filter((rel) => safeRelative(rel)));
+  if (!wanted.size) return null;
+  let best = null;
+  let bestScore = 0;
+  let tie = false;
+  for (const dir of dirs || []) {
+    let score = 0;
+    for (const rel of playlistPaths(dir)) if (wanted.has(rel)) score += 1;
+    if (score > bestScore) { best = dir; bestScore = score; tie = false; }
+    else if (score === bestScore && score > 0) tie = true;
+  }
+  return best && !tie ? path.resolve(best) : null;
+}
+
 
 // Volume où le plus de chemins se résolvent réellement (égalité : le premier
 // montage testé). Aucune supposition sur le nom du disque.
@@ -163,5 +217,5 @@ function resolveFile(root, rel) {
 }
 
 module.exports = {
-  AUDIO_RE, mimeFor, detectRoot, rootForPaths, mountRoots, safeRelative, resolveFile,
+  AUDIO_RE, mimeFor, detectRoot, rootForPaths, rootForPlaylists, playlistRoots, mountRoots, safeRelative, resolveFile,
 };

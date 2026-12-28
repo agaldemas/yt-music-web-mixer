@@ -65,7 +65,8 @@
   var els = { root: null, body: null, totals: null, openBtn: null, openCount: null,
     search: null, searchClear: null, searchCount: null, includeVisible: null,
     next: null, shuffle: null,
-    infoModal: null, infoList: null, infoSubtitle: null, infoDescription: null, infoDescriptionBody: null,
+    infoModal: null, infoList: null, infoMore: null, infoArtwork: null,
+    infoSubtitle: null, infoDescription: null, infoDescriptionBody: null,
     infoIdentify: null };
   var infoState = { token: 0, item: null };
 
@@ -735,6 +736,35 @@
       .catch(function () { /* la note ♪ reste */ });
   }
 
+  // Le dossier choisi par l'utilisateur vit en mémoire : après un rechargement,
+  // le handle rangé dans IndexedDB n'est repris qu'à la lecture d'une piste ou
+  // au lancement du mix. Sans ce rappel, toutes les vignettes locales et toutes
+  // les fiches techniques retombent sur ♪ alors que le dossier est retrouvable.
+  // `open()` vient du clic sur « ♫ Playlist » (geste utilisateur), donc il peut
+  // redemander l'accès ; `allowPrompt: false` sert au démarrage.
+  function ensureFolderAccess(allowPrompt) {
+    var FL = window.FolderLibrary;
+    if (!FL || typeof FL.ensureAccess !== 'function') return Promise.resolve(false);
+    return Promise.resolve(FL.ensureAccess({ allowPrompt: allowPrompt }))
+      .then(function (ok) {
+        if (ok) refreshLocalCovers();
+        return !!ok;
+      })
+      .catch(function () { return false; });
+  }
+
+  // Accès au dossier retrouvé : les verdicts négatifs de `PlaylistCovers` ne
+  // valent plus, et chaque ligne construite relit sa pochette.
+  function refreshLocalCovers() {
+    if (window.PlaylistCovers && typeof window.PlaylistCovers.retryMisses === 'function') {
+      window.PlaylistCovers.retryMisses();
+    }
+    var wraps = els.body ? els.body.querySelectorAll('.queue-thumb-wrap[data-cover-path]') : [];
+    Array.prototype.forEach.call(wraps, function (wrap) {
+      if (!wrap.querySelector('img')) loadCover(wrap);
+    });
+  }
+
   // La pochette se lit dès la construction de la ligne, avec le titre : la
   // fenêtre est bornée à 120 lignes, donc « toutes les lignes construites » est
   // déjà « celles qu'on peut voir ». Attendre qu'une ligne soit peinte pour
@@ -788,8 +818,24 @@
     infoState.item = null;
     if (els.infoModal) els.infoModal.hidden = true;
     if (els.infoDescription) els.infoDescription.hidden = true;
+    if (els.infoMore) els.infoMore.hidden = true;
+    setInfoArtwork('');
     if (els.infoIdentify) els.infoIdentify.hidden = true;
     if (window.IdentifySong && typeof window.IdentifySong.close === 'function') window.IdentifySong.close();
+  }
+
+  // Vignette de la fiche : pochette ID3 d'un fichier local, miniature d'un flux.
+  // `null` masque l'emplacement (colonne de droite laissée vide, sans cadre).
+  function setInfoArtwork(url) {
+    var img = els.infoArtwork;
+    if (!img) return;
+    if (!url) {
+      img.hidden = true;
+      img.removeAttribute('src');
+      return;
+    }
+    img.hidden = false;
+    img.src = url;
   }
 
   // Identité de l'entrée : chemin relatif d'un MP3 local, source + id d'un flux.
@@ -872,9 +918,27 @@
       .catch(function () { return null; });
   }
 
-  function paintInfoRows(rows) {
+  function paintInfoRows(rows, list) {
     if (!window.AudioInfo || typeof window.AudioInfo.renderRows !== 'function') return;
-    window.AudioInfo.renderRows(els.infoList, rows);
+    var target = list === undefined ? els.infoList : list;
+    if (!target) return;
+    window.AudioInfo.renderRows(target, rows);
+  }
+
+  // Deux blocs dans la fiche : la colonne de gauche garde l'identité et la
+  // technique jusqu'à la piste ; description, commentaires, métadonnées libres
+  // et pochette passent sous les deux colonnes, sur toute la largeur.
+  function splitInfoRows(rows) {
+    var tail = ['infoDescription', 'infoComment', 'infoUserText', 'infoOtherMetadata', 'infoArtwork']
+      .map(function (key) { return tr('identify.' + key); });
+    function isTail(label) {
+      var text = String(label || '');
+      return tail.some(function (prefix) { return !!prefix && text.indexOf(prefix) === 0; });
+    }
+    for (var i = 0; i < rows.length; i++) {
+      if (isTail(rows[i][0])) return [rows.slice(0, i), rows.slice(i)];
+    }
+    return [rows, []];
   }
 
   function renderInfo(item, data) {
@@ -894,11 +958,36 @@
       }
       rows.push([tr('identify.audioInfo'), tr(item.src === 'local' ? 'deck.streamInfoUnavailable' : 'deck.streamInfoNotCached')]);
     }
-    paintInfoRows(rows);
+    var split = splitInfoRows(rows);
+    paintInfoRows(split[0], els.infoList);
+    paintInfoRows(split[1], els.infoMore);
+    if (els.infoMore) els.infoMore.hidden = split[1].length === 0;
+    paintInfoArtwork(item, remote);
     var description = String(remote.description || remote.comment || item.description || item.comment || '');
     if (els.infoDescriptionBody) els.infoDescriptionBody.textContent = description;
     if (els.infoDescription) els.infoDescription.hidden = !description;
     if (els.infoIdentify) els.infoIdentify.hidden = false;
+  }
+
+  // Pochette d'un fichier local lue à la demande (`PlaylistCovers`, déjà en
+  // cache pour les lignes visibles) ; miniature annoncée par la source pour un
+  // flux. Une réponse tardive ne repeint pas une fiche refermée ou remplacée.
+  function paintInfoArtwork(item, remote) {
+    var fallback = (remote && remote.thumbnailUrl) || item.thumbnailUrl || '';
+    var path = item.path || item.fileName || '';
+    if (item.src !== 'local' || !path || !window.PlaylistCovers
+      || typeof window.PlaylistCovers.get !== 'function') {
+      setInfoArtwork(fallback);
+      return;
+    }
+    var token = infoState.token;
+    window.PlaylistCovers.get(path).then(function (url) {
+      if (token !== infoState.token || !infoOpen()) return;
+      setInfoArtwork(url || fallback);
+    }).catch(function () {
+      if (token !== infoState.token || !infoOpen()) return;
+      setInfoArtwork(fallback);
+    });
   }
 
   // Ouvre la fiche partagée pour une entrée de playlist OU un morceau de deck.
@@ -912,6 +1001,11 @@
     infoState.item = item;
     if (els.infoSubtitle) els.infoSubtitle.textContent = infoIdentity(item);
     paintInfoRows([[tr('identify.audioInfo'), tr('deck.streamInfoLoading')]]);
+    if (els.infoMore) {
+      els.infoMore.textContent = '';
+      els.infoMore.hidden = true;
+    }
+    setInfoArtwork(item.thumbnailUrl || '');
     if (els.infoDescription) els.infoDescription.hidden = true;
     if (els.infoIdentify) els.infoIdentify.hidden = false;
     els.infoModal.hidden = false;
@@ -957,10 +1051,15 @@
       window.I18n.bindAttribute(thumbWrap, 'title', 'tooltips.playlist.showInfo',
         item.title ? { track: item.title } : undefined);
     }
-    if (item.thumbnailUrl) {
+    // Vignette de la ligne : celle de l'entrée (YouTube, SoundCloud, fichier
+    // importé), sinon la miniature YouTube déduite de l'id, sinon la pochette
+    // ID3 du fichier local, sinon la note ♪.
+    var thumb = item.thumbnailUrl
+      || (item.src === 'yt' && item.id ? 'https://i.ytimg.com/vi/' + encodeURIComponent(item.id) + '/mqdefault.jpg' : '');
+    if (thumb) {
       var img = document.createElement('img');
       img.className = 'queue-thumb';
-      img.src = item.thumbnailUrl;
+      img.src = thumb;
       img.alt = '';
       img.loading = 'lazy';
       img.addEventListener('error', function () {
@@ -970,7 +1069,7 @@
     } else {
       thumbWrap.appendChild(el('span', 'queue-thumb queue-thumb-empty', '♪'));
       // MP3 local : la pochette ID3 remplace la note dès que la ligne est
-      // visible (js/playlist-covers.js). Sans pochette, la note reste.
+      // construite (js/playlist-covers.js). Sans pochette, la note reste.
       if (item.src === 'local' && item.path) startCover(thumbWrap, item.path);
     }
     row.appendChild(thumbWrap);
@@ -2002,6 +2101,9 @@
     // voie) vient en tête de liste ; `render()` ne l'a que rendu visible. Si la
     // fenêtre a dû être reconstruite autour de sa ligne, on repeint l'état.
     if (followPlayingRow(playingPosition(), 'start')) renderMixUi();
+    // Geste utilisateur : moment autorisé pour retrouver le dossier et donc les
+    // pochettes locales, perdues au rechargement de la page.
+    ensureFolderAccess(true);
     refresh();
     startTimer();
   }
@@ -2056,6 +2158,13 @@
     }
     els.infoModal = document.getElementById('queue-info-modal');
     els.infoList = document.getElementById('queue-info-list');
+    els.infoMore = document.getElementById('queue-info-more');
+    els.infoArtwork = document.getElementById('queue-info-artwork');
+    if (els.infoArtwork) {
+      // Une pochette illisible masque l'emplacement plutôt que d'afficher un
+      // cadre cassé à côté des champs.
+      els.infoArtwork.addEventListener('error', function () { els.infoArtwork.hidden = true; });
+    }
     els.infoSubtitle = document.getElementById('queue-info-subtitle');
     els.infoDescription = document.getElementById('queue-info-description');
     els.infoDescriptionBody = document.getElementById('queue-info-description-body');
@@ -2075,6 +2184,9 @@
     if (window.MusicLibrary && typeof window.MusicLibrary.refresh === 'function') {
       window.MusicLibrary.refresh().then(renderMixUi, renderMixUi);
     }
+    // Handle du dossier déjà autorisé : on le reprend sans rien demander, pour
+    // que les vignettes locales soient là dès le premier rendu.
+    ensureFolderAccess(false);
 
     if (els.root) {
       // Avis du dossier : clic pour le faire disparaître avant les 6 s.

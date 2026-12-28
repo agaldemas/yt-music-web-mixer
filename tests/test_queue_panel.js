@@ -66,11 +66,17 @@ const HTML = `
         <button id="queue-info-close" class="modal-close" type="button" data-close-modal="queue-info">✕</button>
       </header>
       <p id="queue-info-subtitle" class="queue-info-subtitle"></p>
-      <dl id="queue-info-list" class="identify-audio-info-list"></dl>
-      <section id="queue-info-description" hidden>
-        <h3 data-i18n="playlist.infoDescription">Description</h3>
-        <div id="queue-info-description-body"></div>
-      </section>
+      <div class="queue-info-top">
+        <dl id="queue-info-list" class="identify-audio-info-list"></dl>
+        <div class="queue-info-artwork"><img id="queue-info-artwork" alt="" hidden /></div>
+      </div>
+      <div class="queue-info-bottom">
+        <dl id="queue-info-more" class="identify-audio-info-list" hidden></dl>
+        <section id="queue-info-description" hidden>
+          <h3 data-i18n="playlist.infoDescription">Description</h3>
+          <div id="queue-info-description-body"></div>
+        </section>
+      </div>
       <div class="queue-info-actions">
         <button id="queue-info-identify" type="button">Identifier</button>
       </div>
@@ -1099,6 +1105,94 @@ async function waitFor(predicate, label) {
     coverDom.dom.window.close();
   }
 
+  // --- Dossier réassocié à l'ouverture : les pochettes locales arrivent sans
+  // rechargement. Le handle du dossier ne survit pas à un reload : sans ce
+  // rappel, toutes les lignes locales restaient sur ♪.
+  {
+    const reDom = makeDom();
+    const rWin = reDom.win;
+    const asked = [];
+    let retried = 0;
+    // `granted` seulement après le geste : au démarrage l'appel silencieux
+    // échoue, comme quand Chrome redemande l'autorisation du dossier.
+    rWin.FolderLibrary = {
+      ensureAccess(options) {
+        const allowPrompt = !(options && options.allowPrompt === false);
+        asked.push(allowPrompt);
+        return Promise.resolve(allowPrompt);
+      },
+    };
+    rWin.PlaylistCovers = {
+      retryMisses() { retried += 1; return 1; },
+      get(path) { return Promise.resolve(asked.indexOf(true) !== -1 ? 'blob:' + path : null); },
+    };
+    const reEntries = [
+      makeEntry(0, { src: 'local', id: 'p1.mp3', path: 'p1.mp3', title: 'Un', uploader: '', thumbnailUrl: '' }),
+      makeEntry(1, { src: 'local', id: 'p2.mp3', path: 'p2.mp3', title: 'Deux', uploader: '', thumbnailUrl: '' }),
+    ];
+    rWin.fetch = () => Promise.resolve({
+      ok: true, status: 200,
+      json: () => Promise.resolve({
+        ok: true, count: reEntries.length, totals: { durationSec: 0 },
+        items: reEntries.map((entry) => Object.assign({}, entry)),
+      }),
+    });
+    rWin.LocalAPI = { available: () => true, fetch: rWin.fetch };
+    rWin.I18n = win.I18n;
+    rWin.PlaylistMix = win.PlaylistMix;
+    rWin.QueuePanel.init();
+    await tick();
+    rWin.QueuePanel.open();
+    await waitFor(() => rWin.document.querySelectorAll('.queue-row').length === 2, 'rendu avant réassociation');
+    ok(asked[0] === false, 'au démarrage, l’accès au dossier est repris sans invite');
+    const rRows = () => rWin.document.querySelectorAll('.queue-row');
+    await waitFor(() => rRows()[0].querySelector('img.queue-thumb') !== null,
+      'pochette locale affichée après réassociation du dossier');
+    ok(rRows()[0].querySelector('img.queue-thumb').getAttribute('src') === 'blob:p1.mp3',
+      'la ligne relit sa pochette sans reconstruire la playlist');
+    ok(rRows()[1].querySelector('img.queue-thumb') !== null, 'chaque ligne locale relit la sienne');
+    ok(asked.indexOf(true) !== -1, 'l’ouverture de la playlist redemande le dossier (geste utilisateur)');
+    ok(retried === 1, 'les verdicts « aucune pochette » sont oubliés après réassociation');
+    ok(rWin.QueuePanel.items().length === 2, 'la playlist reste intacte');
+    rWin.QueuePanel.close();
+    await tick();
+    reDom.dom.window.close();
+  }
+
+  // --- Vignette d'une entrée YouTube sans `thumbnailUrl` : déduite de l'id --
+  {
+    const ytDom = makeDom();
+    const yWin = ytDom.win;
+    const ytEntries = [
+      makeEntry(0, { src: 'yt', id: 'AAAAAAAAAAA', title: 'YT nu', thumbnailUrl: '' }),
+      makeEntry(1, { src: 'sc', id: '12345', url: 'https://soundcloud.com/x/y', title: 'SC nu', thumbnailUrl: 'https://i1.sndcdn.com/x.jpg' }),
+    ];
+    yWin.fetch = () => Promise.resolve({
+      ok: true, status: 200,
+      json: () => Promise.resolve({
+        ok: true, count: ytEntries.length, totals: { durationSec: 0 },
+        items: ytEntries.map((entry) => Object.assign({}, entry)),
+      }),
+    });
+    yWin.LocalAPI = { available: () => true, fetch: yWin.fetch };
+    yWin.I18n = win.I18n;
+    yWin.PlaylistMix = win.PlaylistMix;
+    yWin.QueuePanel.init();
+    await tick();
+    yWin.QueuePanel.open();
+    await waitFor(() => yWin.document.querySelectorAll('.queue-row').length === 2, 'rendu YouTube/SoundCloud');
+    const yRows = yWin.document.querySelectorAll('.queue-row');
+    ok(yRows[0].querySelector('img.queue-thumb').getAttribute('src')
+      === 'https://i.ytimg.com/vi/AAAAAAAAAAA/mqdefault.jpg',
+    'une piste YouTube sans vignette prend la miniature de son id');
+    ok(yRows[1].querySelector('img.queue-thumb').getAttribute('src') === 'https://i1.sndcdn.com/x.jpg',
+      'une piste SoundCloud garde la vignette résolue');
+    yWin.QueuePanel.close();
+    await tick();
+    ytDom.dom.window.close();
+  }
+
+
   // --- Fiche du fichier : clic sur la vignette ou le titre ----------------
   // Trois chemins de lecture sont couverts : route `/api/audio-info` (MP3 en
   // cache), route absente (serveur embarqué Android) avec lecture par plage,
@@ -1183,6 +1277,14 @@ async function waitFor(predicate, label) {
     };
     iWin.I18n = win.I18n;
     iWin.PlaylistMix = win.PlaylistMix;
+    // Pochette locale : la fiche lit celle de la playlist, jamais une seconde fois.
+    const coverAsked = [];
+    iWin.PlaylistCovers = {
+      get(path) {
+        coverAsked.push(path);
+        return Promise.resolve(path === 'Album/Delta.mp3' ? 'blob:delta-cover' : null);
+      },
+    };
     const infoIdentifyCalls = [];
     iWin.IdentifySong = { identifyTrack(item) { infoIdentifyCalls.push(item); } };
     iWin.QueuePanel.init();
@@ -1191,6 +1293,8 @@ async function waitFor(predicate, label) {
     await waitFor(() => iWin.document.querySelectorAll('.queue-row').length === 4, 'rendu avant la fiche');
     const iRows = () => iWin.document.querySelectorAll('.queue-row');
     const infoList = () => iWin.document.getElementById('queue-info-list');
+    const infoMore = () => iWin.document.getElementById('queue-info-more');
+    const infoArtwork = () => iWin.document.getElementById('queue-info-artwork');
     const infoSubtitle = () => iWin.document.getElementById('queue-info-subtitle');
     const infoDialog = () => iWin.document.getElementById('queue-info-modal');
     const infoOpen = () => !infoDialog().hidden;
@@ -1208,7 +1312,10 @@ async function waitFor(predicate, label) {
       .filter((node) => node.textContent === 'identify.infoDuration').length;
     ok(durationLabels === 1, 'une seule ligne « Durée » : celle du fichier');
     ok(infoList().textContent.includes('98765'), 'les vues récupérées depuis YouTube sont affichées');
-    ok(infoList().textContent.includes('Description complète conservée dans le MP3'), 'le commentaire ID3 du MP3 est affiché intégralement');
+    ok(infoMore().textContent.includes('Description complète conservée dans le MP3'), 'le commentaire ID3 du MP3 est affiché intégralement, sous les deux colonnes');
+    ok(!infoMore().hidden, 'la colonne du bas est visible dès qu’un commentaire existe');
+    ok(infoArtwork().hidden === false && infoArtwork().getAttribute('src') === 'https://x/0.jpg',
+      'la vignette de la source occupe la colonne de droite du haut');
     ok(iWin.document.getElementById('queue-info-description-body').textContent === 'Description distante complète',
       'la fiche garde la description complète récupérée');
     iWin.document.getElementById('queue-info-identify').click();
@@ -1250,6 +1357,9 @@ async function waitFor(predicate, label) {
     ok(infoSubtitle().textContent.indexOf('playlist.infoSourceLocal') === 0
       && infoSubtitle().textContent.indexOf('Album/Delta.mp3') !== -1, 'sous-titre du fichier local');
     ok(infoList().textContent.indexOf('Delta.mp3') !== -1, 'nom du fichier local affiché');
+    await waitFor(() => infoArtwork().getAttribute('src') === 'blob:delta-cover',
+      'pochette du MP3 local affichée dans la fiche');
+    ok(coverAsked.indexOf('Album/Delta.mp3') !== -1, 'la fiche réutilise la pochette déjà lue pour la playlist');
 
     iWin.QueuePanel.close();
     await tick();

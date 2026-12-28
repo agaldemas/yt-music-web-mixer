@@ -177,5 +177,16 @@
     waiting = [];
   }
 
-  window.PlaylistCovers = { get: get, forget: forget, clear: clear, youtubeThumb: youtubeThumb };
+  // Oublie seulement les verdicts négatifs (aucune pochette lisible) : le
+  // dossier vient d'être réassocié, la pochette peut maintenant être lue. Les
+  // URLs déjà obtenues restent en cache.
+  function retryMisses() {
+    var dropped = 0;
+    cache.forEach(function (url, key) {
+      if (!url) { cache.delete(key); dropped += 1; }
+    });
+    return dropped;
+  }
+
+  window.PlaylistCovers = { get: get, forget: forget, retryMisses: retryMisses, clear: clear, youtubeThumb: youtubeThumb };
 })();

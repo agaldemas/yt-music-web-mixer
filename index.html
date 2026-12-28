@@ -137,11 +137,19 @@
         <button id="queue-info-close" class="modal-close" type="button" data-close-modal="queue-info" data-i18n-aria-label="common.close">✕</button>
       </header>
       <p id="queue-info-subtitle" class="queue-info-subtitle"></p>
-      <dl id="queue-info-list" class="identify-audio-info-list"></dl>
-      <section id="queue-info-description" class="queue-info-description" hidden>
-        <h3 data-i18n="playlist.infoDescription"></h3>
-        <div id="queue-info-description-body"></div>
-      </section>
+      <div class="queue-info-top">
+        <dl id="queue-info-list" class="identify-audio-info-list"></dl>
+        <div class="queue-info-artwork">
+          <img id="queue-info-artwork" class="queue-info-artwork-img" alt="" hidden />
+        </div>
+      </div>
+      <div class="queue-info-bottom">
+        <dl id="queue-info-more" class="identify-audio-info-list" hidden></dl>
+        <section id="queue-info-description" class="queue-info-description" hidden>
+          <h3 data-i18n="playlist.infoDescription"></h3>
+          <div id="queue-info-description-body"></div>
+        </section>
+      </div>
       <div class="queue-info-actions">
         <button id="queue-info-identify" class="queue-info-identify" type="button" data-i18n="playlist.identifyTrack">🔎 Identifier</button>
       </div>
