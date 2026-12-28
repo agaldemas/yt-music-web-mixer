@@ -1645,6 +1645,13 @@ Contrainte de départ : le navigateur ne lit pas un chemin arbitraire. Le parcou
       écraseraient la courbe. `Mixer.setCrossfade()` n'est appelé qu'au début et à la fin du fade.
 - [x] `test_audio_engine.js` : la courbe est monotone, `t=0` → gains de départ, `t=seconds` → gains
       d'arrivée, somme des carrés ≈ 1.
+- [x] **Recalage pendant la courbe** : `applyDeckGain` mémorise la fin de courbe (`chain.curveEndsAt`,
+      posé par `rampCrossfade`) et, si un `setTargetAtTime` tombe encore dans la fenêtre, coupe la courbe
+      sur place avec `cancelAndHoldAtTime` (repli `cancelScheduledValues`) avant de replanifier — plus de
+      `NotSupportedError: setTargetAtTime(…) overlaps setValueCurveAtTime(…)` entre la fin du fondu et le
+      `applyVolumes()` de `finishSwitch()`. Filet try/catch pour une courbe planifiée par un autre chemin.
+      `tests/test_audio_engine_voice.js` : le mock `Param` refuse désormais le chevauchement comme le
+      navigateur, et l'assertion « recalage en plein fondu » échoue sur le code d'avant.
 
 ### 28.6 Moteur de mix — nouveau `js/playlist-mix.js`
 
@@ -1746,7 +1753,10 @@ Ce qui n'est pas dans le doc initial et a été tranché à l'implémentation :
 - **Un seul normaliseur de champs** dans `queue-store.js` (`pickFields`), partagé par `load()` et
   `add()`, pour qu'une entrée relue après redémarrage soit identique à celle écrite en session.
 - **`Mixer.setCrossfade(p, {apply:false})`** : pendant la courbe, la valeur et le slider suivent mais
-  les gains ne sont pas réécrits — un `applyVolumes()` écraserait `setValueCurveAtTime`.
+  les gains ne sont pas réécrits — un `applyVolumes()` écraserait `setValueCurveAtTime`. Son pendant
+  existe côté moteur : si un recalage arrive malgré tout pendant la courbe (fin de fondu et
+  `finishSwitch()` à quelques ms près), `applyDeckGain` interrompt la courbe en gardant la valeur
+  atteinte (`cancelAndHoldAtTime`) au lieu de lever `NotSupportedError`.
 - Le bouton d'en-tête reste `📁 Depuis dossier` ; il remplace la playlist par un `playlist.json` valide
   déjà présent, sinon par les morceaux audio scannés. Aucun fichier n'est écrit automatiquement ; export
   via `⬇ Save` uniquement.
