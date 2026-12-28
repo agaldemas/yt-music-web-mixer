@@ -8,7 +8,12 @@ import dev.ffmpegkit_maintained.ytdlp.YtDlp
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 
 /**
@@ -18,6 +23,12 @@ import java.util.concurrent.locks.ReentrantLock
  * audio format, the bytes are downloaded, then ffmpeg transcodes them to MP3
  * with a high-quality 256 kbps LAME stream, which is what the web client
  * expects from `/api/audio/:id` (seekable, cacheable, saveable).
+ *
+ * The encode does not wait for the last byte: the growing yt-dlp file is
+ * streamed into a loopback socket that ffmpeg reads as `tcp://`, so download
+ * and conversion overlap (on the emulator the encode is 2–3× longer than the
+ * download). A truncated or failed stream falls back to the whole-file encode,
+ * so a broken pipeline can only cost time, never quality.
  *
  * One lock per track id so two decks asking for the same video share a single
  * extraction instead of racing.
@@ -125,18 +136,62 @@ object AudioCache {
             // yt-dlp downloads far faster than a plain HttpURLConnection (which
             // googlevideo throttles to a crawl): it chunks the ranges itself.
             stages[cacheKey] = Stage("download", 8)
-            mark = android.os.SystemClock.elapsedRealtime()
-            val downloaded = downloadWithYtDlp(context, id, source, extracted) { percent ->
-                stages[cacheKey] = Stage("download", 8 + percent * 62 / 100)
+            val dir = audioDir(context)
+            val stem = fileName(source, id).removeSuffix(".mp3")
+            val prefix = "$stem.src."
+            // Stale sources go before the follower starts, or it could stream a
+            // leftover file from a previous attempt.
+            dir.listFiles { f -> f.name.startsWith(prefix) }?.forEach { it.delete() }
+
+            val target = File(dir, "$stem.tmp.mp3")
+            if (target.exists()) target.delete()
+
+            // ffmpeg reads the growing download through a loopback socket, so
+            // the encode runs while yt-dlp still fetches: on the emulator the
+            // encode (~8.5 s) is the long leg against ~3.5 s of download.
+            val stream = PartStream(dir, prefix)
+            val encodeError = java.util.concurrent.atomic.AtomicReference<String?>(null)
+            val encoder = Thread(
+                { encodeError.set(transcodeStreaming("tcp://127.0.0.1:${stream.localPort}", target)) },
+                "ytwm-encode",
+            )
+            val startedAt = android.os.SystemClock.elapsedRealtime()
+            encoder.start()
+            stream.start()
+
+            val downloaded = try {
+                downloadWithYtDlp(context, id, source, extracted) { percent ->
+                    stages[cacheKey] = Stage("download", 8 + percent * 62 / 100)
+                }
+            } catch (t: Throwable) {
+                stream.abort()
+                encoder.join(5_000)
+                target.delete()
+                throw t
             }
-            val downloadMs = android.os.SystemClock.elapsedRealtime() - mark
+            val downloadMs = android.os.SystemClock.elapsedRealtime() - startedAt
 
             stages[cacheKey] = Stage("convert", 72)
             mark = android.os.SystemClock.elapsedRealtime()
-            val target = File(audioDir(context), fileName(source, id).removeSuffix(".mp3") + ".tmp.mp3")
-            if (target.exists()) target.delete()
-            transcode(downloaded, target)
-            val convertMs = android.os.SystemClock.elapsedRealtime() - mark
+            stream.finishAndJoin()
+            encoder.join(180_000)
+            var convertMs = android.os.SystemClock.elapsedRealtime() - mark
+            val piped = encodeError.get() == null &&
+                !stream.failed &&
+                stream.copied == downloaded.length() &&
+                target.exists() && target.length() > MIN_VALID_BYTES
+            if (!piped) {
+                // A stream that broke mid-way must never leave a truncated MP3
+                // in the cache: re-encode the whole file, quality unchanged.
+                android.util.Log.w(
+                    "AudioCache",
+                    "pipeline fallback : ${encodeError.get() ?: stream.failure ?: "flux incomplet"}",
+                )
+                target.delete()
+                mark = android.os.SystemClock.elapsedRealtime()
+                transcode(downloaded, target)
+                convertMs += android.os.SystemClock.elapsedRealtime() - mark
+            }
             downloaded.delete()
 
             if (!target.exists() || target.length() <= MIN_VALID_BYTES) {
@@ -145,7 +200,7 @@ object AudioCache {
             }
             android.util.Log.d(
                 "AudioCache",
-                "cold $cacheKey extract=${extractMs}ms download=${downloadMs}ms convert=${convertMs}ms",
+                "cold $cacheKey extract=${extractMs}ms download=${downloadMs}ms convert=${convertMs}ms pipeline=$piped",
             )
             if (file.exists()) file.delete()
             if (!target.renameTo(file)) {
@@ -367,6 +422,114 @@ object AudioCache {
         return produced
     }
 
+    // --- live stream -------------------------------------------------------
+
+    /**
+     * Feeds the growing yt-dlp file into a loopback socket that ffmpeg reads,
+     * so the encode overlaps the download instead of following it.
+     *
+     * The file is followed through one open descriptor: yt-dlp renames its
+     * `.part` when the download ends and the inode keeps working. Closing the
+     * socket is what signals the end of stream — without it a stopped writer
+     * would look like a stall, not an EOF, and ffmpeg would never finish.
+     * Fragment temps (`.part-FragN`) and the `.ytdl` sidecar are ignored:
+     * reading them would interleave fragments in the wrong order.
+     */
+    private class PartStream(
+        private val dir: File,
+        private val prefix: String,
+    ) : Thread("ytwm-audio-stream") {
+
+        private val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+
+        /** Port ffmpeg must connect to, known before the thread starts. */
+        val localPort: Int = server.localPort
+
+        @Volatile private var downloadDone = false
+        @Volatile private var aborted = false
+        @Volatile var copied = 0L
+            private set
+
+        /** User-readable reason the feed broke, if it did. */
+        @Volatile var failure: String? = null
+            private set
+
+        val failed: Boolean get() = failure != null
+
+        /** Waits for the last byte to be handed over, then ends the stream. */
+        fun finishAndJoin(timeoutMs: Long = 60_000) {
+            downloadDone = true
+            join(timeoutMs)
+            if (isAlive) {
+                failure = failure ?: "flux non terminé"
+                abort()
+            }
+        }
+
+        fun abort() {
+            aborted = true
+            try { server.close() } catch (_: Exception) { /* already closed */ }
+            interrupt()
+        }
+
+        override fun run() {
+            var socket: java.net.Socket? = null
+            try {
+                // ffmpeg starts at once, but a broken native start must not
+                // hold the request forever.
+                server.soTimeout = 30_000
+                val accepted = server.accept()
+                socket = accepted
+                accepted.tcpNoDelay = true
+                val out = accepted.getOutputStream()
+                val buffer = ByteArray(64 * 1024)
+                var source: RandomAccessFile? = null
+                while (!aborted) {
+                    if (source == null) {
+                        val part = dir.listFiles { f ->
+                            f.name.startsWith(prefix) &&
+                                !f.name.contains(".part-Frag") &&
+                                !f.name.endsWith(".ytdl")
+                        }?.maxByOrNull { it.length() }
+                        if (part != null && part.length() > 0) {
+                            source = RandomAccessFile(part, "r")
+                        } else {
+                            if (downloadDone) break
+                            Thread.sleep(10)
+                            continue
+                        }
+                    }
+                    val file = source
+                    val length = file.length()
+                    if (length < copied) {
+                        failure = "le fichier source a rétréci"
+                        return
+                    }
+                    if (copied < length) {
+                        file.seek(copied)
+                        var read = file.read(buffer)
+                        while (read > 0) {
+                            out.write(buffer, 0, read)
+                            copied += read
+                            read = file.read(buffer)
+                        }
+                        out.flush()
+                    } else if (downloadDone) {
+                        break
+                    } else {
+                        Thread.sleep(10)
+                    }
+                }
+            } catch (t: Throwable) {
+                if (!aborted) failure = t.message ?: t.toString()
+            } finally {
+                try { socket?.shutdownOutput() } catch (_: Exception) { /* closed */ }
+                try { socket?.close() } catch (_: Exception) { /* closed */ }
+                try { server.close() } catch (_: Exception) { /* closed */ }
+            }
+        }
+    }
+
     // --- ffmpeg -----------------------------------------------------------
 
     /**
@@ -376,13 +539,39 @@ object AudioCache {
      * by a test, not only by a comment: no `-ar`/`-ac` either, since forcing
      * 44.1 kHz stereo would resample a 48 kHz stream for nothing.
      */
-    internal fun transcodeCommand(sourcePath: String, targetPath: String): String = buildString {
-        append("-hide_banner -nostdin -y -i ")
+    internal fun transcodeCommand(sourcePath: String, targetPath: String, streaming: Boolean = false): String = buildString {
+        append("-hide_banner -nostdin -y")
+        // Bounded probe on a live stream: the demuxer reads `probesize` bytes
+        // before the first encoded frame comes out, so a 1 MB probe silently
+        // spends the whole download in the probe loop (measured 14:52:08).
+        if (streaming) append(" -probesize 32768 -analyzeduration 100000 -rw_timeout 30000000")
+        append(" -i ")
         append(quoteArg(sourcePath))
         append(" -vn -codec:a libmp3lame -q:a ")
         append(MP3_QUALITY)
         append(" -id3v2_version 3 ")
         append(quoteArg(targetPath))
+    }
+
+    /**
+     * Encodes from a live stream (the growing download, served as `tcp://`).
+     * Returns null on success, else a readable reason. Cancels ffmpeg on
+     * timeout so a stalled stream cannot wedge the request thread.
+     */
+    private fun transcodeStreaming(input: String, target: File, timeoutSec: Long = 180): String? {
+        val done = CountDownLatch(1)
+        val error = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val session = FFmpegKit.executeAsync(transcodeCommand(input, target.absolutePath, streaming = true)) { finished ->
+            if (!ReturnCode.isSuccess(finished.returnCode)) {
+                error.set((finished.failStackTrace ?: finished.output ?: "").takeLast(400))
+            }
+            done.countDown()
+        }
+        if (!done.await(timeoutSec, TimeUnit.SECONDS)) {
+            FFmpegKit.cancel(session.sessionId)
+            return "ffmpeg interrompu après $timeoutSec s"
+        }
+        return error.get()
     }
 
     private fun transcode(source: File, target: File) {

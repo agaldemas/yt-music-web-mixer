@@ -229,4 +229,17 @@ L'extraction `yt-dlp` et le téléchargement sont réseau : leur dispersion (1,7
 - **Préchauffage Python au lancement** : `python init` coûte 101–144 ms mais ajoute ~38 Mo de PSS (126 → 164 Mo) pour la durée de vie du processus. Refusé.
 - **`MobileFolderStore.initialize()` par requête** : sortie immédiate une fois le dossier connu ; rendu paresseux sans effet mesurable, reverti.
 
-Piste restante, non implémentée : recouvrir téléchargement et conversion (ffmpeg alimenté en flux pendant que `yt-dlp` écrit), ce qui retirerait jusqu'à ~2,6 s du chemin froid sans changer la qualité.
+Piste restante, **implémentée le 2026-12-28** (mesures ci-dessous) : recouvrir téléchargement et conversion (ffmpeg alimenté en flux pendant que `yt-dlp` écrit), ce qui retire jusqu'à ~2,6 s du chemin froid sans changer la qualité.
+
+### Recouvrement téléchargement → conversion (2026-12-28)
+
+`AudioCache` n'attend plus le dernier octet : `PartStream` relaie le fichier `.src.*` en croissance dans une socket loopback et ffmpeg lit `tcp://127.0.0.1:<port>` (avec `-probesize 32768 -analyzeduration 100000` — un probe de 1 Mo passait tout le téléchargement dans la boucle de probe et n'apportait rien). La socket se ferme en fin de téléchargement : c'est cet EOF qui termine l'encodage, un écrivain arrêté ressemblerait sinon à une panne.
+
+A/B intercalé sur le même AVD, piste SoundCloud `88335161` (246 s), cache vidé par `pm clear` entre chaque essai, 3 à 5 essais par APK :
+
+|Étape|Conversion après téléchargement|Recouvrement|
+|---|---|---|
+|téléchargement + conversion|12,4 s (11,9–14,2)|11,7 s (11,0–12,0)|
+|conversion restante après la fin du téléchargement|8,4–9,6 s|5,8–8,9 s|
+
+Le gain reste modeste sur l'émulateur parce que le téléchargement et LAME se disputent le même CPU ; le meilleur essai retirait tout de même 3,8 s à la conversion restante. Sur un fMP4 SoundCloud (`m4a_dash`), ffmpeg ne sort sa première trame qu'une fois la structure complète : le recouvrement y est presque nul, sans régression. Contrôle de sortie : MP3 de 246,39 s à 231,9 kbps, décodage intégral par `ffmpeg -f null` sans erreur. Si le flux casse (socket, fichier tronqué, ffmpeg en échec), le fichier entier est ré-encodé et `pipeline fallback` est journalisé : un incident coûte du temps, jamais la qualité.

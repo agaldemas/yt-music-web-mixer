@@ -51,6 +51,27 @@ class AudioCacheTest {
         assertTrue("le cache reste du MP3 (chemin de lecture existant)", command.contains("libmp3lame"))
     }
 
+    /**
+     * Le chemin « flux » doit borner son probe : mesuré sur l'émulateur, un
+     * `-probesize` d'1 Mo passait tout le téléchargement dans la boucle de
+     * probe et le recouvrement ne servait à rien. Le reste de la commande
+     * (qualité, format, absence de rééchantillonnage) doit rester identique au
+     * chemin fichier.
+     */
+    @Test
+    fun theStreamingEncodeProbesTheLiveInputBriefly() {
+        val streamed = AudioCache.transcodeCommand("tcp://127.0.0.1:1234", "/tmp/out.mp3", streaming = true)
+        assertTrue("probe non borné : $streamed", streamed.contains("-probesize 32768"))
+        assertTrue("analyse non bornée : $streamed", streamed.contains("-analyzeduration 100000"))
+        assertTrue("flux tcp absent : $streamed", streamed.contains("tcp://127.0.0.1:1234"))
+        val file = AudioCache.transcodeCommand("/tmp/src.m4a", "/tmp/out.mp3")
+        assertEquals(
+            "le chemin flux doit encoder exactement comme le chemin fichier : $streamed",
+            file.substringAfter(" -i ").substringAfter("\" "),
+            streamed.substringAfter(" -i ").substringAfter("\" "),
+        )
+    }
+
     @Test
     fun cachedTracksFromAnOlderEncoderAreDropped() {
         val dir = AudioCache.audioDir(context)
