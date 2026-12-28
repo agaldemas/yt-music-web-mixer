@@ -1,0 +1,69 @@
+# Contraintes techniques, architecture, conventions, tests
+
+## 🔴 Contraintes techniques
+
+
+1. **Aucun audio YouTube dans Web Audio** : l'API IFrame ne peut fournir ni `AudioBuffer` ni `MediaElementAudioSourceNode` (cross-origin, pas de CORS) et Web Audio ne peut pas se connecter à une iframe. Le mode IFrame est volume seul et n'a aucun DSP (ni EQ, ni filtre, ni analyse, ni sync tempo).
+2. **Fondu equal-power** : `vA = cos(p·π/2)*100`, `vB = sin(p·π/2)*100` avec `p = crossfade/100` ; IFrame utilise `player.setVolume(v)`, le DSP utilise `GainNode.gain.setTargetAtTime()` sur les gains de platine. Une courbe programmée (`rampCrossfade`, `setValueCurveAtTime`) interdit tout `setTargetAtTime` qui la chevauche (NotSupportedError) : `applyDeckGain` la coupe d'abord sur place avec `cancelAndHoldAtTime` (la valeur atteinte est conservée, donc pas de clic), et le recalage qui tombe quelques ms avant la fin d'un fondu ne jette plus.
+3. **Politique d'autoplay** : les lecteurs démarrent muets, avec un bouton « Activer le son » explicite par platine ; en DSP, débloquer l'`AudioContext` avec `ctx.resume()` au premier geste utilisateur.
+4. **Recherche sans clé codée en dur** : clé API YouTube Data fournie par l'utilisateur dans `localStorage`, recherche Piped sans clé (`/search?q=…&filter=videos`) en cascade, ou URL/ID manuel. Ne jamais coder de clé en dur.
+5. **Frontend vanilla** : ni bundler, ni framework (React, Vue, Vite, Webpack sont exclus) ; HTML + `<script>` dans `js/`. Un seul `AudioContext` partagé pour toutes les platines, jamais un par platine.
+6. **Plomberie DSP** : le relais same-origin `/api/audio/:id` garde l'analyseur non tainté (le repli Piped utilise les URLs proxifiées si disponibles). L'élément `<audio>` a besoin de `crossOrigin="anonymous"` et ne peut être connecté à `createMediaElementSource` qu'**une seule fois** — au changement de piste, poser `audio.src` sur l'élément existant, jamais recréer le nœud. Sur 403/410, le backend local rafraîchit l'URL CDN ; le mode Piped appelle `PipedStreams.refreshStream(videoId)` et restaure `currentTime`. Le DSP est audio seul (aucun rendu vidéo) et `preservesPitch` (avec les préfixes `moz`/`webkit`) reste actif quand on change `playbackRate`.
+7. **Transparence dual-mode** : bascule automatique entre DSP et IFrame, badge de mode par platine, contrôles DSP masqués en mode IFrame.
+8. **Hébergement** : `file://` ne supporte que le mode IFrame minimal (et le séquenceur) ; le backend Express est requis pour le DSP.
+9. **Persistance** : les données utilisateur vivent dans `localStorage` uniquement. Le backend ne possède que son cache borné (`cache/audio`, `cache/queue.json`).
+10. **Périmètre** : le backend extrait, relaie et met en cache l'audio — rien de plus.
+11. **Aucune promesse fausse** : ne jamais annoncer une synchronisation à la frame ni une détection de BPM exacte à l'unité (le BPM est à ±2–3, la sync dérive de 50–500 ms).
+
+## 📁 Architecture
+
+
+```
+index.html · css/styles.css · package.json · start.sh / start.bat
+server/            server.js (createApp + startServer) · config.js · middleware.js
+                   routes/: audio, identify, library, messages, queue, soundcloud, static, system, youtube
+                   extract · media · library · queue-store · queues · cache-manager · prefetch
+                   progress · music-recognition · soundcloud(-service) · youtube-meta
+                   youtube-description · messages · task-queue · paths
+js/                app.js (bootstrap, état global) · config.js · i18n.js · mixer.js · settings-modal.js
+  players/audio    youtube · soundcloud · audio-player · audio-engine · piped-streams · deck-mode
+                   track-silence · track-waveform · visualizer · bpm-detector · scratch · media-buttons
+  decks            deck-controls · deck-dj-controls · deck-playback · deck-messages · message-send · search
+  playlist         queue-panel · playlist-mix · playlist-covers
+  library/ID3      local-api · local-load · local-save · music-library · folder-library · id3 · id3-write
+                   audio-info · identify-song · shazam-local · mobile-save · mp3-filename · mp3-slice
+  mobile bridge    mobile-command-poll · mobile-debug-log · mobile-keepalive
+  sequencer        sequencer-app · -config · -grid · -transport · -mix · -drumkit · -sound · -samples
+                   -sample-track · -presets · factory-presets · user-presets · musicca-presets
+  vendor/          tone.js (horloge du séquenceur ; le wasm Shazam vit dans `assets/web/vendor` sur Android)
+```
+
+- **`server/server.js`** : port 5400 (`process.env.PORT`), `HOST` 0.0.0.0. `createApp()` reste importable sans démarrer le serveur ; `startServer()` le démarre. Routes : `GET /api/session` (jeton), `/api/health`, `/api/ready` (yt-dlp), `/api/streams/:id` (`yt-dlp -f ba -J`, JSON compatible Piped pointant vers `/api/audio/:id`), `/api/audio/:id` (relais same-origin avec Range), `/api/meta/:id`, `/api/download/:id` (cache borné).
+- **`js/audio-engine.js`** : `AudioContext` unique et partagé ; graphe par platine `MediaElementAudioSourceNode → lowshelf 200 Hz → peaking 1 kHz → highshelf 4 kHz → filtre DJ LP/HP → deckGain → AnalyserNode(2048) → masterGain → destination`. `applyCrossfade(p)`, `rampCrossfade(to, sec)`, `setEQ`, `setDjFilter`, `setMasterVolume`, `getAnalyser`, `clearDeckBuffer`.
+- **`js/piped-streams.js`** : `/api/streams/:id` local d'abord quand l'app est servie en HTTP(S), puis la cascade `PIPED_INSTANCES` ; meilleur audio OPUS > M4A > WEBMA ; cache mémoire avec expiration.
+- **`js/mixer.js`** : crossfader plus sync — le sync instantané recale la platine en retard sur la meneuse ; le sync continu (optionnel) recale au-delà de 0,5 s (IFrame) / 0,2 s (DSP) de dérive.
+- **`js/search.js`** : états `idle | loading | results | error | no-results` ; accepte des résultats de recherche ou une URL/ID directe (`youtu.be`, `watch?v=`, `/shorts/`, `/embed/`, id brut de 11 caractères).
+- **`js/bpm-detector.js`** : pics d'énergie 20–150 Hz, BPM médian 60–200 (±2–3) ; `syncBtoA()` déplace `playbackRate` dans ±8 %.
+- **`js/app.js`** : orchestration, détection automatique au démarrage, persistance `localStorage` (`youtubeApiKey`, `lastVideoIdA/B`, `lastSeekA/B`, `playerMode`, réglages EQ/filtre/pitch/cue/boucle).
+
+## 📜 Conventions de code
+
+
+- JavaScript vanilla, aucune dépendance frontend (sauf Tone.js vendorisé pour le séquenceur).
+- Nommage : `camelCase` pour variables/fonctions, `UPPER_SNAKE` pour les constantes.
+- État : un seul `window.state` global possédé par `app.js` ; les modules reçoivent leurs dépendances par `init(deps)` ou lisent des globales documentées.
+- Commentaires de code en anglais, code et identifiants en anglais ; les textes destinés à l'utilisateur vont dans `locales/` (fr + en). Aucun `console.log` en production.
+
+## 🧪 Tests
+
+
+- Après tout changement : `npm test` (62 suites via `tests/run-all.js`) et `npm run check:syntax` ; ajouter `npm run i18n:check` quand les fichiers de langue changent.
+- Un nouveau `test_*.js` ne tourne qu'une fois inscrit dans `tests/run-all.js` ; `tests/README.md` les catalogue. Chaque incident corrigé laisse une assertion qui échoue sans le correctif.
+- Changements navigateur/API : smoke-test de l'app en direct. Démarrer soi-même le serveur sur un port libre (5410 est le choix habituel), ne jamais démarrer, tuer ni réutiliser un serveur lancé par quelqu'un d'autre ; arrêter uniquement le PID qu'on a démarré.
+
+## ⚠️ Limites d'interface connues
+
+
+- **Charge de la double lecture** : deux flux simultanés pèsent sur CPU et réseau ; avertir l'utilisateur sur les appareils modestes.
+- **Quota API YouTube** : Data API v3 est limitée à 10 000 unités/jour (une recherche = 100 unités) ; la recherche Piped évite le quota.
+- **Micro-coupures de sync** : le recalage du sync continu peut produire un bref trou audible.
