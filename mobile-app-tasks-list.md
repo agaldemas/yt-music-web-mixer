@@ -473,6 +473,28 @@ Suites automatisées en place (voir « Tests » plus haut) :
 
 ---
 
+## 18. Vignettes et fiche technique des MP3 locaux (2026-12-28) [x]
+
+L'UI mobile est la même que le web : les corrections des vignettes et de la fenêtre Métadonnées
+arrivent par `syncWebAssets` (détail côté web : `piped-enhancement-tasks-list.md`, section 44).
+Un seul point était propre à l'appareil :
+
+- [x] `js/audio-info.js` — `FolderLibrary.resolve` rend une **chaîne** (URL
+      `/api/mobile-folder/file`) et les chaînes possèdent `.slice` : le test `typeof file === 'string'`
+      passe désormais avant, et la fiche lit son en-tête par Range. Même piège que les vignettes
+      (`js/playlist-covers.js`), qui le géraient déjà.
+- [x] `tests/test_audio_info.js` : URL SAF, une seule lecture bornée à 256 Kio, conteneur et taille
+      réels (3 assertions).
+- [x] APK reconstruit et livré : `mobile/app-yt-mixer.apk` = `app-release.apk` (même sha256),
+      signature `CN=YT Music Web Mixer`, `assets/web/js/audio-info.js` byte-identique à la source,
+      installé sur l'émulateur (app chargée, popup Playlist OK).
+- [ ] `npm run test:android` reste bloqué sur l'émulateur qui porte l'install release
+      (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`) : `adb uninstall -k com.ytmusicmixer.app` avant de le lancer.
+- [ ] `npm test` (Jest) : 1 échec préexistant (`__tests__/App.test.tsx:207`, relais des touches
+      casque), sans lien avec les sources web.
+
+---
+
 ## Notes
 
 - **Approche Android :** l'app React Native embarque un serveur HTTP loopback natif; la WebView charge cette origine et appelle les routes `/api/*` en relatif. Aucun serveur sur ordinateur n'est nécessaire.

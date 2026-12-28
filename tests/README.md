@@ -41,7 +41,7 @@ Un seul fichier : `node tests/test_playlist_mix.js`.
 | `test_visualizer.js` | Cycle de vie, appels de dessin, throttling des frames |
 | `test_track_waveform.js` | Génération du tracé SVG (transport DJ et séquenceur) |
 | `test_track_silence.js` | Silence de tête et vraie fin mesurés sur des signaux synthétiques |
-| `test_audio_info.js` | En-tête technique d'un fichier local (dossier, bibliothèque, URL de cache) |
+| `test_audio_info.js` | En-tête technique d'un fichier local (dossier, bibliothèque, URL de cache, URL SAF Android) |
 
 ### Platine scratch
 
@@ -90,7 +90,7 @@ Un seul fichier : `node tests/test_playlist_mix.js`.
 
 | Fichier | Ce qu'il vérifie |
 |---|---|
-| `test_library.js` | Détection de racine, confinement des chemins, streaming local |
+| `test_library.js` | Détection de racine (dont sous-dossier de volume et départage par le contenu des `playlist.json`), confinement des chemins, streaming local |
 | `test_music_library.js` | État de la bibliothèque servie et URLs de flux autorisées |
 | `test_library_samples.js` | Fixtures servies par la vraie route (`MUSIC_ROOT=tests/samples`) |
 | `test_folder_library.js` | Scan d'un dossier choisi, résolution, persistance, `playlist.json`, dossier SAF Android retrouvé au lancement |
@@ -108,8 +108,8 @@ Un seul fichier : `node tests/test_playlist_mix.js`.
 | `test_queue_batching.js` | Écritures groupées : une seule écriture atomique par rafale |
 | `test_queue_routes.js` | Routes HTTP de la file, noms de fichiers pointés préservés |
 | `test_queue_rename.js` | Renommage d'une entrée : position conservée, chemin assaini |
-| `test_queue_panel.js` | Popup ♫ Playlist : recherche, coches, tête de playlist, rendu, métadonnées, renommage local Android, suivi du morceau en cours hors fenêtre et verrou du filtre pendant le mix |
-| `test_playlist_covers.js` | Pochettes ID3 paresseuses des lignes locales ; sur Android, lecture Range de la pochette via `/api/mobile-folder/file` |
+| `test_queue_panel.js` | Popup ♫ Playlist : recherche, coches, tête de playlist, rendu, métadonnées, vignettes (pochette locale relue après réassociation du dossier, miniature YouTube déduite de l'id), renommage local Android, suivi du morceau en cours hors fenêtre et verrou du filtre pendant le mix |
+| `test_playlist_covers.js` | Pochettes ID3 paresseuses des lignes locales ; sur Android, lecture Range de la pochette via `/api/mobile-folder/file` ; `retryMisses()` après réassociation du dossier |
 | `test_queue_row_play.js` | `▶` d'une ligne : voie libre et fondu vers elle ; sur mobile, sonde `HEAD` du fichier du dossier (`410` d'une clé démontée annoncée) |
 | `test_playlist_mix.js` | Mix automatique A→B→A : alternance, préchargement, calendrier du fondu, périmètre ; tête du mix sur le morceau en cours d'une playlist de dossier (URL SAF) |
 

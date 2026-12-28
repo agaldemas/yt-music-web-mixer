@@ -3378,6 +3378,81 @@ jouerait jamais.
 
 ---
 
+## 44. Vignettes de la playlist et fenêtre Métadonnées (2026-12-28)
+
+Demande : « la vignette doit s'afficher dans la fenêtre Metadata, divisée en deux blocs — haut sur deux
+colonnes égales (champs à gauche, vignette à 90 % de la colonne de droite), bas sur une colonne
+(commentaire, description et champs suivants) », puis « les vignettes des fichiers locaux doivent
+s'afficher en même temps que l'élément de playlist, pour un fichier, une piste YouTube ou SoundCloud ».
+
+Constat mesuré : le pipeline des pochettes était bon (`tests/test_playlist_covers.js`, 42 assertions
+vertes), mais **aucune source n'était lisible** dans l'app : le handle du dossier navigateur ne survit
+pas à un rechargement (`js/folder-library.js`), et le serveur refusait de servir la bibliothèque —
+6 `playlist.json` sur le disque, et le dossier choisi (`/Volumes/MUSIC_DIV4/bernard_lavilliers`) est un
+**sous-dossier** de volume, niveau que `detectRoot` n'inspectait pas → `/api/library` répondait
+`configured:false`, donc ni pochette, ni fiche technique, ni durée.
+
+### 44.1 Fenêtre Métadonnées en deux blocs
+
+- [x] `index.html` : `.queue-info-top` (grille deux colonnes : `#queue-info-list` et
+      `#queue-info-artwork`) puis `.queue-info-bottom` (`#queue-info-more` + description).
+      `queue-info-artwork` est une `<img>` masquée tant qu'aucune source n'est disponible.
+- [x] `js/queue-panel.js` : `splitInfoRows()` coupe au premier champ « description / commentaire /
+      métadonnée libre / pochette » — identité et technique jusqu'à `Piste` restent à gauche, le reste
+      passe en bas. `paintInfoArtwork()` prend la pochette de `PlaylistCovers` (local) ou la miniature
+      de la source, et ignore une réponse tardive (jeton de la fiche).
+- [x] `css/styles.css` : `.queue-info-top` en `1fr 1fr`, `.queue-info-artwork-img` à `width: 90%`,
+      modale élargie 820 → 980 px.
+
+### 44.2 Une seule source pour les vignettes (`js/playlist-covers.js`, `js/queue-panel.js`)
+
+- [x] Ordre unique : `thumbnailUrl` de l'entrée → miniature YouTube déduite de l'id
+      (`i.ytimg.com/vi/<id>/mqdefault.jpg`) → pochette ID3 lue par le dossier navigateur ou par le
+      backend (`/api/library/file`, Range 256 Kio) → note ♪.
+- [x] `ensureFolderAccess()` : le handle est repris **silencieusement** au démarrage
+      (`allowPrompt: false`) et redemandé au clic sur ♫ Playlist (geste utilisateur), puis
+      `refreshLocalCovers()` relit les lignes déjà construites — sans reconstruire la playlist.
+- [x] `PlaylistCovers.retryMisses()` : oublie les seuls verdicts « aucune pochette », les URLs déjà
+      obtenues restent en cache.
+
+### 44.3 Racine de la bibliothèque serveur (`server/library.js`)
+
+- [x] `playlistRoots()` : un volume **ou l'un de ses dossiers de premier niveau** contenant un
+      `playlist.json` est candidat (le dossier choisi est `/Volumes/DISQUE/Artiste`).
+- [x] `rootForPlaylists()` : entre plusieurs candidats, retenu celui dont les entrées recoupent
+      `cache/queue.json` ; égalité ou aucun recoupement → indéterminé, on ne devine pas.
+- [x] En-tête du fichier réécrit (ordre de détection), `rootForPlaylists`/`playlistRoots` exportés.
+
+### 44.4 Fiche technique sur Android (`js/audio-info.js`)
+
+- [x] `FolderLibrary.resolve` rend une **chaîne** (URL `/api/mobile-folder/file`) sur l'appareil ; le
+      test `typeof file === 'string'` passe désormais **avant** `file.slice`, que les chaînes possèdent
+      aussi — la fiche restait « informations techniques indisponibles » alors que la pochette
+      s'affichait.
+
+### 44.5 Validation
+
+- [x] `tests/test_library.js` : sous-dossier de volume candidat, départage par contenu, égalité →
+      indéterminé (7 assertions, dont le bout en bout via `detectRoot`) ; `tests/test_playlist_covers.js` : `retryMisses()` (4) ;
+      `tests/test_queue_panel.js` : pochette locale réaffichée après réassociation, miniature YouTube
+      déduite, SoundCloud conservée ; `tests/test_audio_info.js` : URL SAF Android (3).
+- [x] Disque réel : `detectRoot()` → `/Volumes/MUSIC_DIV4/bernard_lavilliers`, `/api/library/file`
+      répond 206 avec l'APIC dans les 256 Kio.
+- [x] Navigateur réel (serveur sur 5410, playlist de 269 entrées) : 120 lignes rendues → 120 pochettes,
+      0 ♪ ; fenêtre Métadonnées : colonnes 356 px + 356 px, image 389×400 à 90 %, 16 champs en haut,
+      6 en bas.
+- [x] APK reconstruit et vérifié : `mobile/app-yt-mixer.apk` = `app-release.apk` (même sha256),
+      signature `CN=YT Music Web Mixer`, `assets/web/js/audio-info.js` identique à la source,
+      marqueurs récents présents dans l'archive ; installé sur l'émulateur, app fonctionnelle.
+- [x] `npm run check:syntax` 151/151 ; `npm test` 62/62.
+- [ ] `mobile && npm test` : 1 échec préexistant (`__tests__/App.test.tsx:207`, relais des touches
+      casque) — `mobile/` propre dans git, échoue déjà à HEAD.
+- [ ] `npm run test:android` : bloqué par `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (l'émulateur porte
+      l'install release, le test installe un APK debug) — désinstaller d'abord
+      (`adb uninstall -k com.ytmusicmixer.app`).
+
+---
+
 ## Notes
 
 - **Nettoyage CSS (2026-08-24)** : `css/styles.css` allégé de ~2 100 caractères — suppression des blocs **entièrement dupliqués** (`.piped-fallback-alert` + `.pfa-*`, `.search-result-uploader`, `.dj-bpm`/`.dj-bpm-value`, `.mixer-sync-status` + `.mixer-btn.is-error/.is-pulsing` + `@keyframes btn-pulse`) et des **classes mortes** (`.deck-results-clear-legacy`, `.search-result-popup.np-tooltip`). Aucune classe utilisée n'a été perdue (vérification par scan croisé CSS ↔ JS/HTML, accolades équilibrées 300/300). Backup : `/tmp/styles.css.bak`.
