@@ -2,6 +2,13 @@
 
 Statut : plan d’exécution uniquement. Aucun code, configuration Gradle ni APK n’est modifié par ce document.
 
+État au 2026-12-28 : les mesures, la signature et les décisions sont consignées dans
+`docs/mobile-architecture.md` §11 (référence + release, Pixel 9 / API 37). Fait et vérifié : clé
+Release hors dépôt (`apksigner` → `CN=YT Music Web Mixer`), encodage LAME `-q:a 0` adopté (qualité
+et vitesse mesurées), R8, `defer` sur les scripts, préchauffage Python et `MobileFolderStore`
+paresseux mesurés puis écartés. Seule piste encore ouverte : recouvrir téléchargement et conversion
+(≈ 2,6 s gagnables sur le chemin froid).
+
 ## Objectif
 
 Livrer une vraie release Android signée, stable et plus réactive. La priorité est l’expérience à l’exécution : temps de démarrage, moment où le mixer est utilisable, délai avant audio, fluidité, mémoire et lecture en arrière-plan. La taille de l’APK sera mesurée et rapportée, mais n’est pas un objectif prioritaire ni un critère bloquant. Aucun seuil de 30 MiB n’est visé; il ne s’appliquerait que si un store précis l’exigeait plus tard.

@@ -46,14 +46,15 @@ compté et affiché, jamais ignoré en silence.
 Mesure de référence du 2026-12-13, après la phase 4 : `npm test` **39/39**,
 `npm run check:syntax` **110/110**, aucune modification concurrente pendant la mesure.
 
-Relevé du 2026-12-28 : `npm test` **62/62**, `npm run check:syntax` **151/151**,
-`node tests/coverage.js` après `NODE_V8_COVERAGE=.cov node tests/run-all.js` (le `--run` refuse de
-rapporter quand une suite échoue) → **82,9 %** (21 379/25 782, 84 fichiers, 74 dumps). Les tableaux
+Relevé du 2026-12-28 (fin de journée) : `npm test` **62/62**, `npm run check:syntax` **151/151**,
+`npm run cov` deux fois de suite → **83,0 %** (21 572/25 986, 84 fichiers, 74 dumps), tableaux
+identiques entre les deux passes (`diff` vide), 45 scripts jsdom non attribués comptés. Les tableaux
 du §1 restent la photographie du 2026-12-13 (65 fichiers) ; sur ce relevé, `js/app.js` est à
-**78,5 %** (cible de la phase 5 atteinte de fait), `js/piped-streams.js` reste à 68,0 %,
-`server/media.js` 86,7 %, `server/youtube-meta.js` 92,4 %, `server/routes/library.js` 100 %,
-`server/youtube-description.js` 41,8 %, `server/routes/youtube.js` 52,7 %, `server/server.js` 59,6 % ;
-nouveau plus bas hors plan : `js/audio-info.js` 44,4 %.
+**78,5 %** (cible de la phase 5 atteinte de fait), `js/piped-streams.js` 68,0 %, `server/media.js`
+86,7 %, `server/youtube-meta.js` 92,4 %, `server/routes/library.js` 100 %, `server/youtube-description.js`
+41,8 %, `server/routes/youtube.js` 52,7 %, `server/server.js` 59,6 %, `js/audio-info.js` 43,6 %,
+`js/sequencer-sample-track.js` 14,6 % (seul module sous 40 %) ; 10 fichiers `tests/` restent hors
+`run-all.js` (8 harnais morts + `test_scratch_detective.js` + `test_scratch_release.js`).
 
 ---
 
@@ -315,10 +316,12 @@ injectables (factices `AudioEngine`, `Mixer`, `LocalAPI`, `yt-dlp`).
 
 - **Baseline mesurée** : 72,4 % (phase 1), 73,8 % (phase 2), 77,9 % (phase 3), 79,9 % (phase 4
   faite, 65/65 fichiers instrumentés).
-- **Relevé du 2026-12-28** : **82,9 %** (21 379/25 782, 84 fichiers) — la phase 5 est atteinte de
-  fait (`app.js` 78,5 %), restent ouvertes la phase 6 (`piped-streams` 68,0 %) et la phase 8
-  (8 fichiers non enregistrés, plancher `--min`).
-- **Prochaine étape** : phase 6 (`piped-streams` ≥ 85 %), puis phase 7 sur `youtube-description`.
+- **Relevé du 2026-12-28** : **83,0 %** (21 572/25 986, 84 fichiers) — la phase 5 est atteinte de
+  fait (`app.js` 78,5 %), les cibles des fichiers du plan listées en phase 7 sont atteintes
+  (`media` 86,7 %, `youtube-meta` 92,4 %, `routes/library` 100 %) ; restent ouvertes la phase 6
+  (`piped-streams` 68,0 %), `youtube-description` (41,8 %), `routes/youtube` (52,7 %), `server.js`
+  (59,6 %) et la phase 8 (10 fichiers non enregistrés, plancher `--min`).
+- **Prochaine étape** : phase 6 (`piped-streams` ≥ 85 %), puis `youtube-description` (41,8 %).
 - **Cible de sortie** (phases 1 à 7) : **≥ 85 %** mesurés, aucune zone du §2 laissée à zéro.
 
 ## Hors v1
