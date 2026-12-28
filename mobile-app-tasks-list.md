@@ -104,8 +104,10 @@ Deux suites, exécutables séparément :
 
 | Suite | Commande | Portée |
 |---|---|---|
-| Unitaire (Jest) | `cd mobile && npm test` | `App.tsx` : URL `localhost:18734`, verrouillage de la WebView, hook de navigation, retour matériel (mixer → `exitApp`, ailleurs → `history.back()`), messages malformés ignorés, splash, écrans d'erreur `onError`/`onHttpError` (15 tests) |
-| Instrumentée (Android) | `cd mobile && npm run test:android` | `LocalServer` en HTTP loopback réel : `health` annonce `audio:true`, token de session, 501 sur route non implémentée, identifiants vidéo invalides, `/` → `index.html`, 404 sur asset absent, HEAD sans corps, `Range` → 206 borné sur l'audio en cache, refus du path traversal (27 tests : contrat loopback, assets/Range, path traversal, routes SAF, helpers SoundCloud, relais `POST /api/shazam-lookup` et wasm d'identification servi en `application/wasm`) |
+| Unitaire (Jest) | `cd mobile && npm test` | `App.tsx` : URL `localhost:18734`, verrouillage de la WebView, hook de navigation, retour matériel (mixer → `exitApp`, ailleurs → `history.back()`), messages malformés ignorés, splash, écrans d'erreur `onError`/`onHttpError` (17 tests ; **16 verts le 28/12/2026** — `forwards a Bluetooth media key` attend encore l'ancien pont `ytwmMediaCommand`, remplacé le 24/12 par la file `GET /api/mobile/command`) |
+| Instrumentée (Android) | `cd mobile && npm run test:android` | `LocalServer` en HTTP loopback réel : `health` annonce `audio:true`, token de session, 501 sur route non implémentée, identifiants vidéo invalides, `/` → `index.html`, 404 sur asset absent, HEAD sans corps, `Range` → 206 borné sur l'audio en cache, refus du path traversal (39 tests `@Test` : contrat loopback, assets/Range, path traversal, routes SAF, helpers SoundCloud, relais `POST /api/shazam-lookup` et wasm d'identification servi en `application/wasm`) |
+
+Suite web du dépôt (desktop) au 28/12/2026 : `npm test` **62/62** — dont `tests/test_scratch_slice.js`, réécrit sur une fixture MP3 déterministe (voir `improve-test-coveraga.md`, phase 8).
 
 À savoir :
 

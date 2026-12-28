@@ -48,7 +48,7 @@ Un seul fichier : `node tests/test_playlist_mix.js`.
 | Fichier | Ce qu'il vérifie |
 |---|---|
 | `test_scratch.js` | Câblage de la platine, engage/release, clamp du rate, chemins de buffer |
-| `test_scratch_slice.js` | Tranche HTTP légère pour les sources supportées |
+| `test_scratch_slice.js` | Contrat HTTP de `/api/scratch` sur fixture MP3 déterministe : en-têtes, fenêtre 180 s, provenance des octets, bornes du cue, refus |
 | `test_scratch_window.js` | Géométrie de la fenêtre ±60 s et alignement des frames |
 | `test_local_scratch_e2e.js` | Fichier local : chargement du buffer, engage, release (bout en bout) |
 

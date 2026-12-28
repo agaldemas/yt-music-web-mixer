@@ -46,6 +46,15 @@ compté et affiché, jamais ignoré en silence.
 Mesure de référence du 2026-12-13, après la phase 4 : `npm test` **39/39**,
 `npm run check:syntax` **110/110**, aucune modification concurrente pendant la mesure.
 
+Relevé du 2026-12-28 : `npm test` **62/62**, `npm run check:syntax` **151/151**,
+`node tests/coverage.js` après `NODE_V8_COVERAGE=.cov node tests/run-all.js` (le `--run` refuse de
+rapporter quand une suite échoue) → **82,9 %** (21 379/25 782, 84 fichiers, 74 dumps). Les tableaux
+du §1 restent la photographie du 2026-12-13 (65 fichiers) ; sur ce relevé, `js/app.js` est à
+**78,5 %** (cible de la phase 5 atteinte de fait), `js/piped-streams.js` reste à 68,0 %,
+`server/media.js` 86,7 %, `server/youtube-meta.js` 92,4 %, `server/routes/library.js` 100 %,
+`server/youtube-description.js` 41,8 %, `server/routes/youtube.js` 52,7 %, `server/server.js` 59,6 % ;
+nouveau plus bas hors plan : `js/audio-info.js` 44,4 %.
+
 ---
 
 ## 1. Chiffre global
@@ -271,6 +280,15 @@ injectables (factices `AudioEngine`, `Mixer`, `LocalAPI`, `yt-dlp`).
 
 ### Phase 8 — Hygiène et garde-fou [ ]
 
+- [x] `tests/test_scratch_slice.js` réécrit le 2026-12-28 : fixture MP3 déterministe de 300 s dans
+      `cache/audio` (bruit rose à graine fixe, CBR 128 kbps, tag `YTWM:` v2 pour qu'aucune métadonnée
+      ne parte sur le réseau) et parsing MP3 en JS, au lieu du premier fichier venu du cache et d'un
+      plafond fixe de 5 Mo — l'ancienne assertion tombait dès que la tête du cache dépassait
+      ~2,9 Mo à 266 kbps. Vérifie en-têtes, départ sur frontière de frame, durée 180 s, taille
+      proportionnelle au bitrate, provenance des octets (recherche de 1 Kio du flux dans la fixture),
+      bornes du cue (`t=0`, `t=10`, cue au-delà de la fin) et refus (400 identifiant, 403 jeton).
+      Sabotages de non-vacuité : `t - 30` → `t - 20` (3 assertions rouges) et `duration = 180` → `120`
+      (4 rouges), route restaurée ensuite.
 - [ ] Trancher sur les 11 fichiers du §4 : supprimer ceux qui sont des harnais morts
       (`test-assembly`, `test-chunk-relay`, `test-muxed`, `test-youtubei`, les deux
       `validate_sequencer_*`, `test-progress.html`, `test_audio_track`, `test_multi`), ou les réparer
@@ -295,9 +313,12 @@ injectables (factices `AudioEngine`, `Mixer`, `LocalAPI`, `yt-dlp`).
 
 ### Cible
 
-- **Baseline mesurée** : 72,4 % (phase 1), 73,8 % (phase 2), 77,9 % (phase 3), **79,9 %** (phase 4
+- **Baseline mesurée** : 72,4 % (phase 1), 73,8 % (phase 2), 77,9 % (phase 3), 79,9 % (phase 4
   faite, 65/65 fichiers instrumentés).
-- **Prochaine étape** (phase 5) : `app.js` **≥ 75 %**, puis phase 6 (`piped-streams` ≥ 85 %).
+- **Relevé du 2026-12-28** : **82,9 %** (21 379/25 782, 84 fichiers) — la phase 5 est atteinte de
+  fait (`app.js` 78,5 %), restent ouvertes la phase 6 (`piped-streams` 68,0 %) et la phase 8
+  (8 fichiers non enregistrés, plancher `--min`).
+- **Prochaine étape** : phase 6 (`piped-streams` ≥ 85 %), puis phase 7 sur `youtube-description`.
 - **Cible de sortie** (phases 1 à 7) : **≥ 85 %** mesurés, aucune zone du §2 laissée à zéro.
 
 ## Hors v1
