@@ -71,7 +71,7 @@
         }
         return window.LocalAPI.fetch(file, { method: 'HEAD' }).then(function (res) {
           if (res.status === 410) {
-            var gone = new Error('Dossier ou clé USB injoignable (démontée). Rebranchez-la puis rejouez la piste.');
+            var gone = new Error('Dossier ou clé USB injoignable (démontée ou dossier renommé). Rebranchez la clé ou réassociez le dossier, puis rejouez la piste.');
             gone.code = 'folder-unreachable';
             throw gone;
           }
@@ -97,6 +97,17 @@
           if (Number(item.cueAt) > 0 && player && player.seekTo) player.seekTo(Number(item.cueAt));
           return true;
         });
+      }
+      // Aucune source : nommer la vraie cause quand le dossier est associé —
+      // « fichier illisible » accusait le morceau alors qu'il avait seulement
+      // changé de nom (ou que la clé n'était plus montée).
+      const FL = window.FolderLibrary;
+      if (item && item.src === 'local' && FL && typeof FL.hasFolder === 'function' && FL.hasFolder()) {
+        const label = typeof FL.folderLabel === 'function' ? FL.folderLabel() : '';
+        const missing = new Error('Fichier absent' + (label ? ' du dossier « ' + label + ' »' : ' du dossier associé')
+          + ' : il a peut-être été renommé ou déplacé.');
+        missing.code = 'local-file';
+        throw missing;
       }
       throw new Error('Fichier local introuvable ou accès au fichier refusé.');
     });

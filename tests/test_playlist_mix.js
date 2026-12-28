@@ -141,6 +141,7 @@ function setup(order) {
   };
   win.FolderLibrary = {
     hasFolder: () => !!setup.folder,
+    isReachable: () => setup.reachable !== false,
     resolve: (p) => Promise.resolve(!setup.folder ? null : setup.folderUrl
       ? '/api/mobile-folder/file?path=' + encodeURIComponent(p)
       : { name: String(p).split('/').pop(), size: 10 }),
@@ -1013,6 +1014,27 @@ function ytEntry(id, extra) {
     ok(t.Mix.isPaused() === true, 'fondu en vol : le mix est gelé');
     await sleep(40);
     ok(t.calls.ramp.length === 0, 'fondu en vol : aucune courbe ne part après le gel');
+  }
+
+  // --- Dossier associé mais clé USB démontée -----------------------------
+  {
+    const order = [
+      { id: 'USB/01.mp3', src: 'local', path: 'USB/01.mp3', title: 'USB 1', duration: 0, cueAt: 0, cueEndAt: 0 },
+    ];
+    setup.folder = true;
+    setup.reachable = false;
+    const t = setup(order);
+    // La popup lit `folderMissing` pour proposer « 📁 Depuis dossier » : un
+    // dossier associé mais injoignable (volume démonté par le système) doit y
+    // figurer, sinon l'écran n'explique rien et accuse le fichier.
+    await t.Mix.start();
+    ok(t.Mix.status().folderMissing === true,
+      'un dossier associé mais injoignable est signalé dans l’état du mix');
+    setup.reachable = undefined;
+    ok(t.Mix.status().folderMissing === false,
+      'un dossier joignable n’est pas signalé manquant');
+    t.Mix.stop({ keepPlaying: false });
+    setup.folder = false;
   }
 
   if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }

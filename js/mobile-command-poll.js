@@ -23,6 +23,12 @@
   }
 
   function apply(command) {
+    // Événements du dossier (clé USB démontée ou remontée par le système) :
+    // ils ne sont pas des touches média, la page les traite ici.
+    if (command === 'folder-ejected' || command === 'folder-mounted') {
+      applyFolderEvent(command === 'folder-mounted');
+      return;
+    }
     var buttons = window.MediaButtons;
     if (!buttons || typeof buttons[command] !== 'function') {
       log('commande « ' + command + ' » sans destinataire');
@@ -33,6 +39,31 @@
     } catch (e) {
       log('commande « ' + command + ' » en échec');
     }
+  }
+
+  /**
+   * Dossier SAF injoignable ou de retour. L'état est publié tout de suite
+   * (`FolderLibrary.setReachable`) pour que la popup et le mix le disent, et
+   * le dossier est **rescanné** au retour : `FolderLibrary.resolve` refuse un
+   * chemin absent de son dernier scan, donc sans ce rescan une piste remontée
+   * restait « introuvable ou accès refusé » et la playlist ne rejouait pas.
+   */
+  function applyFolderEvent(mounted) {
+    var library = window.FolderLibrary;
+    if (library && typeof library.setReachable === 'function') library.setReachable(mounted);
+    log(mounted ? 'dossier remonté · playlist relue' : 'dossier démonté · clé USB injoignable');
+    if (!mounted) return Promise.resolve(false);
+    var rescanned = library && typeof library.scan === 'function'
+      ? Promise.resolve(library.scan()).catch(function () { return null; })
+      : Promise.resolve(null);
+    return rescanned.then(function () {
+      try {
+        if (window.QueuePanel && typeof window.QueuePanel.invalidate === 'function') window.QueuePanel.invalidate();
+      } catch (e) {
+        /* la popup reconstruira ses lignes à la prochaine ouverture */
+      }
+      return true;
+    });
   }
 
   var busy = false;

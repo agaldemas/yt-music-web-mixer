@@ -631,7 +631,7 @@
             : function (url, opts) { return fetch(url, opts); };
           probe(src, { method: 'HEAD' }).then(function (res) {
             if (res && res.status === 410) {
-              const gone = new Error('Dossier ou clé USB injoignable (démontée). Rebranchez-la puis rejouez la piste.');
+              const gone = new Error('Dossier ou clé USB injoignable (démontée ou dossier renommé). Rebranchez la clé ou réassociez le dossier, puis rejouez la piste.');
               gone.code = 'folder-unreachable';
               return reportLoadError(gone);
             }

@@ -37,6 +37,16 @@
 
   function supported() { return typeof window.showDirectoryPicker === 'function'; }
   function hasFolder() { return mobileFolder || !!handle || files.size > 0 || pickedFiles.size > 0 || !!playlistFile; }
+
+  // Android démonte un volume USB OTG laissé inactif : le dossier reste
+  // « associé » mais son arbre ne répond plus. Le natif le signale
+  // (`folder-ejected` / `folder-mounted`, voir FolderWatch.kt) et la popup
+  // annonce alors le dossier hors d'atteinte au lieu d'un fichier illisible.
+  let reachable = true;
+  function isReachable() { return reachable; }
+  function setReachable(value) { reachable = value !== false; }
+  // Un seul rescan de rattrapage à la fois dans `resolve()` (voir plus bas).
+  let rescanTries = 0;
   function hasDirectory() { return mobileFolder || !!handle || (!!label && (files.size > 0 || !!playlistFile)); }
   function folderLabel() { return label; }
 
@@ -64,6 +74,10 @@
         pickedFiles.clear();
         playlistFile = null;
         label = String(data.name || 'Dossier');
+        // Le natif dit si le volume répond : une page relancée pendant que la
+        // clé est démontée doit l'afficher tout de suite, sans attendre un
+        // événement `folder-mounted` qui n'arrivera qu'au remontage.
+        if (data.reachable === false) setReachable(false);
         return true;
       })
       .catch(function () { return false; })
@@ -390,6 +404,9 @@
         return res.json();
       }).then(function (data) {
         if (!data || !data.configured) throw new Error('Dossier Android non associé');
+        // Le natif dit si le volume répond encore : une page rechargée pendant
+        // que la clé est démontée doit le savoir sans attendre un événement.
+        if (data.reachable === false) setReachable(false);
         mobileRows = (Array.isArray(data.files) ? data.files : []).filter(function (row) {
           return row && isAudio(row.path);
         });
@@ -505,8 +522,20 @@
     var p = String(path || '');
     if (!p) return Promise.resolve(null);
     if (mobileFolder) {
-      if (!mobileRows.some(function (row) { return row.path === p; })) return Promise.resolve(null);
-      return Promise.resolve('/api/mobile-folder/file?path=' + encodeURIComponent(p));
+      if (mobileRows.some(function (row) { return row.path === p; })) {
+        return Promise.resolve('/api/mobile-folder/file?path=' + encodeURIComponent(p));
+      }
+      // Chemin absent du dernier scan : la clé a pu être remontée (ou le
+      // dossier rescanné par le natif) entre-temps. Un seul rescan de
+      // rattrapage, puis on tranche — sans lui la piste restait « introuvable »
+      // alors que le fichier était revenu.
+      if (rescanTries > 0) return Promise.resolve(null);
+      rescanTries += 1;
+      return scan().catch(function () { return null; }).then(function () {
+        rescanTries -= 1;
+        if (!mobileRows.some(function (row) { return row.path === p; })) return null;
+        return '/api/mobile-folder/file?path=' + encodeURIComponent(p);
+      });
     }
     if (pickedFiles.has(p)) return Promise.resolve(pickedFiles.get(p));
     if (files.has(p)) return Promise.resolve(files.get(p));
@@ -747,6 +776,8 @@
   window.FolderLibrary = {
     supported: supported,
     hasFolder: hasFolder,
+    isReachable: isReachable,
+    setReachable: setReachable,
     hasDirectory: hasDirectory,
     folderLabel: folderLabel,
     ensureAccess: ensureAccess,

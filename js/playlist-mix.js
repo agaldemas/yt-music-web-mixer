@@ -338,8 +338,11 @@
       // la ligne « à suivre » de la dernière entrée est la première.
       position: Number.isInteger(state.positions[state.idx]) ? state.positions[state.idx] : state.idx,
       nextPosition: Number.isInteger(state.positions[nextIndex(state.idx)]) ? state.positions[nextIndex(state.idx)] : null,
-      // MP3 locaux sans source utilisable : la ligne d'état le dit.
-      folderMissing: !!(localCount && !(FL && typeof FL.hasFolder === 'function' && FL.hasFolder())
+      // MP3 locaux sans source utilisable : la ligne d'état le dit. Un dossier
+      // associé mais injoignable (clé USB démontée par le système) compte
+      // comme absent : sinon la popup n'offrait aucun moyen de comprendre.
+      folderMissing: !!(localCount && (!(FL && typeof FL.hasFolder === 'function' && FL.hasFolder())
+        || (FL && typeof FL.isReachable === 'function' && !FL.isReachable()))
         && !(window.MusicLibrary && typeof window.MusicLibrary.available === 'function' && window.MusicLibrary.available())),
       hint: state.hint || '',
     };

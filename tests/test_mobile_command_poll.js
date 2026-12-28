@@ -55,7 +55,7 @@ function load(options = {}) {
   vm.createContext(sandbox);
   vm.runInContext(SOURCE, sandbox, { filename: 'js/mobile-command-poll.js' });
   return {
-    api: window.MobileCommandPoll, calls, logs, chain: () => sandbox.fetch,
+    api: window.MobileCommandPoll, calls, logs, win: window, chain: () => sandbox.fetch,
     advance: (ms) => { nowMs += ms; },
   };
 }
@@ -140,6 +140,34 @@ async function run() {
     await new Promise((resolve) => setImmediate(resolve));
     assert('le trou de 9 s est tracé',
       env.logs.some((l) => l.includes('suspendu 9 s')), env.logs);
+  }
+
+  console.log('clé USB démontée puis remontée');
+  {
+    // Android démonte un volume OTG resté inactif : le natif publie
+    // `folder-ejected` / `folder-mounted` dans la même file que les touches.
+    const states = [];
+    let invalidated = 0;
+    let scanned = 0;
+    const env = load();
+    env.win.FolderLibrary = {
+      setReachable: (v) => states.push(v),
+      scan: () => { scanned += 1; return Promise.resolve([]); },
+    };
+    env.win.QueuePanel = { invalidate: () => { invalidated += 1; } };
+    env.api.apply('folder-ejected');
+    assert('une clé démontée est publiée à la page', states.join(',') === 'false', states);
+    assert('l’éjection est tracée', env.logs.some((l) => l.includes('dossier démonté')), env.logs);
+    assert('aucune action sur les touches média', env.calls.length === 0, env.calls);
+    assert('rien n’est invalidé à l’éjection', invalidated === 0);
+    assert('aucun rescan à l’éjection', scanned === 0, scanned);
+    env.api.apply('folder-mounted');
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert('le remontage est publié', states.join(',') === 'false,true', states);
+    assert('le remontage est tracé', env.logs.some((l) => l.includes('dossier remonté')), env.logs);
+    assert('le dossier est rescanné : resolve() retrouve ses chemins', scanned === 1, scanned);
+    assert('les lignes de la playlist sont relues', invalidated === 1, invalidated);
   }
 
   console.log(`\nRelevé de commande : ${pass} vérifications passées, ${fail} échec(s).`);

@@ -484,6 +484,21 @@ function loadLibrary(win) {
     && JSON.parse(mobileFetches[mobileFetches.length - 1].options.body).text === savedNativePlaylist,
     'playlist reconstruite écrite dans le dossier SAF');
 
+  // Clé USB remontée : le scan date d'avant l'éjection, donc le chemin manque.
+  // Un rescan de rattrapage doit suffire — sans lui la piste restait
+  // « introuvable ou accès refusé » alors que le fichier était revenu.
+  nativeRows = nativeRows.concat([{ path: 'CD1/03 - Retour.mp3', name: '03 - Retour.mp3', size: 77 }]);
+  const beforeRescan = mobileFetches.length;
+  ok((await FLMobile.resolve('CD1/03 - Retour.mp3')) === '/api/mobile-folder/file?path=CD1%2F03%20-%20Retour.mp3',
+    'un chemin apparu depuis le dernier scan est résolu après un rescan');
+  ok(mobileFetches.slice(beforeRescan).some((call) => call.url === '/api/mobile-folder?refresh=1'),
+    'le rattrapage passe par un scan du dossier');
+  const afterRescan = mobileFetches.length;
+  ok((await FLMobile.resolve('CD1/99 - Fantome.mp3')) === null,
+    'un chemin réellement absent rend null');
+  ok(mobileFetches.slice(afterRescan).filter((call) => call.url === '/api/mobile-folder?refresh=1').length <= 1,
+    'un seul rescan par tentative, jamais de boucle');
+
   if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }
   console.log('Dossier local : toutes les assertions passent.');
 })().catch((err) => { console.error(err); process.exit(1); });
