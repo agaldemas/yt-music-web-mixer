@@ -162,7 +162,7 @@ serveur local, rien n'est stocké. À mentionner dans le README ou la doc projet
 - [x] `npm run check:syntax` (153/153) et `npm run i18n:check`.
 - [x] Chrome macOS : transcription fr-FR réelle (micro physique), champ rempli, re-clic = stop —
       confirmé par l'utilisateur (2026-12-29).
-- [ ] Chrome Windows 11 : idem.
+- [x] Chrome Windows 11 : idem — confirmé par l'utilisateur (2026-12-29).
 - [ ] Chrome Android : idem, champ non zoomé par le clavier.
 - [x] Cas négatifs automatisés : `http://<IP LAN>` → bouton absent ; permission refusée → message
       `not-allowed` + état repos ; deux platines → un seul micro actif.
@@ -180,8 +180,8 @@ serveur local, rien n'est stocké. À mentionner dans le README ou la doc projet
   `.deck-error[data-deck="A"]` visible (358×50 px) avec « Micro refusé : autoriser le microphone pour
   Chrome, puis réessayer », bouton revenu à `aria-pressed="false"`, champ inchangé, 🔍 jamais
   déclenché, bandeau effacé après ~6 s.
-- Non vérifié ici : Windows 11, Chrome Android et la WebView `mobile/` — cases laissées ouvertes
-  ci-dessus. Chrome macOS est validé côté utilisateur (dictée réelle).
+- Non vérifié ici : Chrome Android et la WebView `mobile/` — cases laissées ouvertes ci-dessus.
+  Chrome macOS et Windows 11 sont validés côté utilisateur (dictée réelle).
 
 ## Risques connus
 
