@@ -188,7 +188,8 @@ serveur local, rien n'est stocké. À mentionner dans le README ou la doc projet
 - [x] Cas négatifs automatisés : `http://<IP LAN>` → bouton absent ; permission refusée → message
       `not-allowed` + état repos ; deux platines → un seul micro actif.
 - [x] APK `mobile/` : permission demandée par le système au premier clic, moteur démarré après
-      accord, refus → bandeau visible, aucun état bloqué (voir mesures ci-dessous).
+      accord, refus → bandeau visible, aucun état bloqué (voir mesures ci-dessous) — et dictée
+      réelle validée sur téléphone physique par l'utilisateur (2026-12-29).
 
 ## Vérification réelle (2026-12-29)
 
@@ -221,8 +222,8 @@ affiché (358×50 px) puis effacé en 6 s, 🔍 jamais déclenché, champ intact
 
 - Web Speech dans Chrome exige Internet et envoie l'audio à Google (pas d'on-device).
 - Dans la WebView Android, le moteur démarre mais n'émet ni `no-speech` ni `end` sur un micro
-  silencieux : d'où le plafond de 30 s. Une dictée réellement parlée doit encore être validée sur un
-  téléphone physique (l'émulateur n'a pas de micro exploitable).
+  silencieux : d'où le plafond de 30 s. Dictée réelle validée sur téléphone physique (2026-12-29) ;
+  l'émulateur, lui, n'a pas de micro exploitable.
 - Chrome peut couper une session longue (~60 s) : sans effet, les requêtes de recherche sont courtes.
 - Les titres musicaux (noms propres, artistes) sortent parfois approximatifs : c'est la raison du
   choix « remplir sans soumettre ».
