@@ -32,6 +32,7 @@ const TESTS = [
   'test_factory_presets.js',
   'test_sequencer_sample_track.js',
   'test_search_panel.js',
+  'test_voice_search.js',
   'test_app_boot.js',
   'test_now_playing.js',
   'test_local_save.js',

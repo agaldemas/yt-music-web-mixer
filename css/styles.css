@@ -574,6 +574,7 @@ body.mode-soundcloud .player-placeholder { position: absolute; pointer-events: n
 }
 .search-input:focus { outline: none; border-color: #3b82f6; }
 .search-btn,
+.deck-voice-btn,
 .deck-results-clear {
   flex: 0 0 44px;
   background: #1f2430;
@@ -584,8 +585,13 @@ body.mode-soundcloud .player-placeholder { position: absolute; pointer-events: n
   font-size: 1rem;
 }
 .search-btn:hover,
+.deck-voice-btn:hover,
 .deck-results-clear:hover { background: #272d3b; }
 .deck-results-clear[hidden] { display: none; }
+/* Micro : même gabarit que 🔍, révélé par js/voice-search.js quand la Web Speech
+   API est disponible ; état d'écoute coloré comme le bouton mute actif. */
+.deck-voice-btn[hidden] { display: none; }
+.deck-voice-btn[aria-pressed="true"] { background: #1d4ed8; border-color: #60a5fa; color: #fff; }
 .deck-results-clear { color: #9ca3af; }
 .deck-results-clear:hover { color: #fca5a5; border-color: #7f1d1d; }
 

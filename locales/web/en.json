@@ -243,6 +243,10 @@
     "inputAriaA": "Search deck A",
     "inputAriaB": "Search deck B",
     "submitAria": "Run search",
+    "voiceAria": "Voice search (dictation)",
+    "voiceListening": "Listening — click to stop",
+    "voiceDenied": "Microphone blocked: allow the microphone for Chrome, then try again",
+    "voiceError": "Dictation interrupted, try again",
     "youtubeMode": "⚪ YouTube API",
     "pipedModeEnabled": "🟢 Piped search"
   },

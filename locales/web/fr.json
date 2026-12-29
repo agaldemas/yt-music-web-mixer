@@ -243,6 +243,10 @@
     "inputAriaA": "Recherche voie A",
     "inputAriaB": "Recherche voie B",
     "submitAria": "Lancer la recherche",
+    "voiceAria": "Recherche vocale (dictée)",
+    "voiceListening": "Écoute en cours — cliquer pour arrêter",
+    "voiceDenied": "Micro refusé : autoriser le microphone pour Chrome, puis réessayer",
+    "voiceError": "Dictée interrompue, réessayer",
     "youtubeMode": "⚪ YouTube API",
     "pipedModeEnabled": "🟢 Recherche Piped"
   },
