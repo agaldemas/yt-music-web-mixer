@@ -16,7 +16,7 @@ for /f "usebackq delims=" %%P in (`powershell -NoProfile -Command "[Environment]
 if defined PERSISTENT_PATH set "PATH=%PATH%;%PERSISTENT_PATH%"
 
 set PORT=5400
-set URL=http://127.0.0.1:%PORT%
+set URL=http://localhost:%PORT%
 REM Ecoute sur toutes les interfaces : app joignable depuis un appareil du
 REM reseau local (telephone, tablette). Surchargeable via HOST=...
 if not defined HOST set "HOST=0.0.0.0"
