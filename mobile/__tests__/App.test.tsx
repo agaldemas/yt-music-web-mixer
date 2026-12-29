@@ -7,7 +7,7 @@
  */
 import React from 'react';
 import ReactTestRenderer, { act } from 'react-test-renderer';
-import { BackHandler, DeviceEventEmitter, NativeModules, Text } from 'react-native';
+import { BackHandler, DeviceEventEmitter, NativeModules, Text, View } from 'react-native';
 import App from '../App';
 
 const mockInjectJavaScript = jest.fn();
@@ -21,6 +21,10 @@ jest.mock('react-native-safe-area-context', () => {
   return {
     SafeAreaProvider: ({ children }: { children: React.ReactNode }) =>
       react.createElement(react.Fragment, null, children),
+    // Android 15 forces edge-to-edge drawing: the shell must pad the WebView
+    // with these insets or the header (and the title that opens About) hides
+    // under the status bar. Non-zero values make a missing padding visible.
+    useSafeAreaInsets: () => ({ top: 47, bottom: 31, left: 0, right: 0 }),
   };
 });
 
@@ -119,6 +123,22 @@ describe('MixerScreen', () => {
     expect(props.mixedContentMode).toBe('never');
     expect(props.setSupportMultipleWindows).toBe(false);
     expect(props.javaScriptEnabled).toBe(true);
+  });
+
+  it('pads the shell with the safe-area insets so the header stays clickable', async () => {
+    const tree = await renderApp();
+    const containers = tree.root
+      .findAllByType(View)
+      .filter(node => node.props.testID === 'app-container');
+    expect(containers).toHaveLength(1);
+    // Android 15 draws edge-to-edge: without these paddings the app header —
+    // and the `🎵 YT Music Web Mixer` title that opens the About window — sits
+    // under the status bar, where no tap can reach it.
+    expect(containers[0].props.style).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ paddingTop: 47, paddingBottom: 31 }),
+      ]),
+    );
   });
 
   it('injects the navigation hook that reports the page path', async () => {

@@ -10,7 +10,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import type {
   WebViewErrorEvent,
@@ -243,6 +243,12 @@ function App() {
 }
 
 function MixerScreen() {
+  // Depuis Android 15 (API 35), le système impose le rendu bord à bord : sans
+  // ces marges, le bandeau de l'application — donc le titre qui ouvre « À
+  // propos » — passe sous la barre d'état (heure, opérateur, réseau) et devient
+  // incliquable. La barre de gestes recouvrait de la même façon le mixer collant
+  // en bas. `SafeAreaProvider` était monté mais aucune marge n'était appliquée.
+  const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // react-native-webview 14 types its ref as `unknown`; keep only the methods used.
@@ -377,7 +383,10 @@ function MixerScreen() {
   }, []);
 
   return (
-    <View style={styles.container}>
+    <View
+      style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom }]}
+      testID="app-container"
+    >
       {error !== null ? (
         <View style={styles.center}>
           <Text style={styles.title}>Serveur local injoignable</Text>
