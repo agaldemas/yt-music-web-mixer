@@ -91,6 +91,33 @@ def hasReleaseKey = releaseStoreFile && releaseStorePassword && releaseKeyAlias 
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
+/**
+ * Version of the app, read from the repository root `package.json`.
+ *
+ * `package.json` is the single source of truth: the web app and the desktop
+ * server expose that same string through `GET /api/health` (`app.version`), and
+ * this build derives the Android coordinates from it so an APK and the page it
+ * serves can never disagree.
+ *   - `versionName` is the semantic version itself (`1.34.1`);
+ *   - `versionCode` is `major * 10000 + minor * 100 + patch` (13401 here),
+ *     monotonic as long as the version strictly increases.
+ * Pre-release suffixes (`1.34.0-rc.1`) contribute their numeric parts only.
+ * Keep `minor` and `patch` below 100, or two versions would share a code.
+ */
+def appVersionNumbers = [0, 0, 0]
+def appVersionFile = file('../../../package.json')
+if (appVersionFile.exists()) {
+    def manifest = new groovy.json.JsonSlurper().parseText(appVersionFile.getText('UTF-8'))
+    def raw = (manifest.version ?: '0.0.0') as String
+    appVersionNumbers = raw.tokenize('.').collect { token ->
+        def numeric = token.replaceAll(/[^0-9].*$/, '')
+        numeric ? numeric.toInteger() : 0
+    }
+}
+while (appVersionNumbers.size() < 3) { appVersionNumbers << 0 }
+def appVersionName = appVersionNumbers.take(3).collect { it as String }.join('.')
+def appVersionCode = appVersionNumbers[0] * 10000 + appVersionNumbers[1] * 100 + appVersionNumbers[2]
+
 android {
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
@@ -101,8 +128,8 @@ android {
         applicationId "com.ytmusicmixer.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 33
-        versionName "1.33-ok"
+        versionCode appVersionCode
+        versionName appVersionName
         // Instrumented tests exercise LocalServer over real loopback HTTP.
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

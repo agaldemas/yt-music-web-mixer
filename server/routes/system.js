@@ -16,11 +16,20 @@ const {
 const { extractQueue, cacheManager } = require('../queues');
 const { isPrefetchRunning, prefetchPending } = require('../prefetch');
 const { SC_PREFETCH_FLAGS, PREVIEW_BATCH_MAX } = require('../soundcloud-service');
+// Version applicative : `package.json` est la seule source de vérité. Le build
+// Android la dérive aussi (mobile/android/app/build.gradle), donc un simple
+// changement de ce champ suffit à aligner le web, le serveur et l'APK.
+const PKG = require('../../package.json');
 
 function capabilitySnapshot() {
   const audio = !!caps.ffmpeg && !!caps.ytdlp;
   return {
     ok: true, ready: audio, port: PORT, host: HOST,
+    app: {
+      name: PKG.productName || PKG.name,
+      version: PKG.version,
+      platform: 'web',
+    },
     capabilities: { metadata: true, audio, scPreviewBatch: SC_PREFETCH_FLAGS ? PREVIEW_BATCH_MAX : 0 },
     dependencies: {
       ytDlp: !!caps.ytdlp, ytDlpVersion: typeof caps.ytdlp === 'string' ? caps.ytdlp : null,

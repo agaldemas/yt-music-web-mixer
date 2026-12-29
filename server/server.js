@@ -125,7 +125,11 @@ function checkExecutable(bin, args, timeout) {
         return resolve(false);
       }
       const text = String(stdout || '').trim();
-      const m = /(?:version\s+)?(\S+)/i.exec(text);
+      // `ffmpeg -version` préfixe tout par « ffmpeg version <n> » : sans ancre,
+      // le motif retenait le nom du binaire au lieu du numéro. `yt-dlp
+      // --version` n'imprime que le numéro.
+      const firstLine = text.split('\n')[0] || '';
+      const m = /\bversion\s+(\S+)/i.exec(firstLine) || /^(\S+)/.exec(firstLine);
       resolve(m ? m[1] : true);
     });
   });

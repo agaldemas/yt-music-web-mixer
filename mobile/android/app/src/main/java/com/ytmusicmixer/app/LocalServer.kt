@@ -1,7 +1,9 @@
 package com.ytmusicmixer.app
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.res.AssetManager
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import org.json.JSONObject
 import fi.iki.elonen.NanoHTTPD
@@ -110,6 +112,7 @@ class LocalServer(
                     // `/api/shazam-lookup`; the desktop server answers `/api/identify`
                     // itself and must not advertise it.
                     """{"ok":true,"ready":true,"port":$port,"host":"$HOST",""" +
+                        """"app":${appInfo()},""" +
                         """"capabilities":{"metadata":true,"audio":true,"soundcloud":true,"shazamLookup":true,"saveLocal":true,"writeTags":true,"scPreviewBatch":${Soundcloud.PREVIEW_BATCH_MAX}},""" +
                         """"dependencies":{"ytDlp":true,"ffmpeg":true}}""",
                 )
@@ -220,6 +223,38 @@ class LocalServer(
             addHeader("Cache-Control", "no-store")
             addHeader("Access-Control-Allow-Origin", "*")
         }
+
+    /**
+     * `app` block of `/api/health`: the installed APK's own coordinates, read
+     * from the package manager rather than hardcoded here. `versionName` /
+     * `versionCode` come from the repository root `package.json` through
+     * `app/build.gradle`, so the APK and the web page it serves always agree.
+     * The About window (`js/about.js`) renders these rows.
+     */
+    private fun appInfo(): String {
+        val manager = context.packageManager
+        val info = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                manager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                manager.getPackageInfo(context.packageName, 0)
+            }
+        } catch (error: Exception) {
+            null
+        }
+        val versionName = JSONObject.quote(info?.versionName ?: "")
+        val versionCode = if (info == null) 0L else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
+        val name = JSONObject.quote(
+            info?.applicationInfo?.let { manager.getApplicationLabel(it).toString() } ?: "YT Music Web Mixer",
+        )
+        return """{"name":$name,"version":$versionName,"build":$versionCode,"platform":"android"}"""
+    }
 
     // --- audio pipeline routes -------------------------------------------
 

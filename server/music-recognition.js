@@ -12,7 +12,10 @@ const SHAZAM_URL = 'https://amp.shazam.com/discovery/v5/en/US/iphone/-/tag/';
 const ACOUSTID_LOOKUP_URL = 'https://api.acoustid.org/v2/lookup';
 const MUSICBRAINZ_URL = 'https://musicbrainz.org/ws/2/recording/';
 const COVERART_URL = 'https://coverartarchive.org/release/';
-const MUSICBRAINZ_USER_AGENT = 'YTMusicWebMixer/1.0 (https://github.com/agaldemas/yt-music-web-mixer)';
+// MusicBrainz asks for a identifying agent; the version comes from package.json
+// so the header never claims a version the app is not running.
+const APP_VERSION = require('../package.json').version;
+const MUSICBRAINZ_USER_AGENT = `YTMusicWebMixer/${APP_VERSION} (https://github.com/agaldemas/yt-music-web-mixer)`;
 const SHAZAM_IMAGE_HOST_RE = /^is\d+-ssl\.mzstatic\.com$/i;
 const SHAZAM_ID_RE = /^shazam-[A-Za-z0-9_-]{1,80}$/;
 const MB_RECORDING_ID_RE = /^mb-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;

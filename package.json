@@ -1,6 +1,7 @@
 {
   "name": "yt-music-web-mixer",
-  "version": "1.0.0",
+  "productName": "YT Music Web Mixer",
+  "version": "1.34.1",
   "private": true,
   "description": "Mixer DJ YouTube Music — frontend vanilla + backend d'extraction local (yt-dlp) qui contourne le blocage anti-bot des instances Piped publiques.",
   "type": "commonjs",

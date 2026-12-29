@@ -103,6 +103,30 @@ class LocalServerTest {
         assertTrue(reply.body.contains("\"audio\":true"))
     }
 
+    /**
+     * The About window (`js/about.js`) renders `app.version` / `app.build`; they
+     * must be the installed APK's own coordinates, so a build that bumps
+     * `package.json` shows the new version without touching any page.
+     */
+    @Test
+    fun healthAdvertisesTheInstalledApkVersion() {
+        val reply = request("/api/health")
+        assertEquals(200, reply.code)
+        val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+        assertTrue(
+            "versionName missing from ${reply.body}",
+            reply.body.contains("\"version\":\"${packageInfo.versionName}\""),
+        )
+        assertTrue(
+            "build number missing from ${reply.body}",
+            reply.body.contains("\"build\":${packageInfo.longVersionCode}"),
+        )
+        assertTrue(
+            "platform must tell the About window it is the Android shell",
+            reply.body.contains("\"platform\":\"android\""),
+        )
+    }
+
     @Test
     fun sessionReturnsAFreshHexToken() {
         val first = request("/api/session")
