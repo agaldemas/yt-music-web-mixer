@@ -10,9 +10,9 @@ Références : `index.html` (`.deck-search` platine A ~l.362, platine B ~l.517, 
 
 Légende : `[x]` terminé · `[~]` en cours · `[ ]` à faire.
 
-**État : phase 1 implémentée et vérifiée (2026-12-29)** — module, boutons, CSS, i18n, test automatisé
-48 assertions. La route `/api/transcribe` reste hors périmètre. Voir « Vérification réelle » en fin de
-document.
+**État : implémentée et vérifiée (2026-12-29)** — module, boutons, CSS, i18n, permission Android,
+test automatisé 66 assertions. La route `/api/transcribe` reste hors périmètre. Voir « Vérification
+réelle » en fin de document.
 
 Comportement déduit, à ne pas rouvrir : le texte déjà présent dans le champ est **conservé en
 préfixe** et la dictée s'ajoute (`daft punk` + « one more time » → `daft punk one more time`) ; un
@@ -52,14 +52,24 @@ résultat sans transcription finale rend la saisie d'origine intacte.
 | macOS + Chrome | Google (Web Speech) | requis | Dictée macOS (Fn Fn) dans le champ |
 | Windows 11 + Chrome | Google (Web Speech) | requis | Frappe vocale Win+H |
 | Chrome Android (navigateur) | Service vocal système Google | requis | Micro du clavier Gboard |
-| WebView `mobile/` | non supporté par WebView | — | Gboard, ou pont `SpeechRecognizer` (phase 2) |
+| WebView `mobile/` | Service vocal système Google — **l'API existe** | requis | Gboard, si la permission est refusée |
+
+Correction mesurée (2026-12-29) : la WebView Android **expose** `webkitSpeechRecognition` (sondé
+via CDP sur l'émulateur, `http://localhost:18734`, `isSecureContext === true`). Le blocage n'était
+pas l'absence de l'API mais l'absence de `android.permission.RECORD_AUDIO` dans le manifeste :
+`react-native-webview` ne peut accorder la capture que si la permission est déclarée, sinon
+`checkSelfPermission` renvoie DENIED et la page reçoit `error:not-allowed` sans aucune invite
+système — exactement le symptôme « bouton bleu et rien d'autre ».
 
 Permissions :
 - macOS : double prompt au premier usage — macOS (Réglages > Confidentialité > Microphone > Chrome)
   puis Chrome (`chrome://settings/content/microphone`). Traiter `not-allowed` proprement, sinon
   l'utilisateur croit le bouton cassé.
 - Windows 11 : prompt Chrome seul (micro autorisé au niveau OS par défaut).
-- Android : prompt Chrome au premier usage.
+- Android navigateur : prompt Chrome au premier usage.
+- Android APK : prompt système (« Allow YTMusicMixer to record audio? »), déclenché par
+  `RNCWebChromeClient.onPermissionRequest` dès la première dictée. La permission doit être déclarée
+  dans `AndroidManifest.xml` ; sans ça, aucun dialogue et `not-allowed` muet.
 
 ## Contexte sécurisé et HTTPS (à mettre en œuvre plus tard)
 
@@ -75,8 +85,8 @@ Ce qui marche déjà, sans rien changer :
 
 - `http://localhost:5400` sur le poste qui héberge le serveur → `localhost` est « trustworthy » par
   la spec Secure Contexts, même en http.
-- Le loopback de l'APK (`mobile/` → `127.0.0.1:<port>`) → idem, mais sans effet ici : c'est la
-  WebView qui n'expose pas l'API (voir §Android), pas le contexte.
+- Le loopback de l'APK (`mobile/` → `127.0.0.1:<port>`) → idem, et ici ça sert : la page de la
+  WebView est bien en contexte sécurisé (`isSecureContext === true` mesuré sur l'émulateur).
 - `http://127.0.0.1:5400` et `http://[::1]:5400` → équivalents.
 
 Ce qui est cassé aujourd'hui : un autre appareil du LAN (téléphone, deuxième Mac) qui ouvre
@@ -128,19 +138,29 @@ module vocal :
 ### Robustesse
 
 - [x] Gestion d'erreurs par code : `not-allowed` / `service-not-allowed` / `audio-capture` →
-      `search.voiceDenied` ; autres codes → `search.voiceError` ; `aborted` silencieux. Message affiché
-      dans le bandeau `.deck-error[data-deck]` existant, sans écraser une erreur de lecture déjà
-      visible, effacé tout seul après 6 s.
+      `search.voiceDenied` ; autres codes → `search.voiceError` ; `aborted` **et `no-speech`**
+      silencieux (le silence n'est pas une faute). Message affiché dans le bandeau global
+      `#api-error-banner` (visible en haut de page ; le `.deck-error` est sous la ligne de
+      flottaison d'un téléphone), sans écraser une erreur API déjà affichée, effacé après 6 s.
+- [x] Moteur muet : `fail()` rend l'état au bouton **sans** attendre un `end` (mesuré : la WebView
+      Android émet `error:not-allowed` puis plus rien), plus un chien de garde de 20 s si même
+      l'erreur n'arrive pas.
+- [x] Plafond de session à 30 s : moteur démarré mais micro silencieux → la WebView n'émet ni
+      `no-speech` ni `end` (mesuré 25 s de silence, rien) ; au plafond on garde le texte capté et on
+      rend la main. Jamais de bouton bleu à vie.
 - [x] Nettoyage : `stopAll()` au `pagehide` ; un seul micro à la fois (démarrer une platine arrête
       l'autre).
 - [x] Aucun impact sur le bouton 🔍 ni sur `js/search.js` : le module ne clique jamais la loupe, il
       émet un `input` sur le champ.
 
-### Android (phase 2, optionnel)
+### Android (APK) — fait, plus simple que prévu
 
-- [ ] Si un bouton in-app est exigé dans la WebView : pont JS → `SpeechRecognizer` (Intent
-      `ACTION_RECOGNIZE_SPEECH`, `EXTRA_LANGUAGE=fr-FR`), permission `RECORD_AUDIO`, grant dans
-      `onPermissionRequest`. Sinon : ne rien faire, Gboard couvre le besoin.
+- [x] `android.permission.RECORD_AUDIO` déclarée dans `mobile/android/app/src/main/AndroidManifest.xml`.
+      C'était le seul chaînon manquant : `react-native-webview` demande lui-même la permission
+      système dans `RNCWebChromeClient.onPermissionRequest` et accorde la capture dans
+      `onRequestPermissionsResult`. Aucun pont `SpeechRecognizer` nécessaire, aucun code Kotlin.
+- [x] Aucune autre modification native : `mobile/App.tsx` est inchangé (pas de prop
+      `mediaCapturePermissionGrantType` — elle n'a aucun effet côté Android dans la v14.0.1 installée).
 
 ## Fichiers touchés
 
@@ -149,7 +169,8 @@ module vocal :
 - `css/styles.css` (`.deck-voice-btn` dans le gabarit `.search-btn` + état d'écoute)
 - `locales/web/fr.json`, `locales/web/en.json` (+ `locales/web/generated/{fr,en}.js` régénérés)
 - `tests/test_voice_search.js` (nouveau) + inscription dans `tests/run-all.js`
-- `mobile/` : rien (les assets web sont resynchronisés par `syncWebAssets` au build APK)
+- `mobile/android/app/src/main/AndroidManifest.xml` (`android.permission.RECORD_AUDIO`)
+- `mobile/android/app/src/main/assets/web/…` : copies régénérées par `syncWebAssets` au build APK
 
 ## Confidentialité
 
@@ -158,34 +179,50 @@ serveur local, rien n'est stocké. À mentionner dans le README ou la doc projet
 
 ## Vérification
 
-- [x] `npm run test` — 63/63 fichiers, dont `test_voice_search.js` (48 assertions).
-- [x] `npm run check:syntax` (153/153) et `npm run i18n:check`.
+- [x] `npm run test` — 64/64 fichiers, dont `test_voice_search.js` (66 assertions).
+- [x] `npm run check:syntax` (155/155), `npm run i18n:check` et `npm run test:android` (BUILD SUCCESSFUL).
 - [x] Chrome macOS : transcription fr-FR réelle (micro physique), champ rempli, re-clic = stop —
       confirmé par l'utilisateur (2026-12-29).
 - [x] Chrome Windows 11 : idem — confirmé par l'utilisateur (2026-12-29).
-- [ ] Chrome Android : idem, champ non zoomé par le clavier.
+- [ ] Chrome Android (navigateur) : dictée réelle à valider sur téléphone.
 - [x] Cas négatifs automatisés : `http://<IP LAN>` → bouton absent ; permission refusée → message
       `not-allowed` + état repos ; deux platines → un seul micro actif.
-- [ ] WebView `mobile/` : bouton absent (pas d'erreur console), saisie vocale via Gboard fonctionnelle.
+- [x] APK `mobile/` : permission demandée par le système au premier clic, moteur démarré après
+      accord, refus → bandeau visible, aucun état bloqué (voir mesures ci-dessous).
 
 ## Vérification réelle (2026-12-29)
 
-- `node tests/test_voice_search.js` : 48/48. Sabotage de contrôle : `RECOGNITION_LANG` passé à
-  `en-US` → 1 échec (`langue fr-FR`), restauré ensuite — le test mord.
-- Page réelle sur le serveur déjà en écoute (`http://127.0.0.1:5400`, Chrome, sans toucher au
-  serveur de l'utilisateur) : `isSecureContext` vrai, `SpeechRecognition` présent, `VoiceSearch`
-  exposé, les deux boutons passent de `hidden` à visibles (44×35 px), libellé « Recherche vocale
-  (dictée) », ordre DOM `input → deck-voice-btn → search-btn`, aucun débordement du `.deck-search`.
-- Clic réel sur le micro : permission refusée par le navigateur sans micro → bandeau
-  `.deck-error[data-deck="A"]` visible (358×50 px) avec « Micro refusé : autoriser le microphone pour
-  Chrome, puis réessayer », bouton revenu à `aria-pressed="false"`, champ inchangé, 🔍 jamais
-  déclenché, bandeau effacé après ~6 s.
-- Non vérifié ici : Chrome Android et la WebView `mobile/` — cases laissées ouvertes ci-dessus.
-  Chrome macOS et Windows 11 sont validés côté utilisateur (dictée réelle).
+- `node tests/test_voice_search.js` : 66/66. Sabotages de contrôle (restaurés ensuite) : `RECOGNITION_LANG`
+  à `en-US` → 1 échec (`langue fr-FR`) ; `fail()` privé de `teardown()` → 4 échecs (bouton qui reste
+  en écoute, moteur non coupé) — les deux garde-fous mordent.
+
+### Chrome desktop (serveur de l'utilisateur, `http://127.0.0.1:5400`)
+
+`isSecureContext` vrai, `SpeechRecognition` présent, boutons révélés (44×35 px), ordre DOM
+`input → deck-voice-btn → search-btn`, zéro débordement. Clic sans micro → `not-allowed`, bandeau
+affiché (358×50 px) puis effacé en 6 s, 🔍 jamais déclenché, champ intact.
+
+### APK Android (émulateur `sdk_gphone64_arm64`, sondé via CDP sur la WebView)
+
+1. Avant correctif : `hasSR: true`, `secure: true`, `RECORD_AUDIO` absente du manifeste → `start()`
+   puis `error:not-allowed`, **aucun** `end`, bouton bleu à vie, aucune invite système.
+2. Manifeste corrigé, permission non accordée : clic → boîte système
+   « Allow YTMusicMixer to record audio? » (boutons *While using the app* / *Only this time* /
+   *Don't allow*) — l'invite que l'utilisateur ne voyait pas.
+3. Accordée (`granted=true`) : le moteur démarre réellement — événements mesurés
+   `start → audiostart → soundstart → speechstart`.
+4. Refus (« Don't allow ») : bouton revenu à `aria-pressed="false"`, libellé « Voice search
+   (dictation) », bandeau visible « Microphone blocked: allow the microphone, then try again »,
+   champ intact.
+5. Micro silencieux après accord : la WebView n'émet ni `no-speech` ni `end` sur 25 s — plafond de
+   session 30 s vérifié sur l'appareil : `pressed=true` à 2 s, `false` à 33 s, aucun bandeau.
 
 ## Risques connus
 
 - Web Speech dans Chrome exige Internet et envoie l'audio à Google (pas d'on-device).
+- Dans la WebView Android, le moteur démarre mais n'émet ni `no-speech` ni `end` sur un micro
+  silencieux : d'où le plafond de 30 s. Une dictée réellement parlée doit encore être validée sur un
+  téléphone physique (l'émulateur n'a pas de micro exploitable).
 - Chrome peut couper une session longue (~60 s) : sans effet, les requêtes de recherche sont courtes.
 - Les titres musicaux (noms propres, artistes) sortent parfois approximatifs : c'est la raison du
   choix « remplir sans soumettre ».

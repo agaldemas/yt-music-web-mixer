@@ -29,6 +29,7 @@ function lookup(catalog, key) {
 }
 
 const PAGE = `<!doctype html><html><body>
+  <div id="api-error-banner" class="api-error-banner" hidden></div>
   <section class="deck" data-deck="A">
     <div class="deck-search">
       <input type="search" class="search-input" data-deck="A">
@@ -53,6 +54,7 @@ function boot(options = {}) {
   const doc = win.document;
   const created = [];
   win.isSecureContext = options.secure !== false;
+  const mute = options.mute === true;
 
   class FakeRecognition {
     constructor() {
@@ -63,17 +65,20 @@ function boot(options = {}) {
       this.maxAlternatives = 0;
       this.started = false;
       this.stops = 0;
+      this.aborts = 0;
     }
-    start() { this.started = true; if (this.onstart) this.onstart(); }
+    // `mute: true` reproduit un moteur qui accepte start() puis n'émet plus rien.
+    start() { this.started = true; if (mute) return; if (this.onstart) this.onstart(); }
     stop() { this.stops += 1; if (this.onend) this.onend({}); }
-    abort() { this.stops += 1; if (this.onend) this.onend({}); }
+    abort() { this.aborts += 1; }
     emit(transcript, isFinal) {
       const results = [{ isFinal, 0: { transcript } }];
       if (this.onresult) this.onresult({ resultIndex: 0, results });
     }
-    emitError(code) {
+    // `end: false` reproduit la WebView Android : l'erreur arrive, la fin jamais.
+    emitError(code, options = {}) {
       if (this.onerror) this.onerror({ error: code });
-      if (this.onend) this.onend({});
+      if (options.end !== false && this.onend) this.onend({});
     }
   }
   if (options.api !== false) win.SpeechRecognition = FakeRecognition;
@@ -87,21 +92,31 @@ function boot(options = {}) {
     },
   };
 
+  // Horloge factice : le chien de garde (8 s) et l'effacement du bandeau (6 s) sont
+  // trop longs pour une suite de tests ; les temporisations sont capturées puis
+  // déclenchées à la main par `fire(ms)`.
+  const timers = [];
+  let timerSeq = 0;
+  win.setTimeout = (fn, ms) => { timers.push({ id: (timerSeq += 1), fn, ms, cleared: false }); return timerSeq; };
+  win.clearTimeout = (id) => { const entry = timers.find((t) => t.id === id); if (entry) entry.cleared = true; };
+
   win.eval(SOURCE);
   win.VoiceSearch.init();
 
   const btn = (deck) => doc.querySelector('.deck-voice-btn[data-deck="' + deck + '"]');
   const input = (deck) => doc.querySelector('input.search-input[data-deck="' + deck + '"]');
-  const errorBox = (deck) => doc.querySelector('.deck-error[data-deck="' + deck + '"]');
+  const banner = () => doc.getElementById('api-error-banner');
   let searchClicks = 0;
   doc.querySelectorAll('.search-btn').forEach((node) => node.addEventListener('click', () => { searchClicks += 1; }));
   let inputEvents = 0;
   doc.querySelectorAll('input.search-input').forEach((node) => node.addEventListener('input', () => { inputEvents += 1; }));
 
   return {
-    dom, win, doc, created, btn, input, errorBox,
+    dom, win, doc, created, btn, input, banner,
     click: (deck) => btn(deck).dispatchEvent(new win.Event('click', { bubbles: true })),
     type: (deck) => input(deck).dispatchEvent(new win.Event('keydown', { bubbles: true })),
+    fire: (ms) => timers.filter((t) => t.ms === ms && !t.cleared).forEach((t) => { t.cleared = true; t.fn(); }),
+    pendingTimers: (ms) => timers.filter((t) => t.ms === ms && !t.cleared).length,
     countInputEvents: () => inputEvents,
     countSearchClicks: () => searchClicks,
   };
@@ -217,29 +232,87 @@ function run() {
   {
     const env = boot();
     env.click('A');
-    env.created[0].emitError('not-allowed');
-    assert('micro refusé : message affiché', env.errorBox('A').hidden === false);
-    assert('message = voiceDenied', env.errorBox('A').textContent === lookup(FR, 'search.voiceDenied'),
-      env.errorBox('A').textContent);
-    assert('bouton au repos après refus', env.btn('A').getAttribute('aria-pressed') === 'false');
+    // Cas WebView Android observé sur l'appareil : error:not-allowed, puis aucun end.
+    env.created[0].emitError('not-allowed', { end: false });
+    assert('micro refusé : bandeau global affiché', env.banner().hidden === false);
+    assert('message = voiceDenied', env.banner().textContent === lookup(FR, 'search.voiceDenied'),
+      env.banner().textContent);
+    assert('bouton au repos malgré l’absence de end', env.btn('A').getAttribute('aria-pressed') === 'false');
+    assert('moteur abandonné (abort)', env.created[0].aborts === 1, env.created[0].aborts);
+    assert('chien de garde désarmé', env.pendingTimers(20000) === 0, env.pendingTimers(20000));
     assert('🔍 toujours jamais cliqué', env.countSearchClicks() === 0);
+    env.fire(6000);
+    assert('bandeau effacé après 6 s', env.banner().hidden === true && env.banner().textContent === '');
     env.dom.window.close();
   }
   {
     const env = boot();
-    const busy = env.errorBox('A');
-    busy.textContent = 'La piste ne démarre pas.';
+    const busy = env.banner();
+    busy.textContent = 'Recherche impossible : quota YouTube dépassé.';
     busy.hidden = false;
     env.click('A');
     env.created[0].emitError('network');
-    assert('erreur de lecture existante non écrasée', busy.textContent === 'La piste ne démarre pas.', busy.textContent);
+    assert('erreur API existante non écrasée', busy.textContent === 'Recherche impossible : quota YouTube dépassé.',
+      busy.textContent);
     env.dom.window.close();
   }
   {
     const env = boot();
     env.click('A');
     env.created[0].emitError('aborted');
-    assert('aborted reste silencieux', env.errorBox('A').hidden === true);
+    assert('aborted reste silencieux', env.banner().hidden === true);
+    env.dom.window.close();
+  }
+  {
+    const env = boot();
+    env.click('A');
+    env.created[0].emitError('no-speech');
+    assert('silence (no-speech) reste silencieux', env.banner().hidden === true);
+    assert('bouton au repos après silence', env.btn('A').getAttribute('aria-pressed') === 'false');
+    env.dom.window.close();
+  }
+
+  console.log('moteur muet (start() accepté, rien n’arrive)');
+  {
+    const env = boot({ mute: true });
+    env.click('A');
+    assert('bouton passé en écoute', env.btn('A').getAttribute('aria-pressed') === 'true');
+    assert('chien de garde armé à 20 s', env.pendingTimers(20000) === 1, env.pendingTimers(20000));
+    env.fire(20000);
+    assert('bouton rendu au repos', env.btn('A').getAttribute('aria-pressed') === 'false');
+    assert('message voiceError affiché', env.banner().hidden === false
+      && env.banner().textContent === lookup(FR, 'search.voiceError'), env.banner().textContent);
+    assert('moteur abandonné', env.created[0].aborts === 1, env.created[0].aborts);
+    env.dom.window.close();
+  }
+  {
+    const env = boot();
+    env.click('A');
+    assert('chien de garde désarmé dès onstart', env.pendingTimers(20000) === 0, env.pendingTimers(20000));
+    env.fire(20000);
+    assert('toujours en écoute après 20 s', env.btn('A').getAttribute('aria-pressed') === 'true');
+    env.dom.window.close();
+  }
+
+  console.log('plafond de session (moteur démarré puis muet)');
+  {
+    const env = boot();
+    env.click('A');
+    const rec = env.created[0];
+    rec.emit('one more time', true); // du texte capté avant la coupure
+    assert('plafond armé à 30 s', env.pendingTimers(30000) === 1, env.pendingTimers(30000));
+    env.fire(30000);
+    assert('bouton rendu au repos après 30 s', env.btn('A').getAttribute('aria-pressed') === 'false');
+    assert('texte capté conservé', env.input('A').value === 'one more time', env.input('A').value);
+    assert('moteur coupé', rec.aborts === 1, rec.aborts);
+    assert('aucun bandeau pour une simple coupure', env.banner().hidden === true);
+    env.dom.window.close();
+  }
+  {
+    const env = boot();
+    env.click('A');
+    assert('plafond désarmé à l’arrêt manuel', (() => { env.click('A'); return env.pendingTimers(30000) === 0; })(),
+      env.pendingTimers(30000));
     env.dom.window.close();
   }
 
