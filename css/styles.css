@@ -24,6 +24,17 @@ input { font-family: inherit; }
   flex: 0 0 auto;
 }
 .app-header h1 { margin: 0; font-size: 1.15rem; font-weight: 600; }
+/* Le titre est le bouton « À propos » : même rendu qu'un titre, mais cliquable. */
+.app-title {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.app-title:hover, .app-title:focus-visible { color: #93c5fd; }
+.app-title:focus-visible { outline: 2px solid #93c5fd; outline-offset: 3px; border-radius: 4px; }
 .header-actions { display: flex; gap: 8px; }
 .header-btn {
   background: #1f2430;

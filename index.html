@@ -10,7 +10,7 @@
   <!-- English overview: Two playback decks for YouTube, SoundCloud, and DJ audio mixing, with search, playlist, and local-track controls. -->
   <!-- En-tête -->
   <header class="app-header">
-    <h1>🎵 YT Music Web Mixer</h1>
+    <h1><button id="about-open-btn" class="app-title" type="button" data-i18n-title="about.openTitle"><span aria-hidden="true">🎵</span> YT Music Web Mixer</button></h1>
     <div class="header-actions">
       <button id="queue-open-btn" class="header-btn" type="button" data-i18n-title="header.playlistOpenTitle" aria-haspopup="dialog" aria-controls="queue-modal">♫ Playlist<span id="queue-open-count" class="header-btn-count" hidden></span></button>
       <a href="sequencer.html" class="header-btn" data-i18n-title="header.sequencerTitle" target="_blank"><span aria-hidden="true">🥁</span> <span data-i18n="header.sequencer">Séquenceur</span></a>
@@ -346,6 +346,30 @@
           <span id="server-config-status" class="settings-status"></span>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Fenêtre À propos (ouverte par un clic sur le titre de l'en-tête) -->
+  <div id="about-modal" class="modal about-modal" hidden role="dialog" aria-modal="true" aria-labelledby="about-title">
+    <div class="modal-backdrop" data-close-modal="about"></div>
+    <div class="modal-content" role="document">
+      <header class="modal-header">
+        <h2 id="about-title"><span aria-hidden="true">🎵</span> YT Music Web Mixer — <span data-i18n="about.title"></span></h2>
+        <button class="modal-close" type="button" data-close-modal="about" data-i18n-aria-label="common.close">✕</button>
+      </header>
+      <section class="modal-section">
+        <p class="modal-hint" data-i18n="about.description"></p>
+      </section>
+      <section class="modal-section">
+        <dl id="about-rows" class="identify-audio-info-list"></dl>
+        <p id="about-offline" class="modal-hint" data-i18n="about.offlineNote" hidden></p>
+      </section>
+      <section class="modal-section">
+        <p class="modal-hint">
+          <span data-i18n="about.license"></span>
+          <a href="https://github.com/agaldemas/yt-music-web-mixer" target="_blank" rel="noopener noreferrer">github.com/agaldemas/yt-music-web-mixer</a>
+        </p>
+      </section>
     </div>
   </div>
 
@@ -714,6 +738,7 @@
   <script src="js/config.js"></script>
   <script src="js/i18n.js"></script>
   <script src="js/settings-modal.js"></script>
+  <script src="js/about.js"></script>
   <script src="js/local-api.js"></script>
   <script src="js/mobile-save.js"></script>
   <script src="js/deck-messages.js"></script>

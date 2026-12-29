@@ -820,6 +820,8 @@
     // `syncSettingsModeSelect` reste ici : elle est appelée à l'ouverture de la
     // fenêtre et appartient au mode de lecture.
     window.SettingsModal.init({ syncModeSelect: window.DeckMode.syncSettingsSelect });
+    // Fenêtre « À propos » : le titre de l'en-tête est le bouton (js/about.js).
+    if (window.About) window.About.init();
     initVoiceOver();
     // Scratch : activé au boot uniquement si le mode résolu est Piped.
 

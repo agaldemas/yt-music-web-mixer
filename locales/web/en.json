@@ -1,4 +1,24 @@
 {
+  "about": {
+    "openTitle": "About this app: version, build and engine",
+    "title": "About",
+    "description": "Dual-deck DJ mixer: YouTube, SoundCloud and local files, real audio mixing (crossfade, 3-band EQ, DJ filter, pitch/tempo), playlist and sequencer. The optional local server extracts audio with yt-dlp and encodes it with ffmpeg.",
+    "fieldVersion": "Version",
+    "fieldBuild": "Build number",
+    "fieldPlatform": "Platform",
+    "fieldEngine": "Engine",
+    "fieldServer": "Local server",
+    "fieldYtDlp": "yt-dlp",
+    "fieldFfmpeg": "ffmpeg",
+    "platformAndroid": "Android — app (WebView)",
+    "platformWeb": "Web browser (desktop)",
+    "engineAndroid": "Embedded HTTP server (NanoHTTPD)",
+    "engineWeb": "Local Express server",
+    "installed": "installed (version not reported)",
+    "absent": "missing",
+    "offlineNote": "Version unavailable offline: open the app from the local server — or from the Android app — to read the version, build number and backend tools.",
+    "license": "Personal project for educational use, in line with YouTube's terms of service. Source code:"
+  },
   "common": {
     "language": "Language",
     "help": "Help",
@@ -245,7 +265,7 @@
     "submitAria": "Run search",
     "voiceAria": "Voice search (dictation)",
     "voiceListening": "Listening — click to stop",
-    "voiceDenied": "Microphone blocked: allow the microphone for Chrome, then try again",
+    "voiceDenied": "Microphone blocked: allow the microphone, then try again",
     "voiceError": "Dictation interrupted, try again",
     "youtubeMode": "⚪ YouTube API",
     "pipedModeEnabled": "🟢 Piped search"

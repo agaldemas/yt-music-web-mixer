@@ -1,4 +1,24 @@
 {
+  "about": {
+    "openTitle": "À propos de l’application : version, build et moteur",
+    "title": "À propos",
+    "description": "Mixette DJ à deux platines : YouTube, SoundCloud et fichiers locaux, mixage audio réel (crossfade, EQ 3 bandes, filtre DJ, pitch/tempo), playlist et séquenceur. Le serveur local facultatif extrait l’audio avec yt-dlp et l’encode avec ffmpeg.",
+    "fieldVersion": "Version",
+    "fieldBuild": "Numéro de build",
+    "fieldPlatform": "Plateforme",
+    "fieldEngine": "Moteur",
+    "fieldServer": "Serveur local",
+    "fieldYtDlp": "yt-dlp",
+    "fieldFfmpeg": "ffmpeg",
+    "platformAndroid": "Android — application (WebView)",
+    "platformWeb": "Navigateur web (desktop)",
+    "engineAndroid": "Serveur HTTP embarqué (NanoHTTPD)",
+    "engineWeb": "Serveur Express local",
+    "installed": "installé (version non rapportée)",
+    "absent": "absent",
+    "offlineNote": "Version indisponible hors ligne : ouvrez l’application depuis le serveur local — ou depuis l’application Android — pour lire la version, le numéro de build et les outils du backend.",
+    "license": "Projet personnel à usage éducatif, dans le respect des conditions d’utilisation de YouTube. Code source :"
+  },
   "common": {
     "language": "Langue",
     "help": "Aide",
@@ -245,7 +265,7 @@
     "submitAria": "Lancer la recherche",
     "voiceAria": "Recherche vocale (dictée)",
     "voiceListening": "Écoute en cours — cliquer pour arrêter",
-    "voiceDenied": "Micro refusé : autoriser le microphone pour Chrome, puis réessayer",
+    "voiceDenied": "Micro refusé : autorisez le microphone, puis réessayez",
     "voiceError": "Dictée interrompue, réessayer",
     "youtubeMode": "⚪ YouTube API",
     "pipedModeEnabled": "🟢 Recherche Piped"
