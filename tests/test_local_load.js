@@ -76,7 +76,8 @@ const btnB = buttons['deck-load-local-b'];
 
   // ===== Repli input[type=file] (pas de showOpenFilePicker) =====
   const loaded = [];
-  win.YTMixerApp = { loadLocalFile: (deck, file) => { loaded.push([deck, file]); return Promise.resolve(); } };
+  // Porte unique des sources locales : `loadLocal(deck, { file, handle })`.
+  win.YTMixerApp = { loadLocal: (deck, src) => { loaded.push([deck, src.file, src.handle]); return Promise.resolve(); } };
   created.length = 0;
   btnA.fire('click');
   const input = created[0];
@@ -101,7 +102,7 @@ const btnB = buttons['deck-load-local-b'];
   const errors = [];
   const keepError = console.error;
   console.error = (...args) => { errors.push(args.join(' ')); };
-  win.YTMixerApp.loadLocalFile = () => Promise.reject(new Error('codec inconnu'));
+  win.YTMixerApp.loadLocal = () => Promise.reject(new Error('codec inconnu'));
   created.length = 0;
   btnA.disabled = false;
   btnA.fire('click');
@@ -116,8 +117,8 @@ const btnB = buttons['deck-load-local-b'];
 
   // ===== showOpenFilePicker =====
   const picked = [];
-  win.YTMixerApp.loadLocalFile = (deck, file, handle) => {
-    picked.push([deck, file && file.name, handle && handle.name]);
+  win.YTMixerApp.loadLocal = (deck, src) => {
+    picked.push([deck, src.file && src.file.name, src.handle && src.handle.name]);
     return Promise.resolve();
   };
   let pickerOptions = null;

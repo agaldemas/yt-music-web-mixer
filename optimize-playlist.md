@@ -723,17 +723,19 @@ Mesures à reporter en fin de phase 6, pour vérifier que le chantier simplifie 
 | Garde-fous `playlist-mix` (`if` + sortie immédiate) | 66 | 60 | — (méthode du plan non reproduite : 29 était compté autrement) |
 | Fonctions d'identité d'une piste | 9 | **1** ✓ | 1 |
 | Stockages de « qui joue quoi » | 5 | **1** ✓ (`DeckRuntime`) | 1 |
-| Chemins de lecture (`deck-playback`) | 8 | 6 | 3 (`play`, `next`, `stop`) |
+| Chemins de lecture (`deck-playback`) | 8 | **3** ✓ (`play`, `next`, `stop`) | 3 |
 | Appels playlist hors `LocalAPI.request` | 17 | **0** ✓ | 0 |
 | `catch` qui se taisent (`queue-panel`) | 6 | 4 | 0 |
+| Écrivains de `state.videoIds` | 3 modules | **1** ✓ (`DeckRuntime.setSource`) | 1 |
 
 Ce que les phases 4-6 ont réglé, et ce qui reste :
 
 - identité, stockage des voies, appels typés : **faits** ;
 - volume de `queue-panel.js` et nombre de drapeaux : stagnation (le code a été *déplacé*, pas retiré) —
   c'est la phase 8 (rendu par view-model) qui les fait baisser, avec ses 17 fonctions de peinture ;
-- chemins de lecture : 6 → il n'y a toujours pas de `Playback.stop` ; les `pauseVideo()` restent
-  dispersés entre le mix, `stopAtTick` et la lecture. À traiter avant d'annoncer « 3 chemins ».
+- chemins de lecture : **faits** (phase 9, `play` / `next` / `stop` ; `pauseVideo()` dans `js/` : 17 → 11) ;
+- source d'une voie : **faite** (`DeckRuntime.setSource`, un seul écrivain de `sourceKind` / `videoIds` /
+  `videoInfo` / `localFiles` / `localQueuePaths`).
 
 ## Hors périmètre
 

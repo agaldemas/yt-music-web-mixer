@@ -3759,6 +3759,25 @@ est deviné par chaque module, la coordination lecture/mix est un protocole impl
 
 ---
 
+### 46.11 Trois verbes de lecture, un seul écrivain de la source d'une voie
+
+- [x] `DeckPlayback.stop(deck)` : pause + borne effacée + propriétaire/suite libérés (la clé reste, la
+      ligne reste surlignée comme après une fin de morceau). `keepSpan` pour une sortie de fondu.
+- [x] Trois chargeurs locaux (`loadLocalFile`, `loadLocalUrl`, `loadQueuedLocalFile`) fondus en un seul
+      `loadLocal(deck, { file, handle } | { url, name } | { file, path, cueAt, pause })` ; la façade
+      `YTMixerApp` n'expose plus que `loadLocal`, `playQueueItem`, `cueTrack`, `switchResolvedMode`,
+      `applyPitch`.
+- [x] `DeckRuntime.setSource(deck, source)` : **seul** écrivain de `sourceKind`, `videoIds`, `videoInfo`,
+      `localFiles`, `localQueuePaths` (app.js au démarrage et à la sélection, deck-mode à la bascule de
+      mode et au démontage, deck-playback au chargement local). `grep 'videoIds\[deck\] =' js/` → 1.
+- ⚠️ Régression attrapée par le scénario navigateur : `loadLocal` rendait le résultat brut du lecteur
+      (`undefined`), que `play` lisait comme un échec (« La piste n'a pas pu être chargée »). Le chargeur
+      répond désormais `true` ; invariants 1/2/3 rouges pendant l'aller-retour, verts après.
+- ⚠️ Piège : `createDeckPlayer` ne réécrit plus `videoIds` (le paramètre `videoId` de `switchTo` reste
+      l'entrée) ; oublier `setSource` au démarrage laissait les voies sans source.
+
+---
+
 ## Notes
 
 - **Nettoyage CSS (2026-08-24)** : `css/styles.css` allégé de ~2 100 caractères — suppression des blocs **entièrement dupliqués** (`.piped-fallback-alert` + `.pfa-*`, `.search-result-uploader`, `.dj-bpm`/`.dj-bpm-value`, `.mixer-sync-status` + `.mixer-btn.is-error/.is-pulsing` + `@keyframes btn-pulse`) et des **classes mortes** (`.deck-results-clear-legacy`, `.search-result-popup.np-tooltip`). Aucune classe utilisée n'a été perdue (vérification par scan croisé CSS ↔ JS/HTML, accolades équilibrées 300/300). Backup : `/tmp/styles.css.bak`.

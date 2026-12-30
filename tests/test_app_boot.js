@@ -155,7 +155,7 @@ function hasListener(win, selector, type) {
   ok(!!win.state && typeof win.state === 'object', 'window.state exposé');
   ok(typeof win.updateNowPlaying === 'function', 'window.updateNowPlaying exposé');
   const api = win.YTMixerApp || {};
-  const expected = ['applyPitch', 'loadLocalFile', 'loadLocalUrl', 'loadQueuedLocalFile', 'playQueueItem', 'switchResolvedMode', 'cueTrack'];
+  const expected = ['applyPitch', 'loadLocal', 'playQueueItem', 'switchResolvedMode', 'cueTrack'];
   const missing = expected.filter((k) => typeof api[k] !== 'function');
   ok(missing.length === 0, 'window.YTMixerApp complet' + (missing.length ? ' (manquants : ' + missing.join(', ') + ')' : ''));
   ok(!!win.state.playerMode, 'mode de lecture résolu au boot');
@@ -213,9 +213,10 @@ function hasListener(win, selector, type) {
   // --- Étape 5 : lecture (ligne de playlist, fichiers locaux, cue) ----------
   ok(typeof win.DeckPlayback === 'object'
     && typeof win.DeckPlayback.playQueueItem === 'function'
-    && typeof win.DeckPlayback.loadQueuedLocalFile === 'function', 'window.DeckPlayback exposé');
+    && typeof win.DeckPlayback.loadLocal === 'function'
+    && typeof win.DeckPlayback.stop === 'function', 'window.DeckPlayback exposé (play, next, stop, loadLocal)');
   ok(typeof win.YTMixerApp.playQueueItem === 'function'
-    && typeof win.YTMixerApp.loadLocalUrl === 'function'
+    && typeof win.YTMixerApp.loadLocal === 'function'
     && typeof win.YTMixerApp.cueTrack === 'function', 'YTMixerApp réexporte le module de lecture');
 
   process.removeListener('unhandledRejection', onRejection);

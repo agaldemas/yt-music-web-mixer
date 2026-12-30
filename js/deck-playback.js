@@ -12,22 +12,25 @@
  *     suite (`DeckRuntime.next`) ; ici on la consomme et on repasse par `play`.
  *   - `loadQueueItemOnDeck` : résolution d'une entrée `local` (dossier navigateur
  *     puis bibliothèque servie par le backend, avec sonde HTTP HEAD).
- *   - `loadLocalFile`, `loadLocalUrl`, `loadQueuedLocalFile` : chargement d'un
- *     MP3 local, avec bascule forcée en mode DJ si nécessaire.
+ *   - `loadLocal` : LE chargeur d'une source locale (`{ file, handle }`,
+ *     `{ url, name }` ou `{ file, path, cueAt, pause }`), avec bascule forcée
+ *     en mode DJ si nécessaire.
+ *   - `stop` : le verbe d'arrêt d'une voie (pause + borne effacée).
  *   - `cueTrackOnDeck` : préchargement en pause au cue (mix de playlist).
  *
- * ⚠️ `loadQueueItemOnDeck` passe par `window.YTMixerApp.loadQueuedLocalFile` /
- * `loadLocalUrl` **et non par ses propres fonctions** : c'est un point
- * d'indirection conservé exprès, `tests/test_queue_row_play.js` y branche ses
- * espions. Ne pas le « simplifier » en appel interne.
+ * Trois verbes de lecture seulement (`play`, `next`, `stop`) : tout le reste
+ * charge sans jouer. `loadQueueItemOnDeck` reste une politique (quelle source,
+ * quelles erreurs) qui finit dans `loadLocal` — les espions de
+ * `tests/test_queue_row_play.js` sont branchés sur le lecteur, pas sur une
+ * façade, donc cette indirection n'a plus lieu d'être.
  *
  * Dépendances reçues par `init(deps)` : `showDeckError`, `startStopAtWatch`,
  * `updateNowPlaying`. Globals relus par `bind()` : YT_CONFIG, STATE, Mixer,
  * AudioEngine, DeckTransport, BPMDetector.
  *
- * Contrat : `window.DeckPlayback = { init, play, next, playQueueItem,
- * loadQueueItemOnDeck, cueTrack, loadLocalFile, loadLocalUrl,
- * loadQueuedLocalFile }`.
+ * Contrat : `window.DeckPlayback = { init, play, next, stop, playQueueItem,
+ * load, loadQueueItemOnDeck, cueTrack }` — trois verbes de lecture (`play`,
+ * `next`, `stop`) et un seul chargeur local (`loadLocal`).
  */
 
 'use strict';
@@ -68,14 +71,15 @@
       ? Promise.resolve(FL.ensureAccess ? FL.ensureAccess({ allowPrompt: !serverReady }) : true).then(function () { return FL.resolve(item.path); })
       : Promise.resolve(null);
     return resolveFile.then(function (file) {
-      if (file && window.YTMixerApp && typeof window.YTMixerApp.loadQueuedLocalFile === 'function') {
+      if (file) {
         // Sur mobile `resolve` rend l'URL du dossier SAF, pas un `File` : on
         // sonde la route avant de charger. Une clé USB que le système a
         // démontée à l'inactivité répond 410 (« folder-unreachable ») et le
         // bandeau doit le dire, au lieu du « fichier illisible » générique
         // levé par l'erreur du lecteur audio.
+        var queued = { file: file, path: item.path, cueAt: item.cueAt, pause: true };
         if (typeof file !== 'string' || !window.LocalAPI || typeof window.LocalAPI.fetch !== 'function') {
-          return window.YTMixerApp.loadQueuedLocalFile(deck, file, item.path, item.cueAt);
+          return loadLocal(deck, queued);
         }
         return window.LocalAPI.fetch(file, { method: 'HEAD' }).then(function (res) {
           if (res.status === 410) {
@@ -83,10 +87,10 @@
             gone.code = 'folder-unreachable';
             throw gone;
           }
-          return window.YTMixerApp.loadQueuedLocalFile(deck, file, item.path, item.cueAt);
+          return loadLocal(deck, queued);
         });
       }
-      if (ML && ML.available() && window.YTMixerApp && typeof window.YTMixerApp.loadLocalUrl === 'function') {
+      if (ML && ML.available()) {
         return ML.playableUrl(item.path).then(function (url) {
           return window.LocalAPI.fetch(url, { method: 'HEAD' }).then(function (res) {
             if (!res.ok) {
@@ -97,13 +101,14 @@
               if (res.status === 404) err.code = 'library-no-file';
               throw err;
             }
-            return window.YTMixerApp.loadLocalUrl(deck, url, String(item.path || '').split('/').pop());
+            return loadLocal(deck, {
+              url: url,
+              name: String(item.path || '').split('/').pop(),
+              path: item.path,
+              cueAt: item.cueAt,
+              pause: true,
+            });
           });
-        }).then(function () {
-          var player = S().players[deck];
-          if (player && player.pauseVideo) player.pauseVideo();
-          if (Number(item.cueAt) > 0 && player && player.seekTo) player.seekTo(Number(item.cueAt));
-          return true;
         });
       }
       // Aucune source : nommer la vraie cause quand le dossier est associé —
@@ -122,6 +127,22 @@
   }
 
   function otherDeck(deck) { return deck === 'A' ? 'B' : 'A'; }
+
+  // Arrêt d'une voie : UN verbe. Met en pause, efface la borne d'arrêt et ce que
+  // la voie portait (propriétaire, suite) — la piste reste chargée et sa ligne
+  // reste surlignée, comme après une fin de morceau. `keepSpan` laisse plage et
+  // propriétaire en place, pour une sortie de fondu qui n'est pas une fin.
+  function stop(deck, options) {
+    var opts = options || {};
+    var player = S() && S().players ? S().players[deck] : null;
+    if (player && typeof player.pauseVideo === 'function') player.pauseVideo();
+    if (S() && S().stopAt) S().stopAt[deck] = null;
+    if (!opts.keepSpan) {
+      var runtime = window.DeckRuntime;
+      if (runtime && typeof runtime.set === 'function') runtime.set(deck, { owner: '', next: null });
+    }
+    return !!player;
+  }
 
   // Voie qui ne joue pas : celle du mix s'il tourne (l'autre est libre), sinon
   // la voie muette. Sert aux pistes de compilation, jouées seules.
@@ -309,11 +330,7 @@
         if (played === false || generation !== playGeneration) return played;
         if (!from) return true;
         return fadeCrossfaderToDeck(deck, seconds, generation).then(function (faded) {
-          if (faded && generation === playGeneration) {
-            var outgoing = S().players[from];
-            if (outgoing && typeof outgoing.pauseVideo === 'function') outgoing.pauseVideo();
-            S().stopAt[from] = null;
-          }
+          if (faded && generation === playGeneration) stop(from);
           return faded;
         });
       });
@@ -340,8 +357,7 @@
       seconds: TRACK_SWITCH_FADE_SEC, owner: 'chain', next: built.next,
     }).catch(function (err) {
       // Sans enchaînement, la voie sortante s'arrête normalement.
-      var outgoing = S().players[deck];
-      if (outgoing && typeof outgoing.pauseVideo === 'function') outgoing.pauseVideo();
+      stop(deck);
       deps.showDeckError(target, (err && err.message) || 'La piste suivante ne démarre pas.');
       return false;
     });
@@ -370,21 +386,18 @@
     if (single) {
       var mixModule = window.PlaylistMix;
       if (mixModule && typeof mixModule.stop === 'function') mixModule.stop({ keepPlaying: true });
-      // L'autre voie s'efface en douceur au lieu d'être coupée net.
+      // L'autre voie s'efface en douceur au lieu d'être coupée net, puis
+      // s'arrête par le verbe commun.
       var otherDeckId = otherDeck(deck);
       var other = S().players[otherDeckId];
       if (other && typeof other.pauseVideo === 'function') {
         if (TRACK_SWITCH_FADE_SEC > 0 && Number(other.getPlayerState()) === STATE.PLAYING
           && AudioEngine && typeof AudioEngine.fadeDeck === 'function') {
-          AudioEngine.fadeDeck(otherDeckId, 0, TRACK_SWITCH_FADE_SEC).then(function () {
-            var p = S().players[otherDeckId];
-            if (p && typeof p.pauseVideo === 'function') p.pauseVideo();
-          });
+          AudioEngine.fadeDeck(otherDeckId, 0, TRACK_SWITCH_FADE_SEC).then(function () { stop(otherDeckId); });
         } else {
-          other.pauseVideo();
+          stop(otherDeckId);
         }
       }
-      S().stopAt[otherDeckId] = null;
     }
 
     // L'enchaînement n'est plus un état à part : `play` enregistre la suite sur
@@ -418,7 +431,14 @@
     });
   }
 
-  async function loadLocalFileOnDeck(deck, file, fileHandle) {
+  // Charge une source LOCALE sur une voie, en pause quand on le demande. UN
+  // seul chargeur pour les trois formes que l'application manipule, au lieu de
+  // trois copies qui divergeaient :
+  //   { file, handle }        fichier choisi par l'utilisateur ;
+  //   { url, name }           piste servie par le serveur (Range, sans copie) ;
+  //   { file, path, cueAt }   entrée locale de la playlist (chemin persistant).
+  async function loadLocal(deck, source) {
+    const src = source || {};
     if (S().resolvedMode !== 'piped') {
       const switched = await window.DeckMode.switchTo('piped', { localOnly: true });
       if (!switched) throw new Error('Impossible d’activer le moteur audio local.');
@@ -426,59 +446,27 @@
     const player = S().players[deck];
     if (!player || typeof player.loadLocalFile !== 'function') throw new Error('Lecteur audio local indisponible.');
     window.DeckMode.rememberCurrent(deck);
-    S().sourceKind[deck] = 'local';
-    S().videoIds[deck] = '';
-    S().videoInfo[deck] = null;
-    S().localFiles[deck] = file;
-    S().localQueuePaths[deck] = '';
-    const result = await player.loadLocalFile(file);
+    // Le lecteur rend `undefined` au succès : le chargeur, lui, répond `true`
+    // (les appelants testent la promesse, jamais la valeur du lecteur).
+    await player.loadLocalFile(src.url || src.file);
+    // Un fichier choisi à la main n'a pas de chemin relatif connu : le registre
+    // le fournit AVANT que la source ne soit publiée.
+    let path = src.path || '';
     const FL = window.FolderLibrary;
-    if (FL && typeof FL.registerPickedFile === 'function') {
-      S().localQueuePaths[deck] = await FL.registerPickedFile(fileHandle || null, file) || '';
+    if (src.url === undefined && src.handle !== undefined && FL && typeof FL.registerPickedFile === 'function') {
+      path = await FL.registerPickedFile(src.handle || null, src.file) || '';
     }
-    deps.updateNowPlaying(deck);
-    return result;
-  }
-
-  // Charge une piste locale servie par le backend (`/api/library/file`) : le
-  // lecteur accepte une URL directe (streaming + Range, pas de copie mémoire).
-  async function loadLocalUrlOnDeck(deck, url, name) {
-    if (S().resolvedMode !== 'piped') {
-      const switched = await window.DeckMode.switchTo('piped', { localOnly: true });
-      if (!switched) throw new Error('Impossible d’activer le moteur audio local.');
+    // Source de la voie : un seul écrivain (voir `DeckRuntime.setSource`).
+    window.DeckRuntime.setSource(deck, {
+      kind: 'local',
+      file: src.file || null,
+      name: src.url !== undefined ? (src.name || String(src.url).split('/').pop()) : '',
+      path: path,
+    });
+    if (src.cueAt || src.pause) {
+      if (typeof player.pauseVideo === 'function') player.pauseVideo();
+      if (src.cueAt && typeof player.seekTo === 'function') player.seekTo(Number(src.cueAt));
     }
-    const player = S().players[deck];
-    if (!player || typeof player.loadLocalFile !== 'function') throw new Error('Lecteur audio local indisponible.');
-    window.DeckMode.rememberCurrent(deck);
-    S().sourceKind[deck] = 'local';
-    S().videoIds[deck] = '';
-    S().videoInfo[deck] = null;
-    // Le mix vérifie que la voie joue toujours la bonne entrée via ce nom.
-    S().localFiles[deck] = { name: name || String(url || '').split('/').pop() };
-    S().localQueuePaths[deck] = '';
-    const result = await player.loadLocalFile(url);
-    deps.updateNowPlaying(deck);
-    return result;
-  }
-
-  // Charge une entrée locale de la playlist en pause, en conservant son chemin
-  // persistant (ne pas la convertir en URL/ID YouTube).
-  async function loadQueuedLocalFileOnDeck(deck, file, path, cueAt) {
-    if (S().resolvedMode !== 'piped') {
-      const switched = await window.DeckMode.switchTo('piped', { localOnly: true });
-      if (!switched) throw new Error('Impossible d’activer le moteur audio local.');
-    }
-    const player = S().players[deck];
-    if (!player || typeof player.loadLocalFile !== 'function') throw new Error('Lecteur audio local indisponible.');
-    window.DeckMode.rememberCurrent(deck);
-    S().sourceKind[deck] = 'local';
-    S().videoIds[deck] = '';
-    S().videoInfo[deck] = null;
-    S().localFiles[deck] = file;
-    S().localQueuePaths[deck] = path;
-    await player.loadLocalFile(file);
-    if (typeof player.pauseVideo === 'function') player.pauseVideo();
-    if (Number(cueAt) > 0 && typeof player.seekTo === 'function') player.seekTo(Number(cueAt));
     deps.updateNowPlaying(deck);
     return true;
   }
@@ -507,10 +495,9 @@
     next: next,
     playQueueItem: playQueueItem,
     trackFadeSec: function () { return TRACK_SWITCH_FADE_SEC; },
+    stop: stop,
     loadQueueItemOnDeck: loadQueueItemOnDeck,
     cueTrack: cueTrackOnDeck,
-    loadLocalFile: loadLocalFileOnDeck,
-    loadLocalUrl: loadLocalUrlOnDeck,
-    loadQueuedLocalFile: loadQueuedLocalFileOnDeck,
+    loadLocal: loadLocal,
   };
 })();

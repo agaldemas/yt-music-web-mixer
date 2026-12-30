@@ -17,8 +17,8 @@
   // fois par app.js (initDeck). On y accède au moment du clic (les boutons
   // peuvent être câblés avant que state.players soit peuplé).
   function loadFile(deckId, file, fileHandle) {
-    if (window.YTMixerApp && typeof window.YTMixerApp.loadLocalFile === 'function') {
-      return window.YTMixerApp.loadLocalFile(deckId, file, fileHandle);
+    if (window.YTMixerApp && typeof window.YTMixerApp.loadLocal === 'function') {
+      return window.YTMixerApp.loadLocal(deckId, { file: file, handle: fileHandle });
     }
     var s = window.state;
     var player = s && s.players && s.players[deckId];

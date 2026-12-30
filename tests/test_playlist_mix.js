@@ -122,33 +122,30 @@ function setup(order) {
       p.dur = durations[track.id] === undefined ? 200 : durations[track.id];
       return Promise.resolve(true);
     },
-    loadLocalFile(deck, file) {
-      calls.local.push({ deck, name: file && file.name });
+    // Porte UNIQUE des sources locales : le mix ne connaît que `loadLocal`, et
+    // le faux lecteur honore `pause` / `cueAt` comme le vrai chargeur.
+    loadLocal(deck, source) {
+      const src = source || {};
+      if (src.url !== undefined) {
+        calls.localUrl.push({ deck, url: src.url, name: src.name, cueAt: src.cueAt || 0, pause: src.pause === true });
+        win.state.localFiles[deck] = { name: src.name };
+        // Piste servie par URL : le chemin relatif est dans l'URL (`?path=`).
+        var decoded = '';
+        try {
+          var m = /[?&]path=([^&]+)/.exec(String(src.url));
+          decoded = m ? decodeURIComponent(m[1]) : '';
+        } catch (_) { decoded = ''; }
+        markDeck(deck, 'local:' + (decoded || String(src.name || '')));
+      } else {
+        calls.local.push({ deck, name: src.file && src.file.name });
+        win.state.localFiles[deck] = src.file;
+        markDeck(deck, 'local:' + String((src.file && src.file.name) || ''));
+      }
       win.state.sourceKind[deck] = 'local';
       win.state.videoIds[deck] = '';
-      win.state.localFiles[deck] = file;
-      markDeck(deck, 'local:' + String((file && file.name) || ''));
       const p = players[deck];
-      p.status = 1;
-      p.cur = 0;
-      p.dur = 120;
-      return Promise.resolve(true);
-    },
-    loadLocalUrl(deck, url, name) {
-      calls.localUrl.push({ deck, url, name });
-      win.state.sourceKind[deck] = 'local';
-      win.state.videoIds[deck] = '';
-      win.state.localFiles[deck] = { name };
-      // Piste servie par URL : le chemin relatif est dans l'URL (`?path=`).
-      var decoded = '';
-      try {
-        var m = /[?&]path=([^&]+)/.exec(String(url));
-        decoded = m ? decodeURIComponent(m[1]) : '';
-      } catch (_) { decoded = ''; }
-      markDeck(deck, 'local:' + (decoded || String(name || '')));
-      const p = players[deck];
-      p.status = 1;
-      p.cur = 0;
+      p.status = src.pause ? 2 : 1;
+      p.cur = Number(src.cueAt) || 0;
       p.dur = 120;
       return Promise.resolve(true);
     },

@@ -7,7 +7,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..');
-const calls = { loads: [], plays: [], pauses: [], ramps: [], crossfades: [], follows: [], deckErrors: [], stopAtWatches: 0, takes: 0, folderAssociation: 0, localProbes: 0, serverLoads: 0 };
+const calls = { loads: [], plays: [], pauses: [], seeks: [], ramps: [], crossfades: [], follows: [], deckErrors: [], stopAtWatches: 0, takes: 0, folderAssociation: 0, localProbes: 0 };
 const win = {
   YT_CONFIG: { PLAYER_MODE_DEFAULT: 'piped', STORAGE_KEYS: {} },
   YTWrapper: { STATE: { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 } },
@@ -35,6 +35,9 @@ const doc = {
 };
 const sandbox = { window: win, document: doc, console, Promise, Date, Math, Number, String, Array, Object, setTimeout, clearTimeout };
 vm.createContext(sandbox);
+// L'identité d'une entrée et l'écriture de la source d'une voie vivent dans
+// `DeckRuntime` : le module de lecture les utilise.
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/deck-runtime.js'), 'utf8'), sandbox);
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/deck-playback.js'), 'utf8'), sandbox);
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8'), sandbox);
 
@@ -53,6 +56,14 @@ function fakePlayer(deck, status) {
     getPlayerState() { return this.status; },
     playVideo() { this.status = 1; calls.plays.push(deck); return Promise.resolve(); },
     pauseVideo() { this.status = 2; calls.pauses.push(deck); },
+    seekTo(at) { calls.seeks.push({ deck, at }); },
+    // Le chargeur local du module de lecture passe par ici : c'est la couture
+    // réelle à espionner, pas une façade réexportée par app.js.
+    loadLocalFile(input) {
+      calls.loads.push({ deck, input });
+      if (this.failLoad) return Promise.reject(this.failLoad);
+      return Promise.resolve(true);
+    },
   };
 }
 state.resolvedMode = 'piped';
@@ -80,16 +91,23 @@ win.PlaylistMix = {
   },
   getFadeSec() { return 0.01; },
 };
-win.YTMixerApp.loadQueuedLocalFile = function (deck, file, filePath, cueAt) {
-  calls.loads.push({ deck, name: file.name, filePath, cueAt });
-  state.players[deck].status = 2;
-  return Promise.resolve(true);
+// Bascule de mode et mémorisation du morceau courant : dépendances de `loadLocal`.
+win.DeckMode = {
+  rememberCurrent() {},
+  switchTo() { return Promise.resolve(true); },
 };
 
 (async function () {
   const row = { id: 'Faso/song.mp3', src: 'local', path: 'Faso/song.mp3', cueAt: 12, cueEndAt: 0 };
   await win.YTMixerApp.playQueueItem(row);
-  assert.deepStrictEqual(calls.loads[0], { deck: 'A', name: 'song.mp3', filePath: 'Faso/song.mp3', cueAt: 12 });
+  assert.strictEqual(calls.loads[0].deck, 'A');
+  assert.strictEqual(calls.loads[0].input.name, 'song.mp3', 'le fichier résolu est chargé sur la voie');
+  // Source publiée par le seul écrivain : les cinq champs décrivent la même voie.
+  assert.strictEqual(win.state.sourceKind.A, 'local');
+  assert.strictEqual(win.state.videoIds.A, '', 'une entrée locale n’a pas d’id YouTube');
+  assert.strictEqual(win.state.localQueuePaths.A, 'Faso/song.mp3', 'le chemin de la ligne est conservé');
+  assert.strictEqual(win.state.localFiles.A.name, 'song.mp3');
+  assert.deepStrictEqual(calls.seeks[0], { deck: 'A', at: 12 }, 'la ligne se cale à son cue');
   assert.deepStrictEqual(calls.plays, ['A']);
   assert.deepStrictEqual(calls.ramps[0], { value: 0, seconds: 0.01 });
   assert.strictEqual(calls.pauses.includes('B'), true);
@@ -114,15 +132,15 @@ win.YTMixerApp.loadQueuedLocalFile = function (deck, file, filePath, cueAt) {
   win.MusicLibrary.available = () => true;
   win.MusicLibrary.folderName = () => 'MUSIC_DIV2';
   win.MusicLibrary.playableUrl = () => Promise.resolve('/api/library/file?path=missing.mp3');
+  calls.loads.length = 0;
   win.LocalAPI = {
     fetch() { calls.localProbes += 1; return Promise.resolve({ ok: false, status: 404 }); },
   };
-  win.YTMixerApp.loadLocalUrl = () => { calls.serverLoads += 1; return Promise.resolve(true); };
   let localError = '';
   try { await win.YTMixerApp.playQueueItem(row); } catch (error) { localError = error.message; }
   assert.strictEqual(localError, 'Fichier absent de MUSIC_DIV2. Associez le dossier de la playlist.');
   assert.strictEqual(calls.localProbes, 1, 'le chemin du serveur est testé une fois avant lecture locale');
-  assert.strictEqual(calls.serverLoads, 0, 'ne pas charger un flux local déjà introuvable');
+  assert.strictEqual(calls.loads.length, 0, 'ne pas charger un flux local déjà introuvable');
   assert.strictEqual(calls.folderAssociation, 1, 'échec du chemin serveur local révèle l’association de dossier');
 
   // --- Échec du chargement manuel : le mix n'est pas laissé figé (§28.14) --
@@ -132,7 +150,8 @@ win.YTMixerApp.loadQueuedLocalFile = function (deck, file, filePath, cueAt) {
     state.players.B.status = 1;
     calls.follows.length = 0;
     win.LocalAPI = { fetch() { return Promise.resolve({ ok: true, status: 206 }); } };
-    win.YTMixerApp.loadLocalUrl = () => Promise.reject(new Error('lecture impossible'));
+    // Le chargement lui-même échoue (lecteur audio, fichier illisible).
+    state.players.A.failLoad = new Error('lecture impossible');
     let failed = '';
     try { await win.YTMixerApp.playQueueItem(row); } catch (error) { failed = error.message; }
     assert.strictEqual(failed, 'lecture impossible');
@@ -140,6 +159,7 @@ win.YTMixerApp.loadQueuedLocalFile = function (deck, file, filePath, cueAt) {
     assert.strictEqual(win.PlaylistMix.isRunning(), true, 'le mix tourne encore : rien n’a été gelé');
     assert.strictEqual(calls.deckErrors.at(-1).message, 'lecture impossible',
       'l’échec est signalé sur la voie (showDeckError du boot)');
+    state.players.A.failLoad = null;
   }
 
   // --- Mobile : dossier SAF démonté (410) puis remonté ---------------------
@@ -163,7 +183,7 @@ win.YTMixerApp.loadQueuedLocalFile = function (deck, file, filePath, cueAt) {
     await win.YTMixerApp.playQueueItem(row);
     assert.strictEqual(probes, 1, 'un dossier joignable est sondé une fois');
     assert.strictEqual(calls.loads.length, 1, 'puis le fichier du dossier est chargé');
-    assert.strictEqual(calls.loads[0].filePath, row.path, 'le chargement garde le chemin relatif de la ligne');
+    assert.strictEqual(win.state.localQueuePaths.A, row.path, 'le chargement garde le chemin relatif de la ligne');
   }
 
   console.log('Playlist row play: deck selection, crossfade, automatic resume, and local-file fallback verified.');

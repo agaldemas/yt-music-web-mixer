@@ -49,6 +49,9 @@ function setup(hasBackend, scPreviewBatch = 0) {
       return { ok: true, json: async () => url.includes('/resolve') ? { track: sc } : { results: [sc] } };
     },
   };
+  // `app.js` publie la source des voies par `DeckRuntime.setSource` : le module
+  // se charge avant lui, comme dans `index.html`.
+  w.eval(read('js/deck-runtime.js'));
   for (const name of ['search', 'mixer', 'settings-modal', 'message-send', 'deck-mode', 'deck-dj-controls', 'deck-playback', 'app']) w.eval(read('js/' + name + '.js'));
   return { w, delayed: () => delayed(), finishFlags: () => flagsResponse() };
 }
@@ -133,7 +136,7 @@ function setup(hasBackend, scPreviewBatch = 0) {
     await w.YTMixerApp.switchResolvedMode('piped');
     assert.equal(w.state.videoIds.B, ytNew, 'sélection explicite prioritaire sur le snapshot DJ');
     const file = new w.File(['audio'], 'local.mp3');
-    await w.YTMixerApp.loadLocalFile('A', file);
+    await w.YTMixerApp.loadLocal('A', { file: file });
     deck('A').seekTo(12);
     await w.YTMixerApp.switchResolvedMode('soundcloud');
     assert.equal(w.state.videoIds.A, '');

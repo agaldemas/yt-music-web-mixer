@@ -423,11 +423,8 @@
     }
     window.DeckMode.rememberCurrent(deck);
     window.DeckMode.clearReplacement(deck);
-    state.videoIds[deck] = videoId || '';
-    state.sourceKind[deck] = source;
-    state.localFiles[deck] = null;
-    state.localQueuePaths[deck] = '';
-    state.videoInfo[deck] = info ? Object.assign({ id: videoId }, info) : null;
+    // Source de la voie : un seul écrivain (voir `DeckRuntime.setSource`).
+    window.DeckRuntime.setSource(deck, { kind: source, id: videoId, info: info });
     if (DeckTransport) DeckTransport.clearDownloadStatus(deck);
     updateNowPlaying(deck);
     window.MessageSend.syncSendButton(deck);
@@ -938,12 +935,15 @@
     decks.forEach((deck, i) => {
       const id = i === 0 ? videoIdA : videoIdB;
       if (id) window.DeckMode.seedLastTrack('youtube', deck, { source: 'youtube', videoId: id, currentTime: 0, wasPlaying: false });
-      if (resolved === 'soundcloud') {
-        state.sourceKind[deck] = 'soundcloud';
-        // Le son reste actif, comme dans les autres modes : le wrapper SoundCloud
-        // démarre muet en interne et deck-mode l'unmute à l'onReady.
-        updateMuteButtonUI(deck);
-      }
+      // Source de la voie au démarrage : même écrivain unique que partout
+      // ailleurs, avant que le lecteur ne soit créé.
+      window.DeckRuntime.setSource(deck, {
+        kind: resolved === 'soundcloud' ? 'soundcloud' : 'youtube',
+        id: resolved === 'soundcloud' ? '' : id,
+      });
+      // Le son reste actif, comme dans les autres modes : le wrapper SoundCloud
+      // démarre muet en interne et deck-mode l'unmute à l'onReady.
+      if (resolved === 'soundcloud') updateMuteButtonUI(deck);
       window.DeckMode.createDeckPlayer(deck, resolved === 'soundcloud' ? '' : id);
     });
     window.DeckMode.updateSearchCatalogs();
@@ -974,9 +974,9 @@
   // réexporte les modules, il ne réimplémente rien.
   window.YTMixerApp = {
     applyPitch: function (deck, value) { window.DeckDj.applyPitch(deck, value); },
-    loadLocalFile: function (deck, file, handle) { return window.DeckPlayback.loadLocalFile(deck, file, handle); },
-    loadLocalUrl: function (deck, url, name) { return window.DeckPlayback.loadLocalUrl(deck, url, name); },
-    loadQueuedLocalFile: function (deck, file, path, cueAt) { return window.DeckPlayback.loadQueuedLocalFile(deck, file, path, cueAt); },
+    // Une seule porte pour les sources locales : `{ file, handle }`,
+    // `{ url, name }` ou `{ file, path, cueAt, pause }` (voir DeckPlayback).
+    loadLocal: function (deck, source) { return window.DeckPlayback.loadLocal(deck, source); },
     playQueueItem: function (item) { return window.DeckPlayback.playQueueItem(item); },
     switchResolvedMode: function (target, options) { return window.DeckMode.switchTo(target, options); },
     cueTrack: function (deck, track, cueAt) { return window.DeckPlayback.cueTrack(deck, track, cueAt); },

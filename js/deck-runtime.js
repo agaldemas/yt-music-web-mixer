@@ -8,13 +8,17 @@
  * par module, plus de cache d'affichage concurrent
  * (`QueuePanel.state.nowPlaying`), plus de rapprochement par titre.
  *
- * La vérité basse reste `state.videoIds` / `state.localQueuePaths` /
- * `player.lastLocalPath` : `updateNowPlaying` (app.js) est le SEUL à la
- * traduire en clé, et donc le seul à écrire ici. Une voie qui joue autre chose
- * qu'une entrée de playlist porte simplement une clé vide.
+ * Deux responsabilités, et deux seulement :
+ *   - la CLÉ de l'entrée portée par la voie (`set`, `ownerOf`, `next`), nourrie
+ *     par `updateNowPlaying` (app.js) — seul traducteur des champs média ;
+ *   - la SOURCE de la voie (`setSource`) : `sourceKind`, `videoIds`,
+ *     `videoInfo`, `localFiles`, `localQueuePaths` ne changent plus qu'ici.
+ *     Trois modules les recopiaient à la main ; un champ oublié laissait une
+ *     voie se dire « locale » en portant un id YouTube.
+ * Une voie qui joue autre chose qu'une entrée de playlist porte une clé vide.
  *
  * Contrat : `window.DeckRuntime = { keyOf, set, get, find, ownerOf, clear,
- * onChange }`.
+ * setSource, onChange }`.
  */
 
 'use strict';
@@ -99,6 +103,32 @@
     notify(deck);
   }
 
+  // ===== Source d'une voie : un seul écrivain =====
+  // Les cinq champs qui décrivent ce qu'une voie PORTE changent ici, nulle part
+  // ailleurs :
+  //   setSource('A', { kind: 'youtube',    id, info })
+  //   setSource('A', { kind: 'soundcloud', id })      // id = URL du morceau
+  //   setSource('A', { kind: 'local', file, path, name, info })
+  // `updateNowPlaying` reste le seul à traduire ces champs en clé : ce module
+  // ne devine jamais « qui joue quoi » à leur place.
+  function setSource(deck, source) {
+    var st = window.state;
+    if (!isDeck(deck) || !st) return '';
+    var src = source || {};
+    var local = src.kind === 'local';
+    var kind = local ? 'local' : (src.kind === 'soundcloud' ? 'soundcloud' : 'youtube');
+    st.sourceKind[deck] = kind;
+    st.videoIds[deck] = local ? '' : String(src.id || '');
+    st.videoInfo[deck] = src.info
+      ? Object.assign({ id: local ? '' : String(src.id || '') }, src.info)
+      : null;
+    st.localFiles[deck] = local
+      ? (src.file || (src.name ? { name: String(src.name) } : null))
+      : null;
+    st.localQueuePaths[deck] = local && src.path ? String(src.path) : '';
+    return kind;
+  }
+
   function onChange(fn) { listener = typeof fn === 'function' ? fn : null; }
 
   window.DeckRuntime = {
@@ -108,6 +138,7 @@
     find: find,
     ownerOf: ownerOf,
     clear: clear,
+    setSource: setSource,
     onChange: onChange,
   };
 })();

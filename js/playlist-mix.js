@@ -381,6 +381,14 @@
     });
   }
 
+  // Charge une source locale en pause au cue, par la porte unique du module de
+  // lecture. `app()` fournit `loadLocal(deck, source)`.
+  function loadLocalEntry(deck, source, cueAt) {
+    var request = Object.assign({ pause: true }, source);
+    if (cueAt > 0) request.cueAt = cueAt;
+    return Promise.resolve(app().loadLocal(deck, request));
+  }
+
   // Priorité au fichier local, puis YouTube/SoundCloud, puis lien web direct.
   function loadEntry(orderIndex, deck) {
     var entry = state.order[orderIndex];
@@ -400,27 +408,20 @@
 
     return Promise.resolve(localFile)
       .then(function (file) {
+        // Une seule porte pour les sources locales : le chargeur met en pause
+        // et cale au cue (préchargement du mix), et publie la source de la voie.
         if (file) {
           // Android SAF resolves local entries to a same-origin streaming URL;
           // keep its filename identity so the mix interruption guard can match it.
-          var loadLocal = typeof file === 'string' && typeof app().loadLocalUrl === 'function'
-            ? app().loadLocalUrl(deck, file, baseName)
-            : app().loadLocalFile(deck, file);
-          return Promise.resolve(loadLocal).then(function () {
-            if (typeof p.pauseVideo === 'function') p.pauseVideo();
-            if (cueAt > 0 && typeof p.seekTo === 'function') p.seekTo(cueAt);
-            return true;
-          });
+          return loadLocalEntry(deck, typeof file === 'string'
+            ? { url: file, name: baseName, path: entry.path }
+            : { file: file, path: entry.path }, cueAt);
         }
         // MP3 d'un disque (clé USB…) : le backend local le sert, aucun geste
         // navigateur nécessaire — la playlist enregistrée joue dès ▶.
-        if (entry.src === 'local' && ML && ML.available() && typeof app().loadLocalUrl === 'function') {
+        if (entry.src === 'local' && ML && ML.available() && typeof app().loadLocal === 'function') {
           return ML.playableUrl(entry.path).then(function (url) {
-            return Promise.resolve(app().loadLocalUrl(deck, url, baseName)).then(function () {
-              if (typeof p.pauseVideo === 'function') p.pauseVideo();
-              if (cueAt > 0 && typeof p.seekTo === 'function') p.seekTo(cueAt);
-              return true;
-            });
+            return loadLocalEntry(deck, { url: url, name: baseName, path: entry.path }, cueAt);
           });
         }
         if (entry.src === 'yt' || entry.src === 'sc') {

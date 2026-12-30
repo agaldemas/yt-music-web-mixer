@@ -318,7 +318,9 @@
     S().players[deck] = null;
     S().ready[deck] = false;
     S().pendingVideoId[deck] = '';
-    S().sourceKind[deck] = 'youtube';
+    // Le lecteur est détruit : la voie ne porte plus rien. Même écrivain que
+    // partout, pour que les cinq champs média restent cohérents entre eux.
+    window.DeckRuntime.setSource(deck, { kind: 'youtube', id: '' });
   }
 
   // Crée le lecteur d'une voie selon le mode résolu. `restore` (optionnel)
@@ -339,7 +341,8 @@
     const epoch = ++playerEpoch[deck];
     S().backendMode[deck] = backend;
     S().playerType[deck] = S().backendMode[deck];
-    S().videoIds[deck] = videoId || '';
+    // L'identité de la voie a été publiée par l'appelant (`switchTo`) : la
+    // fabrique du lecteur ne réécrit pas ce qu'elle ne possède pas.
 
     // Callbacks communs aux deux backends (interface unifiée).
     const callbacks = {
@@ -567,10 +570,14 @@
     DECKS.forEach(deck => {
       const track = targetTracks[deck];
       const unavailable = track?.source === 'soundcloud' && target === 'piped' && !S().audioAvailable;
-      S().sourceKind[deck] = track?.source || targetSource;
-      S().videoInfo[deck] = track?.info || null;
-      S().localFiles[deck] = track?.file || null;
-      S().localQueuePaths[deck] = track?.localPath || '';
+      // Source de la voie : un seul écrivain (voir `DeckRuntime.setSource`).
+      DeckRuntime.setSource(deck, {
+        kind: track?.source || targetSource,
+        id: unavailable ? '' : track?.videoId,
+        info: track?.info || null,
+        file: track?.file,
+        path: track?.localPath,
+      });
       if (target === 'soundcloud') deps.updateMuteButtonUI(deck);
       createDeckPlayer(deck, unavailable ? '' : track?.videoId, unavailable ? null : track);
       const placeholder = document.querySelector('.player-placeholder[data-deck="' + deck + '"]');
