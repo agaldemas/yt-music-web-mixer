@@ -47,25 +47,24 @@
     shuffleSeed: 0,
     keys: [],
     totalsBase: '',
+    // Fenêtre construite : rang de la première ligne (`windowFrom`, dans les
+    // positions filtrées) et nombre de lignes. Une playlist de 1 500 entrées
+    // n'est jamais entièrement bâtie ; la tranche suit le défilement.
+    windowFrom: 0,
+    windowCount: 0,
+    // Entrée déjà amenée à l'écran : « position:alignement ». Évite de replacer
+    // la liste à chaque tick du mix.
+    revealKey: '',
     // Clé de l'entrée chargée sur chaque voie : sert à surligner sa ligne.
     // Plus de `nowPlaying` ici : la clé de chaque voie vit dans `DeckRuntime`.
-    // Ligne déjà amenée à l'écran : « position:alignement ». Évite de replacer
-    // la liste à chaque tick du mix ; la clé garde l'alignement pour qu'une
-    // ouverture puisse rejouer la même ligne en tête de liste.
-    followKey: '',
     // Champ de recherche verrouillé : vrai tant que le mix tourne (son
     // périmètre est un instantané pris au démarrage).
     searchLocked: false,
-    // Fenêtre réellement construite dans le DOM [windowStart, rendered) sur les
-    // positions qui passent le filtre. Une playlist de 1 500 entrées ne doit
-    // jamais produire 21 000 nœuds d'un coup : le navigateur y perd la main.
-    windowStart: 0,
-    rendered: 0,
     // Minuteur de l'avis affiché dans la popup (dossier) : un seul à la fois.
     noticeTimer: null,
+    // Entrées qui passent le filtre (voir `viewModel`) : la liste, pas l'écran.
     matchCount: 0,
-    positions: [],
-    signature: null,
+    visiblePositions: [],
     listeners: [],
     // Compilations déployées : position de playlist → true. L'état survit à un
     // `render()` (le rafraîchissement de 3 s ne referme pas une liste ouverte).
@@ -87,11 +86,6 @@
 
   // Formats audio locaux qui ouvrent le popup d'identification. La liste vit
   // dans `js/audio-info.js` ; sans ce module, on retombe sur le MP3.
-  function isLocalAudio(name) {
-    if (window.AudioInfo && typeof window.AudioInfo.isAudioFile === 'function') return window.AudioInfo.isAudioFile(name);
-    return /\.mp3$/i.test(String(name || ''));
-  }
-
   function api() { return window.LocalAPI; }
 
   function available() {
@@ -297,12 +291,9 @@
     }
   }
 
-  function visiblePositions() {
-    if (!els.body) return [];
-    return Array.prototype.slice.call(els.body.querySelectorAll('.queue-row:not([hidden])'))
-      .map(function (row) { return Number(row.dataset.position); })
-      .filter(function (position) { return Number.isInteger(position) && position >= 0; });
-  }
+  // Entrées qui passent le filtre (rangs de `state.items`) : posées par le
+  // dernier `viewModel()`, jamais relues dans le DOM.
+  function visiblePositions() { return state.visiblePositions || []; }
 
   function syncIncludeVisible() {
     if (!els.includeVisible) return;
@@ -315,25 +306,17 @@
     els.includeVisible.checked = positions.length > 0 && included === positions.length;
   }
 
-  // Parcourt les lignes déjà rendues : pas de reconstruction, le focus du champ
-  // et l'état des boutons restent intacts pendant le rafraîchissement 3 s.
+  // Tableau de bord de la popup : compteur de correspondances, croix du champ,
+  // total et durée, case globale. Le filtre lui-même est appliqué par le
+  // view-model — seules les entrées trouvées sont rendues, donc il n'y a plus
+  // de lignes `hidden` à parcourir.
   function applyFilter() {
     if (!els.body) return 0;
     var terms = queryTerms();
-    var rows = els.body.querySelectorAll('.queue-row');
-    var seen = 0;
-    for (var i = 0; i < rows.length; i++) {
-      var key = state.keys[Number(rows[i].dataset.position)] || '';
-      var match = !terms.length || matchesKey(key, terms);
-      rows[i].hidden = !match;
-      if (match) seen++;
-    }
-    // Seules les lignes construites sont comptées ici (rendu par tranches) :
-    // le nombre annoncé est celui des entrées qui correspondent réellement.
-    var shown = terms.length ? Math.max(seen, state.matchCount || 0) : seen;
+    var shown = state.matchCount || 0;
     if (els.searchClear) els.searchClear.hidden = !state.query;
     // Nombre d'entrées trouvées, à droite du champ : « 12 / 1274 » pendant un
-    // filtre, total seul sans requête. L'en-tête garde le total + la durée.
+    // filtre, total seul sans requête.
     if (els.searchCount) {
       var total = state.count || state.items.length;
       els.searchCount.textContent = !state.items.length ? ''
@@ -407,7 +390,8 @@
     // tranches sur les seules correspondances (coût borné, la popup reste
     // ouverte sur les mêmes entrées).
     if (changed && state.open && els.body) {
-      render();
+      // Nouveau filtre = nouvelle liste : la fenêtre repart du haut.
+      render(true);
     } else {
       applyFilter();
     }
@@ -440,23 +424,6 @@
     syncShuffleButton();
   }
 
-  function signatureOf(items) {
-    var parts = [];
-    for (var i = 0; i < items.length; i++) {
-      var item = items[i];
-      // `path`, `uploader` et `thumbnailUrl` changent lors d'une identification
-      // (renommage, tags) : ils font partie de la signature, sinon la ligne
-      // garde l'ancien titre, l'ancien artiste et l'ancienne vignette.
-      parts.push(item.index + ':' + item.id + ':' + item.src + ':' + item.status + ':'
-        + (item.progress && item.progress.percent) + ':' + item.ready + ':'
-        + item.cueAt + ':' + item.cueEndAt + ':' + item.title + ':'
-        + (item.included === false ? 0 : 1) + ':' + (item.cueFit === true ? 1 : 0) + ':'
-        + (item.path || '') + ':' + (item.uploader || '') + ':' + (item.thumbnailUrl || '') + ':'
-        + (Number(item.duration) || 0) + ':' + chaptersSignature(item));
-    }
-    return parts.join('|');
-  }
-
   // Nombre d'écritures locales appliquées à l'écran. Une réponse de sondage
   // demandée AVANT une écriture décrit un état antérieur : l'appliquer
   // effacerait la coche ou les bornes que l'utilisateur vient de poser.
@@ -464,13 +431,6 @@
 
   function noteLocalWrite() {
     localWrites += 1;
-  }
-
-  // Une écriture locale déjà peinte à l'écran ne doit pas provoquer une
-  // reconstruction complète au sondage suivant : la signature suit ce qui est
-  // affiché, sinon chaque coche reconstruisait toute la liste.
-  function markRendered() {
-    state.signature = signatureOf(state.items);
   }
 
   function apply(data) {
@@ -487,13 +447,10 @@
     // source, pour que le déploiement soit là sans ouvrir la fiche. Le serveur
     // écrit la structure dans l'entrée, la relève suivante l'affiche.
     requestChapters();
-    // Rien n'a changé : la liste garde ses lignes (et donc les pochettes déjà
-    // chargées). Le rafraîchissement de 3 s ne reconstruit plus 1 274 lignes.
-    if (!state.open) return;
-    if (signatureOf(items) !== state.signature) render();
-    // La lecture avance sans changer la liste : la piste en cours dans une
-    // compilation suit la position réelle des voies.
-    else applyNowPlaying();
+    // Le rendu réconcilie par clé : il ne reconstruit que ce qui a changé, et
+    // c'est lui qui met aussi à jour la piste en cours (aucune comparaison de
+    // signature à maintenir).
+    if (state.open) render();
   }
 
   function persistMobileQueue() {
@@ -605,8 +562,12 @@
   // peut avoir les mêmes champs visibles mais d'autres octets — la ligne doit
   // être reconstruite pour relire la vignette.
   function invalidate() {
-    state.signature = null;
-    state.followKey = '';
+    // Fichier réécrit : sa vignette peut changer sans que sa clé bouge, et la
+    // réconciliation réutiliserait le nœud. On jette donc les lignes (les clés
+    // restent la seule identité du prochain rendu).
+    state.revealKey = '';
+    var stale = els.body && els.body.querySelector('.queue-list');
+    if (stale) stale.textContent = '';
     // Android : la playlist vit dans la WebView (aucune route /api/queue), il
     // n'y a rien à relire — le rendu est simplement forcé.
     if (state.ephemeral) {
@@ -639,7 +600,8 @@
         changed = true;
       });
       if (changed) {
-        state.signature = null;
+        state.windowCount = ROW_CHUNK;
+        state.revealKey = '';
         persistMobileQueue();
         notify();
         if (state.open) render();
@@ -741,51 +703,31 @@
   // `-1` = aucune piste de la playlist en cours. Renvoie `true` quand la fenêtre
   // a été reconstruite autour de la ligne : les lignes neuves sont alors à
   // repeindre par l'appelant.
-  function followPlayingRow(position, align) {
+  // Amène une entrée à l'écran : la fenêtre construite s'élargit jusqu'à elle,
+  // puis la ligne est alignée. `state.revealKey` évite de replacer la liste au
+  // moindre tick du mix — une seule fois par entrée et par alignement.
+  function revealPosition(position, align) {
     var pos = Number.isInteger(position) ? position : -1;
     var block = align === 'start' ? 'start' : 'nearest';
     var key = pos + ':' + block;
-    if (state.followKey === key) return false;
-    state.followKey = key;
+    if (state.revealKey === key) return false;
+    state.revealKey = key;
     if (pos < 0 || !state.open || !els.body) return false;
-    var row = els.body.querySelector('.queue-row[data-position="' + pos + '"]');
+    var at = state.visiblePositions.indexOf(pos);
+    if (at < 0) return false;                       // filtrée : rien à amener
+    var from = state.windowFrom || 0;
+    var count = state.windowCount || ROW_CHUNK;
     var rebuilt = false;
-    if (!row) {
-      // Ligne hors de la fenêtre construite : on ouvre la fenêtre autour d'elle
-      // au lieu de construire toutes les lignes qui la précèdent.
-      var at = state.visiblePositions.indexOf(pos);
-      if (at < 0) return false;
-      renderAt(Math.max(0, at - 5));
+    // Hors de la fenêtre : on l'ouvre autour de la ligne (pas depuis le haut —
+    // une playlist de 1 500 entrées ne se construit pas pour en montrer une).
+    if (at < from || at >= from + count) {
+      state.windowFrom = Math.max(0, Math.min(at - 5, Math.max(0, state.visiblePositions.length - count)));
+      render();
       rebuilt = true;
-      row = els.body.querySelector('.queue-row[data-position="' + pos + '"]');
     }
-    // Une ligne filtrée par la recherche n'est pas amenée à l'écran.
-    if (row && !row.hidden && typeof row.scrollIntoView === 'function') {
-      row.scrollIntoView({ block: block });
-    }
+    var row = els.body.querySelector('.queue-row[data-position="' + pos + '"]');
+    if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: block });
     return rebuilt;
-  }
-
-  // Passe légère sur les lignes déjà rendues : pas de re-rendu complet (une
-  // playlist de 1 278 entrées ne doit pas être reconstruite à chaque morceau).
-  // Réutilise la teinte `.is-mixing` (morceau courant de la liste) : aucune
-  // règle CSS nouvelle. Pendant le mix, c'est `renderMixUi()` qui commande.
-  // Peint la teinte `.is-mixing` sur les lignes déjà construites d'après la clé
-  // des pistes chargées sur les voies. Renvoie la position de la première ligne
-  // marquée, `-1` si aucune.
-  function paintDeckRows() {
-    var rows = els.body ? els.body.querySelectorAll('.queue-row') : [];
-    var shown = -1;
-    for (var i = 0; i < rows.length; i++) {
-      var row = rows[i];
-      var item = state.items[Number(row.dataset.position)];
-      if (!item) continue;
-      var key = entryKey(item);
-      var onDeck = !!(key && (deckKey('A') === key || deckKey('B') === key));
-      row.classList.toggle('is-mixing', onDeck);
-      if (onDeck && shown < 0) shown = Number(row.dataset.position);
-    }
-    return shown;
   }
 
   // Piste d'une compilation qui contient la position de lecture de la voie :
@@ -818,67 +760,21 @@
     return !!key && deckKey(deckId) === key;
   }
 
-  // Met en avant la ligne de piste réellement en cours dans les compilations
-  // déployées : sans ça seule la compilation parente était teintée.
-  function paintChapterRows() {
-    if (!els.body) return;
-    var rows = els.body.querySelectorAll('.queue-row');
-    for (var i = 0; i < rows.length; i += 1) {
-      var position = Number(rows[i].dataset.position);
-      var item = state.items[position];
-      if (!item) continue;
-      var children = els.body.querySelectorAll('.queue-chapter-row[data-position="' + position + '"]');
-      if (!children.length) continue;
-      // Une voie en lecture prime sur une voie en pause : pendant une bascule,
-      // les deux portent le même fichier.
-      var chapterIndex = -1;
-      var fallback = -1;
-      for (var d = 0; d < 2; d += 1) {
-        var deckId = d === 0 ? 'A' : 'B';
-        if (!deckHoldsItem(deckId, item)) continue;
-        var found = chapterAt(item, deckId);
-        if (found < 0) continue;
-        var live = window.state.players[deckId];
-        var isPlaying = Number(live.getPlayerState()) === 1;
-        if (isPlaying) { chapterIndex = found; break; }
-        if (fallback < 0) fallback = found;
-      }
-      if (chapterIndex < 0) chapterIndex = fallback;
-      for (var c = 0; c < children.length; c += 1) {
-        var on = Number(children[c].dataset.chapter) === chapterIndex;
-        children[c].classList.toggle('is-playing', on);
-        if (on) children[c].setAttribute('aria-current', 'true');
-        else children[c].removeAttribute('aria-current');
-      }
-    }
-  }
-
+  // La lecture change (chargement, bascule, tick du mix, ▶ d'une ligne). Le
+  // rendu s'en occupe : les lignes sont reconnues par clé, seules leurs classes
+  // et la piste courante changent. Aucune fonction de peinture parallèle.
   function applyNowPlaying() {
-    if (!els.body) return;
     syncNextButton();
-    var M = mix();
-    var st = M && typeof M.status === 'function' ? M.status() : null;
-    if (st && st.running) {
-      // Le mix commande la teinte des lignes ; la piste en cours dans une
-      // compilation reste peinte par la position des voies.
-      paintChapterRows();
-      return;
-    }
-    var shown = paintDeckRows();
-    if (shown < 0) {
-      // La piste en cours peut tomber hors des lignes déjà construites (rendu
-      // par tranches) : sa position se déduit de la liste, jamais du DOM.
-      var keys = [deckKey('A'), deckKey('B')];
-      for (var k = 0; k < keys.length && shown < 0; k += 1) {
-        if (!keys[k]) continue;
-        for (var j = 0; j < state.items.length; j += 1) {
-          if (entryKey(state.items[j]) === keys[k]) { shown = j; break; }
-        }
+    if (!els.body || !state.open) return;
+    var shown = -1;
+    ['A', 'B'].forEach(function (deck) {
+      if (shown >= 0 || !deckKey(deck)) return;
+      for (var i = 0; i < state.items.length; i += 1) {
+        if (entryKey(state.items[i]) === deckKey(deck)) { shown = i; return; }
       }
-    }
-    // Fenêtre reconstruite autour de la ligne : les lignes neuves sont repeintes.
-    if (followPlayingRow(shown)) paintDeckRows();
-    paintChapterRows();
+    });
+    if (revealPosition(shown)) return;              // fenêtre élargie : déjà rendue
+    render();                                        // sinon : mise à jour sur place
   }
 
   // ===== Vignettes des MP3 locaux (js/playlist-covers.js) =====
@@ -1004,15 +900,6 @@
   // Empreinte courte : une structure ajoutée, une piste décochée ou une borne
   // modifiée doit changer la signature, sinon le rafraîchissement de 3 s
   // laisserait la liste et ses lignes filles dans l'ancien état.
-  function chaptersSignature(item) {
-    var tracks = chaptersOf(item);
-    if (!tracks.length) return '0';
-    return tracks.length + '.' + tracks.map(function (track) {
-      return (chapterEnabled(track) ? 1 : 0) + '@' + Math.round(Number(track.start) || 0)
-        + '-' + Math.round(Number(track.end) || 0);
-    }).join(',');
-  }
-
   // « début · durée » — même formateur que le transport (M:SS, H:MM:SS).
   function chapterTime(chapter) {
     var start = Number(chapter && chapter.start) || 0;
@@ -1373,7 +1260,11 @@
     return openTrackInfo(state.items[Number(position)]);
   }
 
-  function buildRow(item, position) {
+  // Fabrique le nœud d'une entrée à partir du view-model (aucun accès à
+  // `state.items` par rang : la ligne ne connaît que sa propre description).
+  function buildRow(model) {
+    var item = model.item;
+    var position = model.position;
     var row = el('div', 'queue-row');
     row.dataset.index = String(item.index);
     row.dataset.position = String(position);
@@ -1504,159 +1395,297 @@
   // `renderMixUi` lisent `querySelectorAll('.queue-row')` et `dataset.position`,
   // une ligne fille portant `queue-row` casserait l'inclusion globale, le
   // shuffle et les compteurs.
-  function buildChapterRows(item, position) {
-    var tracks = chaptersOf(item);
-    if (!isExpanded(position) || tracks.length < 2) return [];
-    var nodes = [];
-    for (var i = 0; i < tracks.length; i += 1) {
-      var chapter = tracks[i];
-      var row = el('div', 'queue-chapter-row');
-      row.dataset.position = String(position);
-      row.dataset.chapter = String(i);
-      if (!chapterEnabled(chapter)) row.classList.add('is-excluded');
-      row.title = chapterRange(chapter);
-
-      var include = document.createElement('input');
-      include.type = 'checkbox';
-      include.className = 'queue-chapter-include';
-      include.checked = chapterEnabled(chapter);
-      include.dataset.position = String(position);
-      include.dataset.chapter = String(i);
-      if (window.I18n) {
-        window.I18n.bindAttribute(include, 'aria-label', 'tooltips.playlist.chapterInclude',
-          { track: chapterTitle(chapter) });
-      }
-      row.appendChild(include);
-
-      var play = el('button', 'queue-chapter-play', '▶');
-      play.type = 'button';
-      play.dataset.position = String(position);
-      play.dataset.chapter = String(i);
-      if (window.I18n) {
-        window.I18n.bindAttribute(play, 'title', 'tooltips.playlist.playChapter');
-        window.I18n.bindAttribute(play, 'aria-label', 'tooltips.playlist.playChapterAria',
-          { track: chapterTitle(chapter) });
-      }
-      row.appendChild(play);
-
-      row.appendChild(el('span', 'queue-chapter-title', chapterTitle(chapter)));
-      row.appendChild(el('span', 'queue-chapter-time', chapterTime(chapter)));
-      nodes.push(row);
+  // Fabrique la ligne d'une piste déployée. La sélection et la piste en cours
+  // viennent du view-model ; la mise à jour passe par `updateChapterRow`.
+  function buildChapterRow(model, index, chapter) {
+    var position = model.position;
+    var row = el('div', 'queue-chapter-row');
+    row.dataset.position = String(position);
+    row.dataset.chapter = String(index);
+    if (!chapterEnabled(chapter)) row.classList.add('is-excluded');
+    row.title = chapterRange(chapter);
+    if (model.chapter === index) {
+      row.classList.add('is-playing');
+      row.setAttribute('aria-current', 'true');
     }
-    return nodes;
+
+    var include = document.createElement('input');
+    include.type = 'checkbox';
+    include.className = 'queue-chapter-include';
+    include.checked = chapterEnabled(chapter);
+    include.dataset.position = String(position);
+    include.dataset.chapter = String(index);
+    if (window.I18n) {
+      window.I18n.bindAttribute(include, 'aria-label', 'tooltips.playlist.chapterInclude',
+        { track: chapterTitle(chapter) });
+    }
+    row.appendChild(include);
+
+    var play = el('button', 'queue-chapter-play', '▶');
+    play.type = 'button';
+    play.dataset.position = String(position);
+    play.dataset.chapter = String(index);
+    if (window.I18n) {
+      window.I18n.bindAttribute(play, 'title', 'tooltips.playlist.playChapter');
+      window.I18n.bindAttribute(play, 'aria-label', 'tooltips.playlist.playChapterAria',
+        { track: chapterTitle(chapter) });
+    }
+    row.appendChild(play);
+
+    row.appendChild(el('span', 'queue-chapter-title', chapterTitle(chapter)));
+    row.appendChild(el('span', 'queue-chapter-time', chapterTime(chapter)));
+    return row;
   }
 
-  // Une entrée = sa ligne + ses lignes filles quand la compilation est ouverte.
-  function buildEntryNodes(item, position) {
-    return [buildRow(item, position)].concat(buildChapterRows(item, position));
+  // Mise à jour d'une piste déjà affichée : ce qui peut changer sans que la
+  // ligne soit reconstruite (coche, piste en cours, rang après un retrait).
+  function updateChapterRow(node, model, index, chapter) {
+    if (node.dataset.position !== String(model.position)) node.dataset.position = String(model.position);
+    var include = node.querySelector('.queue-chapter-include');
+    if (include) {
+      if (include.checked !== chapterEnabled(chapter)) include.checked = chapterEnabled(chapter);
+      include.dataset.position = String(model.position);
+    }
+    var play = node.querySelector('.queue-chapter-play');
+    if (play) play.dataset.position = String(model.position);
+    node.classList.toggle('is-excluded', !chapterEnabled(chapter));
+    var on = model.chapter === index;
+    node.classList.toggle('is-playing', on);
+    if (on) node.setAttribute('aria-current', 'true');
+    else node.removeAttribute('aria-current');
   }
 
-  // Positions (indices d'entrée) qui passent le filtre courant, calculées sur
-  // `state.keys` — jamais sur le DOM : une liste de 1 500 entrées ne doit pas
-  // être entièrement construite pour savoir ce qui correspond.
-  function visiblePositions() {
+  // Mise à jour d'une entrée déjà affichée. Rend le nœud à jour : si sa forme
+  // ne correspond plus au modèle (chevron qui apparaît en recevant la structure
+  // d'une compilation), il est reconstruit à la même place.
+  function updateRow(node, model) {
+    var item = model.item;
+    var position = model.position;
+    var wantsExpand = chaptersOf(item).length > 1;
+    if (!!node.querySelector('.queue-expand') !== wantsExpand) {
+      var fresh = buildRow(model);
+      if (node.dataset.key) fresh.dataset.key = node.dataset.key;
+      if (node.parentNode) { node.parentNode.replaceChild(fresh, node); return fresh; }
+      return node;
+    }
+    node.dataset.index = String(item.index);
+    node.dataset.position = String(position);
+    node.classList.toggle('is-excluded', item.included === false);
+    node.classList.toggle('is-mixing', model.current === true);
+    node.classList.toggle('is-next', model.next === true);
+    var include = node.querySelector('.queue-include');
+    if (include) {
+      var included = item.included !== false;
+      if (include.checked !== included) include.checked = included;
+      include.dataset.position = String(position);
+    }
+    var index = node.querySelector('.queue-index');
+    if (index) index.textContent = String(position + 1);
+    var title = node.querySelector('.queue-title');
+    var label = item.title || fileNameOf(item) || 'Titre indisponible';
+    if (title && title.textContent !== label) title.textContent = label;
+    var artist = node.querySelector('.queue-artist');
+    var artistText = item.uploader || (item.src === 'local' ? fileNameOf(item) : '—');
+    if (artist && artist.textContent !== artistText) artist.textContent = artistText;
+    var duration = node.querySelector('.queue-duration');
+    var durationText = item.duration > 0 ? fmtTime(item.duration) : '—';
+    if (duration && duration.textContent !== durationText) duration.textContent = durationText;
+    var cue = node.querySelector('.queue-cue');
+    if (cue) {
+      var cueValue = cueText(item);
+      if (cue.textContent !== cueValue) { cue.textContent = cueValue; bindCueTitle(cue, item); }
+    }
+    var status = node.querySelector('.queue-status');
+    if (status) {
+      var state2 = statusLabel(item);
+      status.className = 'queue-status ' + state2.cls;
+      if (status.textContent !== state2.text) status.textContent = state2.text;
+    }
+    var expand = node.querySelector('.queue-expand');
+    if (expand) {
+      expand.dataset.position = String(position);
+      expand.setAttribute('aria-expanded', model.expanded ? 'true' : 'false');
+      expand.textContent = model.expanded ? '▾' : '▸';
+    }
+    var play = node.querySelector('.queue-play');
+    if (play) play.dataset.index = String(item.index);
+    var del = node.querySelector('.queue-del');
+    if (del) del.dataset.index = String(item.index);
+    var info = node.querySelector('.queue-info-btn');
+    if (info) info.dataset.position = String(position);
+    return node;
+  }
+
+  // ===== Rendu : une structure dérivée, réconciliée par clé =====
+  // `viewModel()` décrit ce que l'écran doit montrer ; `render()` la réconcilie
+  // avec les nœuds existants, repérés par `data-key`. Un seul algorithme : les
+  // nœuds reconnus sont mis à jour, les manquants construits, les autres
+  // retirés. Plus aucune fonction `paint*` : une mutation appelle `render()`.
+
+  // Clés des voies, lues une fois par rendu.
+  function playingKeys() { return { A: deckKey('A'), B: deckKey('B') }; }
+
+  // Piste d'une compilation réellement en cours : une voie qui joue prime sur
+  // une voie en pause (pendant une bascule, les deux portent le même fichier).
+  function liveChapter(item, keys) {
+    var key = entryKey(item);
+    if (!key) return -1;
+    var fallback = -1;
+    for (var i = 0; i < 2; i += 1) {
+      var deck = i === 0 ? 'A' : 'B';
+      if (keys[deck] !== key) continue;
+      var found = chapterAt(item, deck);
+      if (found < 0) continue;
+      if (isPlaying(deck)) return found;
+      if (fallback < 0) fallback = found;
+    }
+    return fallback;
+  }
+
+  // `limit` borne les lignes construites ; `state.visiblePositions` reçoit
+  // TOUTES les positions filtrées — le périmètre du mix, « >> », la case
+  // globale et l'export dépendent de la liste, pas de ce qui est affiché.
+  // Tête et suite du mix : deux rangs de la playlist que l'écran teinte. Hors
+  // mix, aucune marque — c'est la voie qui parle (`playing`).
+  function mixMarks() {
+    var M = mix();
+    var st = M && typeof M.status === 'function' ? M.status() : null;
+    if (!st || !st.running) return { head: -1, next: -1 };
+    return {
+      head: currentPosition(st),
+      next: Number.isInteger(st.nextPosition) ? st.nextPosition : -1,
+    };
+  }
+
+  function viewModel(from, count) {
     var terms = queryTerms();
+    var keys = playingKeys();
+    var marks = mixMarks();
+    var positions = [];
+    var rows = [];
+    var seen = {};
+    for (var i = 0; i < state.items.length; i += 1) {
+      if (terms.length && !matchesKey(state.keys[i] || '', terms)) continue;
+      var at = positions.length;
+      positions.push(i);
+      if (at < from || at >= from + count) continue;
+      var item = state.items[i];
+      var base = entryKey(item);
+      // Deux entrées de même clé (même fichier ajouté deux fois) : l'occurrence
+      // fait partie de l'identité de réconciliation, jamais le rang.
+      seen[base] = (seen[base] || 0) + 1;
+      var tracks = chaptersOf(item);
+      var expanded = tracks.length > 1 && isExpanded(i);
+      rows.push({
+        key: seen[base] > 1 ? base + '#' + seen[base] : base,
+        position: i,
+        item: item,
+        expanded: expanded,
+        // « En cours » : la tête du mix quand il tourne, sinon la voie qui
+        // porte l'entrée. Une seule marque, `.is-mixing`, comme avant.
+        current: !!(base && (base === keys.A || base === keys.B)) || i === marks.head,
+        next: i === marks.next,
+        chapter: expanded ? liveChapter(item, keys) : -1,
+        chapters: expanded ? tracks : [],
+      });
+    }
+    state.visiblePositions = positions;
+    state.matchCount = positions.length;
+    return rows;
+  }
+
+  // Nœuds attendus, à plat, dans l'ordre : la ligne d'une entrée puis ses
+  // pistes déployées. Une seule suite à réconcilier, donc un seul algorithme.
+  function flatNodes(rows) {
     var out = [];
-    for (var i = 0; i < state.items.length; i++) {
-      if (!terms.length || matchesKey(state.keys[i] || '', terms)) out.push(i);
+    rows.forEach(function (row) {
+      out.push({ key: row.key, entry: row, index: -1, chapter: null });
+      row.chapters.forEach(function (chapter, index) {
+        out.push({ key: row.key + '~' + index, entry: row, index: index, chapter: chapter });
+      });
+    });
+    // Repère de bas de liste : la suite s'ouvre au défilement (voir
+    // `extendOnScroll`). Il fait partie de la même suite de nœuds, sinon la
+    // réconciliation le retirerait à chaque rendu.
+    if ((state.windowFrom || 0) + (state.windowCount || ROW_CHUNK) < state.visiblePositions.length) {
+      out.push({ key: '#more', entry: null, index: -2, chapter: null });
     }
     return out;
   }
 
-  // Construit les lignes de `from` à `from + count` (indices dans `positions`)
-  // et met à jour la fenêtre [state.windowStart, state.rendered).
-  function appendRows(list, positions, from, count) {
-    var end = Math.min(positions.length, from + count);
-    for (var i = from; i < end; i++) {
-      var nodes = buildEntryNodes(state.items[positions[i]], positions[i]);
-      for (var n = 0; n < nodes.length; n++) list.appendChild(nodes[n]);
+  // Réconciliation : on avance dans les enfants existants, on construit ce qui
+  // manque, on retire ce qui reste. Un nœud reconnu est MIS À JOUR, jamais
+  // reconstruit — c'est ce qui remplace les `paint*` (focus et défilement
+  // conservés au passage).
+  function syncRows(list, nodes) {
+    var child = list.firstChild;
+    for (var i = 0; i < nodes.length; i += 1) {
+      var want = nodes[i];
+      var node = child && child.dataset.key === want.key ? child : null;
+      if (node) child = node.nextSibling;
+      if (!node) {
+        // Nœud manquant : construction selon sa nature (sentinelle, entrée,
+        // piste) puis insertion à la bonne place.
+        if (want.index === -2) {
+          node = el('div', 'queue-more');
+          node.setAttribute('aria-hidden', 'true');
+        } else if (want.index < 0) {
+          node = buildRow(want.entry);
+        } else {
+          node = buildChapterRow(want.entry, want.index, want.chapter);
+        }
+        node.dataset.key = want.key;
+        list.insertBefore(node, child || null);
+      }
+      if (want.index === -2) continue;                 // repère : rien à mettre à jour
+      if (want.index < 0) updateRow(node, want.entry);
+      else updateChapterRow(node, want.entry, want.index, want.chapter);
     }
-    state.rendered = end;
-    syncMoreSentinel(list, positions, end);
-    return end;
+    while (child) { var next = child.nextSibling; list.removeChild(child); child = next; }
   }
 
-  // Sentinelle de bas de liste : un simple repère, l'extension est déclenchée
-  // par le défilement (voir extendOnScroll).
-  function syncMoreSentinel(list, positions, end) {
-    var old = els.body.querySelector('.queue-more');
-    if (old && old.parentNode) old.parentNode.removeChild(old);
-    if (end >= positions.length) return;
-    var sentinel = el('div', 'queue-more');
-    sentinel.setAttribute('aria-hidden', 'true');
-    list.appendChild(sentinel);
-  }
-
-  // Reconstruit la liste à partir de `start` (index dans `positions`) : sert
-  // quand la piste en cours est loin du haut — on ne construit pas 1 500 lignes
-  // pour en afficher une, on ouvre la fenêtre autour d'elle.
-  function renderAt(start) {
+  // Le seul point d'entrée de rendu. Coût : O(lignes construites), pas
+  // O(playlist) — une liste de 1 500 entrées reste bornée par `windowCount`.
+  function render(reset) {
     if (!els.body) return;
-    var list = els.body.querySelector('.queue-list');
-    if (!list) return;
-    list.textContent = '';
-    state.windowStart = Math.max(0, Math.min(start, Math.max(0, state.visiblePositions.length - 1)));
-    state.rendered = state.windowStart;
-    appendRows(list, state.visiblePositions, state.windowStart, ROW_CHUNK);
-  }
-
-  // Prépare une tranche précédente avant la première ligne construite, en
-  // conservant la position de lecture (sinon le contenu sauterait sous le doigt).
-  function prependRows() {
-    var body = els.body;
-    var list = body && body.querySelector('.queue-list');
-    if (!list || state.windowStart <= 0) return false;
-    var from = Math.max(0, state.windowStart - ROW_CHUNK);
-    var first = list.firstChild;
-    var before = body.scrollHeight;
-    for (var i = from; i < state.windowStart; i += 1) {
-      var nodes = buildEntryNodes(state.items[state.visiblePositions[i]], state.visiblePositions[i]);
-      for (var n = 0; n < nodes.length; n += 1) list.insertBefore(nodes[n], first);
-    }
-    state.windowStart = from;
-    body.scrollTop += body.scrollHeight - before;
-    return true;
-  }
-
-  // Défilement : une tranche de plus en bas, une tranche de moins en haut.
-  function extendOnScroll() {
-    var body = els.body;
-    if (!state.open || !body || !state.visiblePositions.length) return;
-    if (body.scrollTop < 400) prependRows();
-    if (body.scrollHeight - body.scrollTop - body.clientHeight > 400) return;
-    if (state.rendered >= state.visiblePositions.length) return;
-    var list = body.querySelector('.queue-list');
-    if (!list) return;
-    appendRows(list, state.visiblePositions, state.rendered, ROW_CHUNK);
-  }
-
-  function render() {
-    if (!els.body) return;
-    els.body.textContent = '';
-
-    state.signature = signatureOf(state.items);
+    if (reset) { state.windowFrom = 0; state.windowCount = ROW_CHUNK; }
     state.keys = state.items.map(searchKey);
-    // Liste neuve : la piste en cours doit être ramenée à l'écran une fois.
-    state.followKey = '';
-
     var totals = state.totals;
     state.totalsBase = (totals && state.items.length)
       ? (state.count + (state.count > 1 ? ' morceaux · ' : ' morceau · ') + fmtTime(totals.durationSec || 0))
       : '';
-
-    // Aucune entrée : rien à afficher, pas de texte d'erreur ni d'état vide.
-    if (!state.items.length) { state.visiblePositions = []; state.matchCount = 0; state.rendered = 0; applyFilter(); renderMixUi(); return; }
-
-    state.visiblePositions = visiblePositions();
-    state.matchCount = state.visiblePositions.length;
-    state.rendered = 0;
-    state.windowStart = 0;
-    var list = el('div', 'queue-list');
-    els.body.appendChild(list);
-    appendRows(list, state.visiblePositions, 0, ROW_CHUNK);
+    var rows = viewModel(state.windowFrom || 0, state.windowCount || ROW_CHUNK);
+    var list = els.body.querySelector('.queue-list');
+    if (!list) {
+      els.body.textContent = '';
+      list = el('div', 'queue-list');
+      els.body.appendChild(list);
+    }
+    syncRows(list, flatNodes(rows));
     applyFilter();
     renderMixUi();
-    paintChapterRows();
+  }
+
+  // Défilement : une tranche de plus en bas, une tranche de moins en haut (en
+  // conservant la position de lecture, sinon le contenu saute sous le doigt).
+  function extendOnScroll() {
+    var body = els.body;
+    if (!state.open || !body) return;
+    var from = state.windowFrom || 0;
+    var count = state.windowCount || ROW_CHUNK;
+    if (from > 0 && body.scrollTop < 400) {
+      var shift = Math.min(from, ROW_CHUNK);
+      var before = body.scrollHeight;
+      state.windowFrom = from - shift;
+      state.windowCount = count + shift;
+      render();
+      body.scrollTop += body.scrollHeight - before;
+      return;
+    }
+    if (body.scrollHeight - body.scrollTop - body.clientHeight > 400) return;
+    if (from + count >= state.visiblePositions.length) return;
+    state.windowCount = count + ROW_CHUNK;
+    render();
   }
 
   // ===== Morceau suivant (bouton « >> ») =====
@@ -1753,25 +1782,6 @@
     return Number.isInteger(st.position) ? st.position : st.orderIndex;
   }
 
-  // Peint les lignes déjà construites : tête et suite du mix quand il tourne,
-  // aucune teinte de mix sinon (`applyNowPlaying` peint alors les voies).
-  // Renvoie la position de la tête du mix dans la playlist complète, `-1` quand
-  // le mix est arrêté.
-  function paintMixRows(st) {
-    var running = !!(st && st.running);
-    var current = running ? currentPosition(st) : -1;
-    var next = running && Number.isInteger(st.nextPosition) ? st.nextPosition : -1;
-    var rows = els.body ? els.body.querySelectorAll('.queue-row') : [];
-    for (var i = 0; i < rows.length; i++) {
-      var pos = Number(rows[i].dataset.position);
-      // `position` / `nextPosition` = rang dans la playlist complète ;
-      // `orderIndex` = rang parmi les seules entrées cochées.
-      rows[i].classList.toggle('is-mixing', pos === current);
-      rows[i].classList.toggle('is-next', pos === next);
-    }
-    return current;
-  }
-
   // État du mix : un seul bouton marche/arrêt (aria-pressed), deux classes sur
   // les lignes concernées, une ligne de texte. Aucun bouton par ligne.
   function renderMixUi() {
@@ -1818,14 +1828,10 @@
         els.mixStatus.textContent = line;
       }
     }
-    var current = paintMixRows(st);
-    // La tête du mix peut tomber hors de la fenêtre construite (playlist de
-    // 1 500 entrées) : sa ligne est ramenée à l'écran, et la fenêtre ouverte
-    // autour d'elle. La boucle de `paintMixRows` ne voit que les lignes déjà
-    // présentes dans le DOM, d'où la seconde passe.
-    if (current >= 0 && followPlayingRow(current)) paintMixRows(st);
-    // Mix arrêté : c'est le morceau chargé sur une voie qui est surligné.
-    applyNowPlaying();
+    // Les lignes (tête du mix, suite, voie en cours) sont décrites par le
+    // view-model : aucune peinture de ligne ici, donc aucun rendu récursif.
+    // La tête du mix peut tomber hors de la fenêtre construite : on l'amène.
+    if (st && st.running) revealPosition(currentPosition(st));
     // La tête du mix avance sans toujours changer la piste d'une voie : le
     // bandeau Playlist des decks doit suivre la même position.
     notify();
@@ -1912,15 +1918,6 @@
 
   // La case est déjà à sa nouvelle valeur dans le DOM : on ne repeint que la
   // teinte de la ligne, sans reconstruire la liste (1 274 entrées intouchées).
-  function paintIncluded(position, value) {
-    if (!els.body) return;
-    var row = els.body.querySelector('.queue-row[data-position="' + position + '"]');
-    if (!row) return;
-    row.classList.toggle('is-excluded', !value);
-    var box = row.querySelector('.queue-include');
-    if (box && box.checked !== value) box.checked = value;
-  }
-
   // Cocher/décocher : état local immédiat, puis enregistrement serveur. Un
   // échec remet la case et la ligne dans leur état précédent — jamais de
   // playlist silencieusement différente de ce qui est affiché.
@@ -1941,31 +1938,13 @@
     return state.expanded[expandedKey(position)] !== false;
   }
 
+  // Déplier/replier ne touche pas au DOM : on change l'état, le rendu en
+  // déduit les lignes de pistes (elles entrent et sortent par leur clé).
   function toggleExpanded(position) {
     if (!els.body) return;
-    var row = els.body.querySelector('.queue-row[data-position="' + position + '"]');
-    if (!row) return;
-    var button = row.querySelector('.queue-expand');
-    var siblings = els.body.querySelectorAll('.queue-chapter-row[data-position="' + position + '"]');
-    var i;
-    if (isExpanded(position)) {
-      state.expanded[expandedKey(position)] = false;
-      for (i = 0; i < siblings.length; i += 1) {
-        if (siblings[i].parentNode) siblings[i].parentNode.removeChild(siblings[i]);
-      }
-    } else {
-      state.expanded[expandedKey(position)] = true;
-      var nodes = buildChapterRows(state.items[position], position);
-      var anchor = row;
-      for (i = 0; i < nodes.length; i += 1) {
-        anchor.parentNode.insertBefore(nodes[i], anchor.nextSibling);
-        anchor = nodes[i];
-      }
-    }
-    if (button) {
-      button.textContent = isExpanded(position) ? '▾' : '▸';
-      button.setAttribute('aria-expanded', isExpanded(position) ? 'true' : 'false');
-    }
+    var key = expandedKey(position);
+    state.expanded[key] = !isExpanded(position);
+    render();
   }
 
   // Plage prête à jouer : mêmes bornes que celles qu'écrit le mix (`cueAt`/
@@ -2038,13 +2017,6 @@
     return playChapterItem(item, chaptersOf(item)[chapterIndex], position, chapterIndex);
   }
 
-  function paintChapterIncluded(position, chapterIndex, value) {
-    if (!els.body) return;
-    var row = els.body.querySelector('.queue-chapter-row[data-position="' + position
-      + '"][data-chapter="' + chapterIndex + '"]');
-    if (row) row.classList.toggle('is-excluded', !value);
-  }
-
   // Une piste décochée n'est pas retirée : elle reste dans la structure et
   // seule sa sélection change (export, enchaînement depuis la liste).
   function setChapterEnabled(position, chapterIndex, value, retried) {
@@ -2055,7 +2027,7 @@
     var previous = chapterEnabled(chapter);
     chapter.enabled = !!value;
     noteLocalWrite();
-    paintChapterIncluded(position, chapterIndex, chapter.enabled);
+    render();
     if (state.ephemeral || !available()) {
       if (state.ephemeral) persistMobileQueue();
       return Promise.resolve(true);
@@ -2067,7 +2039,7 @@
       body: JSON.stringify(ver ? { chapters: tracks, ifVer: ver } : { chapters: tracks }),
     })
       .then(function (result) {
-        if (result.ok) { markRendered(); return true; }
+        if (result.ok) return true;
         if (isConflict(result) && !retried && adoptFreshEntries(result.data)) {
           showNotice('playlist.changedElsewhere');
           return setChapterEnabled(position, chapterIndex, value, true);
@@ -2075,7 +2047,7 @@
         // La case revient à son état réel : l'écran ne garde jamais une
         // sélection que le serveur n'a pas enregistrée.
         chapter.enabled = previous;
-        paintChapterIncluded(position, chapterIndex, previous);
+        render();
         showNotice(failureKey(result), null, function () { setChapterEnabled(position, chapterIndex, value); });
         return false;
       });
@@ -2186,7 +2158,7 @@
     var next = !!value;
     item.included = next;
     noteLocalWrite();
-    paintIncluded(position, next);
+    render();
     renderMixUi();
     syncIncludeVisible();
     if (state.ephemeral || !available()) {
@@ -2200,13 +2172,13 @@
       body: JSON.stringify(ver ? { included: next, ifVer: ver } : { included: next }),
     })
       .then(function (result) {
-        if (result.ok) { markRendered(); return true; }
+        if (result.ok) return true;
         if (isConflict(result) && !retried && adoptFreshEntries(result.data)) {
           showNotice('playlist.changedElsewhere');
           return setIncludedAt(position, next, true);
         }
         item.included = previous;
-        paintIncluded(position, previous);
+        render();
         renderMixUi();
         syncIncludeVisible();
         showNotice(failureKey(result), null, function () { setIncludedAt(position, next); });
@@ -2217,17 +2189,6 @@
   // Bornes réécrites par le mix automatique (silence de tête sauté, fin réelle
   // détectée). Même logique que l'inclusion : état local immédiat, écriture
   // ciblée de la ligne, retour arrière si le serveur refuse.
-  function paintCue(position) {
-    if (!els.body) return;
-    var row = els.body.querySelector('.queue-row[data-position="' + position + '"]');
-    var item = state.items[position];
-    if (!row || !item) return;
-    var cue = row.querySelector('.queue-cue');
-    if (!cue) return;
-    cue.textContent = cueText(item);
-    bindCueTitle(cue, item);
-  }
-
   function setCues(position, cues, retried) {
     var item = state.items[position];
     if (!item || !cues) return Promise.resolve(false);
@@ -2245,7 +2206,7 @@
     item.cueEndAt = next.cueEndAt;
     item.cueFit = next.cueFit;
     noteLocalWrite();
-    paintCue(position);
+    render();
     if (state.ephemeral || !available()) {
       if (state.ephemeral) persistMobileQueue();
       return Promise.resolve(true);
@@ -2257,7 +2218,7 @@
       body: JSON.stringify(ver ? Object.assign({ ifVer: ver }, next) : next),
     })
       .then(function (result) {
-        if (result.ok) { markRendered(); return true; }
+        if (result.ok) return true;
         if (isConflict(result) && !retried && adoptFreshEntries(result.data)) {
           showNotice('playlist.changedElsewhere');
           return setCues(position, cues, true);
@@ -2265,7 +2226,7 @@
         item.cueAt = previous.cueAt;
         item.cueEndAt = previous.cueEndAt;
         item.cueFit = previous.cueFit;
-        paintCue(position);
+        render();
         showNotice(failureKey(result), null, function () { setCues(position, cues); });
         return false;
       });
@@ -2287,9 +2248,8 @@
     noteLocalWrite();
     changes.forEach(function (change) {
       state.items[change.position].included = next;
-      paintIncluded(change.position, next);
     });
-    renderMixUi();
+    render();
     if (state.ephemeral || !available()) {
       if (state.ephemeral) persistMobileQueue();
       syncIncludeVisible();
@@ -2301,7 +2261,7 @@
       body: JSON.stringify({ indices: indices, included: next, ifVers: ifVers }),
     })
       .then(function (result) {
-        if (result.ok) { markRendered(); return refresh().then(function () { return true; }); }
+        if (result.ok) return refresh().then(function () { return true; });
         // Une seule ligne du lot avait changé ailleurs : tout le lot est refusé.
         // On adopte les versions fraîches, on le dit, et on rejoue une fois sur
         // la liste relue (le périmètre des lignes affichées peut avoir bougé).
@@ -2311,9 +2271,8 @@
         }
         changes.forEach(function (change) {
           state.items[change.position].included = change.included;
-          paintIncluded(change.position, change.included);
         });
-        renderMixUi();
+        render();
         showNotice(failureKey(result), null, function () { setIncludedVisible(); });
         return false;
       })
@@ -2935,11 +2894,11 @@
     state.expanded = {};
     // Le filtre de la dernière visite est réappliqué tel quel.
     setQuery(state.query, { persist: false });
-    render();
+    render(true);
     // À l'ouverture, le morceau en cours (tête du mix ou piste chargée sur une
-    // voie) vient en tête de liste ; `render()` ne l'a que rendu visible. Si la
-    // fenêtre a dû être reconstruite autour de sa ligne, on repeint l'état.
-    if (followPlayingRow(playingPosition(), 'start')) renderMixUi();
+    // voie) vient en tête de liste. `revealPosition` élargit la fenêtre et
+    // rend la ligne lui-même le cas échéant.
+    revealPosition(playingPosition(), 'start');
     // Geste utilisateur : moment autorisé pour retrouver le dossier et donc les
     // pochettes locales, perdues au rechargement de la page.
     ensureFolderAccess(true);

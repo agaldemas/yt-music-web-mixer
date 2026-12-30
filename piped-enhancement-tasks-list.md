@@ -3741,6 +3741,24 @@ est deviné par chaque module, la coordination lecture/mix est un protocole impl
 
 ---
 
+### 46.10 Phase 8 — rendu par view-model
+
+- [x] `viewModel(from, count)` : structure dérivée pure (clé, rang, entrée, dépliage, tête du mix,
+      suite, piste courante), construite depuis `state.items` et `DeckRuntime`.
+- [x] `render(reset)` : seul point d'entrée, réconciliation par `data-key` (`updateRow` /
+      `updateChapterRow`, construction des nœuds manquants, retrait des autres).
+- [x] `paintIncluded` / `paintCue` / `paintChapterIncluded` / `paintDeckRows` / `paintChapterRows` /
+      `paintMixRows` / `markRendered` supprimés ; `toggleExpanded` ne touche plus au DOM.
+- [x] Caches par position supprimés (`signature`, `rendered`, `windowStart`, `followKey`, `renderAt`,
+      `appendRows`, `prependRows`, `syncMoreSentinel`) + deux fonctions mortes + un doublon de
+      `visiblePositions` (la version DOM était masquée et n'a jamais servi).
+- [x] Fenêtre exprimée une fois (`windowFrom` + `windowCount`), sentinelle réconciliée comme un nœud.
+- ⚠️ Cible « < ~2 000 lignes » NON atteinte : 3 187 → 3 146. L'architecture est unifiée, le volume ne
+      baisse pas — cela demande la même opération sur le panneau d'information et un découpage en
+      modules.
+
+---
+
 ## Notes
 
 - **Nettoyage CSS (2026-08-24)** : `css/styles.css` allégé de ~2 100 caractères — suppression des blocs **entièrement dupliqués** (`.piped-fallback-alert` + `.pfa-*`, `.search-result-uploader`, `.dj-bpm`/`.dj-bpm-value`, `.mixer-sync-status` + `.mixer-btn.is-error/.is-pulsing` + `@keyframes btn-pulse`) et des **classes mortes** (`.deck-results-clear-legacy`, `.search-result-popup.np-tooltip`). Aucune classe utilisée n'a été perdue (vérification par scan croisé CSS ↔ JS/HTML, accolades équilibrées 300/300). Backup : `/tmp/styles.css.bak`.

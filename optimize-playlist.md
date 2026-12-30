@@ -616,19 +616,53 @@ la file y vit dans la WebView, donc aucun jeton n'y circule — et rien n'y est 
 
 ---
 
-## Phase 8 — Rendu par view-model (optionnel, session dédiée) [ ]
+## Phase 8 — Rendu par view-model [x]
 
-**Objectif.** Une seule fonction de rendu qui diff une structure dérivée, à la place des 21
-`paint*/apply*/render*`. Non incluse dans ce chantier : elle exige les phases 1 à 3 terminées et un
-filet navigateur complet.
+**Objectif.** Une seule fonction de rendu qui diff une structure dérivée, à la place des
+`paint*`/`apply*`/`render*` qui recrachaient chacun le DOM à leur façon.
 
-- [ ] `viewModel = items.map(entry => ({ key, row, chapters, flags }))`, `render(viewModel, prev)`.
-- [ ] Supprimer `state.expanded`, `state.signature`, `state.followKey`, `state.windowStart` (remplacés
-      par la clé et un tri stable), `state.rendered`, `state.positions`.
-- [ ] Le suivi de la piste en cours devient une propriété du view-model, plus une fonction de peinture
-      qui parcourt le DOM.
+- [x] `viewModel(from, count)` : structure dérivée pure — `{ key, position, item, expanded, current,
+      next, chapter, chapters }` — construite depuis `state.items` et `DeckRuntime`, jamais depuis le
+      DOM. Elle pose aussi `state.visiblePositions` (la liste, pas l'écran).
+- [x] `render(reset)` : **seul** point d'entrée. `syncRows(list, flatNodes(rows))` réconcilie les nœuds
+      par `data-key` : reconnu → mis à jour (`updateRow` / `updateChapterRow`), manquant → construit,
+      en trop → retiré. Une ligne dont la clé change (renommage) est reconstruite d'office.
+- [x] `paintIncluded`, `paintCue`, `paintChapterIncluded`, `paintDeckRows`, `paintChapterRows`,
+      `paintMixRows` et `markRendered` **supprimés** (`grep -c` = 0) : une mutation met à jour son état
+      puis appelle `render()`. `toggleExpanded` ne fait plus de chirurgie DOM : un drapeau, un rendu.
+- [x] Caches par position **supprimés** : `state.signature` (+ `signatureOf`), `state.rendered`,
+      `state.windowStart`, `state.followKey`, `renderAt`, `appendRows`, `prependRows`,
+      `syncMoreSentinel`, `buildEntryNodes`, plus deux fonctions mortes (`chaptersSignature`,
+      `isLocalAudio`) et un `visiblePositions` en double (la version DOM était masquée par la version
+      modèle : personne ne l'a jamais appelée).
+- [x] Fenêtre conservée mais exprimée une fois : `windowFrom` + `windowCount` (drapeaux qui REMPLACENT
+      les quatre précédents — règle 1), sentinelle `.queue-more` réconciliée comme les autres nœuds.
+      `revealPosition` ouvre la fenêtre **autour** de la ligne visée, `extendOnScroll` l'élargit.
 
-**Sortie** : `queue-panel.js` sous ~2 000 lignes, un seul point d'entrée de rendu.
+**Sortie réellement atteinte** :
+
+```
+js/queue-panel.js      3187 → 3146 lignes        (−41, solde ≤ 0 ✓, mais cible < 2 000 NON atteinte)
+drapeaux d'état          27 → 26
+fonctions paint*         6 → 0  (restent les 3 du panneau d'information, autre surface)
+npm test                     = 75/75             scénario = 6/6
+check:syntax                 = 168/168           i18n     = OK
+jest mobile                  = 18/18             (bundle Android resynchronisé)
+```
+
+**Ce que la phase a réellement apporté.** Le rendu n'est plus recraché : deux appels à `render()`
+consécutifs ne reconstruisent aucun nœud, donc plus de « signature » à maintenir pour éviter les
+reconstructions, plus de peinture ad hoc à garder en phase avec la construction, et un seul endroit où
+lire ce que l'écran doit montrer. Le filet (333 assertions jsdom + les tranches de 1 500 entrées +
+6 invariants navigateur) est passé au vert sans être modifié, sauf `test_queue_chunk.js` qui a servi de
+spécification de la fenêtre.
+
+**Ce que la phase n'a PAS fait, dit franchement.** La cible « sous ~2 000 lignes » n'est pas atteinte :
+il reste 3 146 lignes. Le gain d'architecture est réel, le gain de volume ne l'est pas — les gros blocs
+restants (fiche d'information ~250 lignes, `buildRow` ~120, dossier/import/export ~250, une centaine de
+petits utilitaires) ne disparaissent pas en réconciliant les lignes. Les atteindre demande la même
+opération sur le panneau d'information (trois `paintInfo*`) et un découpage en modules, pas une
+continuation mécanique de cette phase.
 
 ---
 
@@ -684,7 +718,7 @@ Mesures à reporter en fin de phase 6, pour vérifier que le chantier simplifie 
 
 | Mesure | Départ | Fin phase 6 | Cible |
 |---|---:|---:|---:|
-| `queue-panel.js` | 3 019 | 3 095 | < 2 400 |
+| `queue-panel.js` | 3 019 | 3 146 (fin phase 8) | < 2 400 |
 | Drapeaux d'état `queue-panel` | 34 | 27 | < 22 |
 | Garde-fous `playlist-mix` (`if` + sortie immédiate) | 66 | 60 | — (méthode du plan non reproduite : 29 était compté autrement) |
 | Fonctions d'identité d'une piste | 9 | **1** ✓ | 1 |
