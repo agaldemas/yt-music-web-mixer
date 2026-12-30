@@ -2429,6 +2429,31 @@
     }
   }
 
+  // La structure voyage avec la setlist (`exportRow`) : un import doit la relire,
+  // sinon la file relue sur l'appareil (Android, sans serveur) perd les pistes de
+  // ses compilations et les redemande au réseau — ou ne les redemande jamais.
+  // Mêmes règles que le serveur : une piste sans bornes valides est ignorée.
+  function normalizeImportChapters(rows) {
+    if (!Array.isArray(rows)) return [];
+    var tracks = [];
+    for (var i = 0; i < rows.length; i += 1) {
+      var track = rows[i];
+      if (!track || typeof track !== 'object') continue;
+      var start = Number(track.start);
+      var end = Number(track.end);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) continue;
+      tracks.push({
+        index: Number(track.index) || tracks.length + 1,
+        start: start,
+        end: end,
+        title: chapterTitle(track),
+        artist: String(track.artist || ''),
+        enabled: track.enabled !== false,
+      });
+    }
+    return tracks;
+  }
+
   function normalizeImportRow(row) {
     if (!row || typeof row !== 'object') return null;
     var id = typeof row.id === 'string' ? row.id.trim() : '';
@@ -2461,6 +2486,7 @@
       cueFit: row.cueFit === true,
       // Une playlist v1/v2 sans ce champ reste entièrement incluse.
       included: row.included !== false,
+      chapters: normalizeImportChapters(row.chapters),
     };
   }
 
