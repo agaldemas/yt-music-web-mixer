@@ -130,11 +130,24 @@ function makeDom() {
       chapters: [],
     },
   ];
-  const calls = { patches: [], libraryChapters: 0, emptyHits: 0 };
+  const calls = { patches: [], resolve: [], libraryChapters: 0, emptyHits: 0 };
 
   win.fetch = function (url, options) {
     const method = (options && options.method) || 'GET';
     const href = String(url);
+    // Résolution serveur : c'est lui qui écrit la structure sur l'entrée.
+    if (method === 'POST' && /\/chapters\/resolve$/.test(href)) {
+      const index = Number(href.split('/api/queue/')[1].split('/')[0]);
+      const entry = entries[index];
+      calls.resolve.push(index);
+      if (!entry) return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({ ok: false, code: 'no-such-index' }) });
+      // Le MP3 local porte l'URL d'origine : le serveur va la chercher.
+      entry.chapters = TRACKS.map((track) => Object.assign({}, track));
+      return Promise.resolve({
+        ok: true, status: 200,
+        json: () => Promise.resolve({ ok: true, unchanged: false, source: 'yt-chapters', entry }),
+      });
+    }
     if (method === 'PATCH' && /\/chapters$/.test(href)) {
       const body = JSON.parse(String(options.body || '{}'));
       calls.patches.push({ url: href, chapters: body.chapters });
@@ -243,7 +256,10 @@ function makeDom() {
   win.document.querySelector('.queue-row[data-position="1"] .queue-title').click();
   await waitFor(() => win.document.querySelectorAll('#queue-info-chapters-list li').length === 3,
     'la structure de la vidéo d\'origine remonte pour le fichier local');
-  ok(calls.patches.some((call) => call.chapters.length === 3), 'structure attachée à l\'entrée locale');
+  ok(entries[1].chapters.length === 3 && calls.resolve.indexOf(1) !== -1,
+    'structure demandée au serveur et attachée à l\'entrée locale');
+  ok(calls.patches.filter((call) => /\/chapters$/.test(call.url)).length === 0,
+    'aucune écriture cliente de `chapters` pour la fiche');
 
   ok(win.document.getElementById('queue-info-description').hidden === true,
     'description masquée aussi pour le fichier local');

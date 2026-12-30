@@ -69,6 +69,14 @@ function setup(order) {
   };
 
   win.QueuePanel = {
+    // Contrat d'identité de la popup : le mix n'en entretient plus de copie,
+    // ce faux hôte doit donc le fournir, comme la vraie page.
+    entryKey(item) {
+      if (!item) return '';
+      if (item.src === 'local') return item.path ? 'local:' + item.path : '';
+      if (!item.id) return '';
+      return (item.src === 'sc' ? 'sc:' : 'yt:') + item.id;
+    },
     items: () => order.map((e) => Object.assign({}, e)),
     // Filtre de recherche de la popup : périmètre du mix ('' = tout).
     matchesQuery: (item) => (typeof setup.filter === 'function' ? !!setup.filter(item) : true),
@@ -187,7 +195,7 @@ function ytEntry(id, extra) {
 
     const st = await t.Mix.start();
     ok(st && st.running === true, 'start() lance le mix');
-    ok(st.total === 3 && st.index === 0 && st.deck === 'A', 'première piste sur A');
+    ok(st.total === 3 && st.orderIndex === 0 && st.deck === 'A', 'première piste sur A');
     ok(t.players.A.status === 1, 'A joue');
     ok(t.calls.crossfade[0] === 0, 'crossfader ramené à 0 (A audible)');
     ok(t.calls.ramp.length === 0, 'aucun fondu au démarrage');
@@ -205,7 +213,7 @@ function ytEntry(id, extra) {
     ok(t.calls.crossfade.indexOf(100) !== -1, 'slider crossfade à 100 (B)');
     ok(t.players.A.status === 2, 'A mise en pause après le fondu');
     const after = t.Mix.status();
-    ok(after.index === 1 && after.deck === 'B', 'le mix bascule sur B');
+    ok(after.orderIndex === 1 && after.deck === 'B', 'le mix bascule sur B');
     ok(t.calls.cue.some((c) => c.deck === 'A' && c.id === 'CCCCCCCCCCC'), 'piste d’après préchargée sur A');
 
     // --- Un seul fondu par transition -----------------------------------
@@ -222,7 +230,7 @@ function ytEntry(id, extra) {
     t.Mix.tick();
     await sleep(40);
     const looped = t.Mix.status();
-    ok(t.Mix.isRunning() === true && looped.index === 0 && looped.deck === 'B',
+    ok(t.Mix.isRunning() === true && looped.orderIndex === 0 && looped.deck === 'B',
       'dernière piste : le mix repart au début de la playlist (index 0, voie B)');
     ok(t.calls.ramp.length === rampsLoop + 1, 'la boucle passe par un fondu, pas par un arrêt');
     ok(t.calls.cue.some((c) => c.deck === 'B' && c.id === 'AAAAAAAAAAA'),
@@ -244,7 +252,7 @@ function ytEntry(id, extra) {
     t.Mix.tick();
     await sleep(40);
     ok(t.calls.ramp.length === 1 && t.calls.ramp[0].to === 1, 'une entrée : fondu vers l’autre voie');
-    ok(t.Mix.isRunning() === true && t.Mix.status().deck === 'B' && t.Mix.status().index === 0,
+    ok(t.Mix.isRunning() === true && t.Mix.status().deck === 'B' && t.Mix.status().orderIndex === 0,
       'une entrée : la piste repart sur la voie libre, le mix continue');
     ok(t.calls.cue.filter((c) => c.deck === 'A').length >= 2, 'une entrée : la voie libérée est réarmée');
 
@@ -273,7 +281,7 @@ function ytEntry(id, extra) {
     const cuesBefore = t.calls.cue.length;
     const st = await t.Mix.start();
     ok(st && st.running === true, 'mix armé');
-    ok(st.index === 2 && st.deck === 'A', 'le mix démarre sur l’entrée en cours (index 2)');
+    ok(st.orderIndex === 2 && st.deck === 'A', 'le mix démarre sur l’entrée en cours (index 2)');
     ok(t.calls.cue.length === cuesBefore + 1
       && t.calls.cue.some((c) => c.deck === 'B' && c.id === 'GGGGGGGGGGG'),
       'la tête en lecture n’est pas rechargée, l’entrée suivante est préchargée sur B');
@@ -287,7 +295,7 @@ function ytEntry(id, extra) {
     await t2.win.YTMixerApp.cueTrack('B', { id: 'EEEEEEEEEEE' }, 0);
     t2.players.B.status = 1;
     const st2 = await t2.Mix.start();
-    ok(st2.index === 1 && st2.deck === 'B', 'une lecture sur B devient la tête (index 1), sur sa voie');
+    ok(st2.orderIndex === 1 && st2.deck === 'B', 'une lecture sur B devient la tête (index 1), sur sa voie');
     ok(!t2.calls.cue.some((c) => c.deck === 'A' && c.id === 'EEEEEEEEEEE'),
       'la tête n’est pas rechargée sur A : le morceau en cours continue');
     ok(t2.calls.cue.some((c) => c.deck === 'A' && c.id === 'FFFFFFFFFFF'),
@@ -300,7 +308,7 @@ function ytEntry(id, extra) {
     t3.Mix.setFadeSec(1);
     await t3.win.YTMixerApp.cueTrack('A', { id: 'FFFFFFFFFFF' }, 0);
     const st3 = await t3.Mix.start();
-    ok(st3.index === 0, 'voie en pause : le mix repart du premier rang');
+    ok(st3.orderIndex === 0, 'voie en pause : le mix repart du premier rang');
     t3.Mix.stop();
 
     // Morceau hors playlist en lecture : le mix ne s'y accroche pas.
@@ -310,7 +318,7 @@ function ytEntry(id, extra) {
     await t4.win.YTMixerApp.cueTrack('A', { id: 'ZZZZZZZZZZZ' }, 0);
     t4.players.A.status = 1;
     const st4 = await t4.Mix.start();
-    ok(st4.index === 0 && t4.calls.cue.some((c) => c.deck === 'A' && c.id === 'DDDDDDDDDDD'),
+    ok(st4.orderIndex === 0 && t4.calls.cue.some((c) => c.deck === 'A' && c.id === 'DDDDDDDDDDD'),
       'morceau étranger à la liste : le mix démarre sur le premier rang');
     t4.Mix.stop();
   }
@@ -331,7 +339,7 @@ function ytEntry(id, extra) {
     await t.win.YTMixerApp.cueTrack('B', { id: 'NNNNNNNNNNN' }, 0);
     t.players.B.status = 1;
     const adopted = t.Mix.adopt(Object.assign(ytEntry('NNNNNNNNNNN'), { index: 1 }), 'B');
-    ok(adopted && adopted.running && adopted.index === 1 && adopted.deck === 'B',
+    ok(adopted && adopted.running && adopted.orderIndex === 1 && adopted.deck === 'B',
       'adopt fait du morceau demandé la nouvelle tête de liste, mix toujours armé');
     await sleep(30);
     ok(t.calls.cue.some((c) => c.deck === 'A' && c.id === 'OOOOOOOOOOO'),
@@ -339,7 +347,7 @@ function ytEntry(id, extra) {
     t.players.B.cur = 199;
     t.Mix.tick();
     await sleep(40);
-    ok(t.Mix.status().index === 2 && t.Mix.status().deck === 'A',
+    ok(t.Mix.status().orderIndex === 2 && t.Mix.status().deck === 'A',
       'l’enchaînement continue au morceau suivant celui qui a été choisi');
   }
 
@@ -353,7 +361,7 @@ function ytEntry(id, extra) {
     t.players.A.status = 1;
     t.Mix.tick();
     await sleep(40);
-    ok(t.Mix.isRunning() && t.Mix.status().index === 2 && t.Mix.status().deck === 'A',
+    ok(t.Mix.isRunning() && t.Mix.status().orderIndex === 2 && t.Mix.status().deck === 'A',
       'un autre morceau de la liste devient la tête du mix sans l’arrêter');
     ok(!t.calls.cue.some((c) => !c.id), 'aucun préchargement hors bornes de la liste');
   }
@@ -380,7 +388,7 @@ function ytEntry(id, extra) {
     t.players.A.cur = 42;
     t.players.A.dur = 200;
     const st = await t.Mix.start();
-    ok(st && st.running === true && st.index === 1 && st.deck === 'A',
+    ok(st && st.running === true && st.orderIndex === 1 && st.deck === 'A',
       'start() met le morceau en lecture en tête du mix');
     ok(t.players.A.cur === 42 && t.players.A.status === 1,
       'le morceau en cours n’est ni rechargé ni rembobiné');
@@ -401,7 +409,7 @@ function ytEntry(id, extra) {
     t.players.B.status = 1;
     t.players.B.cur = 12;
     const st = await t.Mix.start();
-    ok(st && st.index === 1 && st.deck === 'B', 'start() reprend sur la voie qui joue (B)');
+    ok(st && st.orderIndex === 1 && st.deck === 'B', 'start() reprend sur la voie qui joue (B)');
     ok(t.players.B.cur === 12 && t.players.B.status === 1, 'voie B intacte');
     ok(t.calls.crossfade[0] === 100, 'crossfader sur la voie qui joue');
     t.Mix.stop();
@@ -411,7 +419,7 @@ function ytEntry(id, extra) {
     t2.win.state.videoIds.A = 'ZZZZZZZZZZZ'; // morceau venu de la recherche
     t2.players.A.status = 1;
     const st2 = await t2.Mix.start();
-    ok(st2 && st2.index === 0 && st2.deck === 'A',
+    ok(st2 && st2.orderIndex === 0 && st2.deck === 'A',
       'un morceau hors playlist ne déplace pas le départ du mix');
     ok(t2.calls.cue.some((c) => c.deck === 'A' && c.id === 'FFFFFFFFFAA'),
       'le mix démarre sur la première entrée');
@@ -465,7 +473,7 @@ function ytEntry(id, extra) {
       return Promise.resolve(true);
     };
     const st = await t.Mix.start();
-    ok(st && st.running === true && st.index === 1, 'entrée sans durée sautée');
+    ok(st && st.running === true && st.orderIndex === 1, 'entrée sans durée sautée');
     ok(st.skipped === 1, 'compteur d’entrées ignorées');
   }
 
@@ -561,7 +569,7 @@ function ytEntry(id, extra) {
     ok(t.calls.localUrl[0] && t.calls.localUrl[0].url === '/api/mobile-folder/file?path=Track-0000.mp3',
       'un chemin URL SAF passe au chargement local en streaming');
     t.Mix.tick();
-    ok(t.Mix.isRunning() && t.Mix.status().index === 0,
+    ok(t.Mix.isRunning() && t.Mix.status().orderIndex === 0,
       'le tick reconnaît la piste SAF chargée et garde le mix armé');
     t.Mix.stop();
     setup.folder = false;
@@ -591,7 +599,7 @@ function ytEntry(id, extra) {
     t.players.A.dur = 120;
 
     const st = await t.Mix.start();
-    ok(st && st.running === true && st.index === 1 && st.deck === 'A',
+    ok(st && st.running === true && st.orderIndex === 1 && st.deck === 'A',
       'mobile : le morceau lancé à la main devient la tête (index 1), le mix ne repart pas du haut');
     ok(t.players.A.cur === 30 && t.players.A.status === 1,
       'mobile : le morceau en cours n’est ni rechargé ni rembobiné');
@@ -603,7 +611,7 @@ function ytEntry(id, extra) {
     // Le relevé suivant reconnaît la tête : sans le chemin relatif, la voie ne
     // « portait » plus l'entrée et le mix s'arrêtait au premier tick.
     t.Mix.tick();
-    ok(t.Mix.isRunning() === true && t.Mix.status().index === 1,
+    ok(t.Mix.isRunning() === true && t.Mix.status().orderIndex === 1,
       'mobile : le mix tient sa tête au tick suivant');
 
     // ▶ d'une autre ligne du dossier pendant le mix : `playQueueItem` prête la
@@ -617,7 +625,7 @@ function ytEntry(id, extra) {
     t.players.B.dur = 120;
     t.Mix.adopt(order[2], 'B');
     t.Mix.tick();
-    ok(t.Mix.isRunning() === true && t.Mix.status().index === 2 && t.Mix.status().deck === 'B',
+    ok(t.Mix.isRunning() === true && t.Mix.status().orderIndex === 2 && t.Mix.status().deck === 'B',
       'mobile : un autre morceau du dossier chargé à la main devient la tête sans arrêter le mix');
     t.Mix.stop();
     setup.folder = false;
@@ -745,7 +753,7 @@ function ytEntry(id, extra) {
     t.players.A.cur = 199.5;
     t.Mix.tick();
     await sleep(40);
-    ok(t.Mix.status().index === 1 && t.Mix.status().position === 2,
+    ok(t.Mix.status().orderIndex === 1 && t.Mix.status().position === 2,
       'l’enchaînement saute la décochée et joue la suivante cochée');
     ok(t.Mix.status().nextPosition === 0,
       'après la dernière cochée, la suite boucle sur la première ligne');
@@ -842,7 +850,7 @@ function ytEntry(id, extra) {
     t.players.B.cur = 151;
     t.Mix.tick();
     await sleep(40);
-    ok(t.Mix.isRunning() === true && t.Mix.status().index === 0,
+    ok(t.Mix.isRunning() === true && t.Mix.status().orderIndex === 0,
       'dernière entrée : retour à la première, le mix continue');
     setup.silence = null;
   }
@@ -877,7 +885,7 @@ function ytEntry(id, extra) {
     // Le calcul est exposé pur (aucun état, aucun chargement) : la vérification
     // end-to-end dans le navigateur s'appuie sur la même fonction.
     const p = t.Mix.plan(order, setup.filter, 'salif');
-    ok(p.order.length === 2 && p.positions.join(',') === '0,4',
+    ok(p.order.length === 2 && p.orderPositions.join(',') === '0,4',
       'plan() : ordre filtré et positions dans la playlist complète');
     ok(p.query === 'salif', 'plan() : la requête accompagne le périmètre');
     const plain = t.Mix.plan(order.map((e) => Object.assign({}, e, { included: true })), null, '');
@@ -888,12 +896,12 @@ function ytEntry(id, extra) {
     t.players.A.cur = 199.5;
     t.Mix.tick();
     await sleep(40);
-    ok(t.Mix.status().index === 1 && t.Mix.status().deck === 'B', 'filtre : enchaînement sur la 2e');
+    ok(t.Mix.status().orderIndex === 1 && t.Mix.status().deck === 'B', 'filtre : enchaînement sur la 2e');
     const ramps = t.calls.ramp.length;
     t.players.B.cur = 199.5;
     t.Mix.tick();
     await sleep(40);
-    ok(t.calls.ramp.length === ramps + 1 && t.Mix.status().index === 0
+    ok(t.calls.ramp.length === ramps + 1 && t.Mix.status().orderIndex === 0
       && t.Mix.status().deck === 'A',
       'filtre : la boucle repart sur la 1re entrée du périmètre');
     ok(t.calls.cue.every((c) => !/^AUTRE/.test(c.id)), 'filtre : la boucle ne sort jamais du périmètre');
@@ -928,13 +936,13 @@ function ytEntry(id, extra) {
     t.win.QueuePanel.orderPositions = (positions) => drawn.filter((p) => (positions || []).indexOf(p) !== -1);
 
     const p = t.Mix.plan(order, null, '');
-    ok(p.positions.join(',') === '2,0,3,1', 'aléatoire : plan() suit l’ordre tiré par la popup');
+    ok(p.orderPositions.join(',') === '2,0,3,1', 'aléatoire : plan() suit l’ordre tiré par la popup');
     ok(p.order.map((e) => e.id).join(',') === 'SHUFCCCCCC3,SHUFAAAAAA1,SHUFDDDDDD4,SHUFBBBBBB2',
       'aléatoire : le contenu du plan suit les positions tirées');
 
     const st = await t.Mix.start();
     ok(st && st.running === true, 'aléatoire : le mix démarre');
-    ok(st.index === 0 && st.total === 4, 'aléatoire : la tête est la 1re du tirage (0/4)');
+    ok(st.orderIndex === 0 && st.total === 4, 'aléatoire : la tête est la 1re du tirage (0/4)');
     const head = t.calls.cue.find((c) => c.deck === 'A');
     ok(head && head.id === 'SHUFCCCCCC3', 'aléatoire : la voie A démarre sur la tête du tirage');
     const preload = t.calls.cue.filter((c) => c.deck === 'B').pop();
@@ -970,7 +978,7 @@ function ytEntry(id, extra) {
     t.players.A.cur = 250;
     t.Mix.tick();
     await sleep(40);
-    ok(t.Mix.status().index === 0 && t.Mix.status().deck === 'A',
+    ok(t.Mix.status().orderIndex === 0 && t.Mix.status().deck === 'A',
       'pause : le tick ne fait pas avancer le mix');
     ok(t.calls.ramp.length === 0, 'pause : aucun fondu ne part pendant la pause');
     ok(t.players.B.status === 2, 'pause : la voie libre n’est pas lancée');
@@ -986,7 +994,7 @@ function ytEntry(id, extra) {
     ok(t.calls.ramp.length === 1 && t.calls.ramp[0].to === 1,
       'reprise : la bascule repart une fois la lecture rendue [ramps=' + JSON.stringify(t.calls.ramp) + ']');
     await sleep(60);
-    ok(t.Mix.status().index === 1 && t.Mix.status().deck === 'B',
+    ok(t.Mix.status().orderIndex === 1 && t.Mix.status().deck === 'B',
       'reprise : le fondu interrompu se termine normalement');
     t.Mix.stop();
     ok(t.Mix.isPaused() === false, 'arrêt : la pause est oubliée');
@@ -1007,7 +1015,7 @@ function ytEntry(id, extra) {
 
     // Pause au milieu du fondu : les deux voies ne doivent pas rester audibles.
     t.Mix.pause();
-    ok(t.Mix.status().index === 1 && t.Mix.status().deck === 'B',
+    ok(t.Mix.status().orderIndex === 1 && t.Mix.status().deck === 'B',
       'fondu en vol : la bascule est terminée avant le gel');
     ok(t.calls.crossfade.indexOf(100) !== -1, 'fondu en vol : crossfader sur B, plus deux morceaux');
     ok(t.players.A.status === 2, 'fondu en vol : l’ancienne voie est arrêtée');

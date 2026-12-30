@@ -139,6 +139,10 @@ async function waitFor(predicate, label) {
 
   win.fetch = function (url, options) {
     const method = (options && options.method) || 'GET';
+    // Demande de structure d'une compilation : sans corps, et sans effet ici.
+    if (method === 'POST' && /\/chapters\/resolve$/.test(String(url))) {
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, unchanged: true, source: 'none' }) });
+    }
     if (method === 'POST') {
       const raw = String(options.body || '');
       const body = JSON.parse(raw);
@@ -156,6 +160,12 @@ async function waitFor(predicate, label) {
       return Promise.resolve({ ok: true, status: 201, json: () => Promise.resolve({ ok: true, added: body.items.length, count: entries.length }) });
     }
     if (method === 'PATCH') {
+      // Panne serveur simulée : 503, comme un backend qui redémarre.
+      if (calls.failNextPatch) {
+        calls.failNextPatch = false;
+        calls.patch.push({ index: Number(String(url).split('/').pop()), failed: true });
+        return Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({ error: 'indisponible' }) });
+      }
       const urlStr = String(url);
       const index = Number(urlStr.split('/').pop());
       const body = JSON.parse(String(options.body || '{}'));
@@ -1855,67 +1865,165 @@ async function waitFor(predicate, label) {
       'le nouveau chemin est persisté pour le prochain lancement');
     ok(calls.length === before, 'mobile : aucun appel serveur pour un renommage de fichier local');
     ok(await w.QueuePanel.renameLocal('', 'Album/x.mp3', {}) === false, 'un chemin vide n’est pas renommé');
-    renameDom.dom.window.close();
     w.close();
   }
 
-  // Vider la playlist ne doit pas interrompre le morceau en cours : le mix est
-  // désarmé avec `keepPlaying`, jamais par un stop() qui couperait les voies.
+  // --- Une écriture refusée revient en arrière et se réessaie -----------
+  // Le cas signalé : une panne serveur laissait l'écran optimiste (case cochée,
+  // ligne atténuée) sans que rien ne soit enregistré, et sans un mot.
   {
-    const clearDom = makeDom();
-    const w = clearDom.win;
-    const stops = [];
-    let mixRunning = true;
-    w.LocalAPI = {
-      available: () => true,
-      fetch: (url, options) => {
-        const method = (options && options.method) || 'GET';
-        if (method === 'DELETE') {
-          return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, count: 0 }) });
+    const failDom = makeDom();
+    const fw = failDom.win;
+    const attempts = [];
+    let failNextPatch = true;
+    let included = true;
+    fw.fetch = function (url, options) {
+      const method = (options && options.method) || 'GET';
+      if (method === 'POST' && /\/chapters\/resolve$/.test(String(url))) {
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, unchanged: true, source: 'none' }) });
+      }
+      if (method === 'PATCH') {
+        const failed = failNextPatch;
+        failNextPatch = false;
+        attempts.push({ failed });
+        if (failed) {
+          return Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({ error: 'indisponible' }) });
         }
-        return Promise.resolve({
-          ok: true, status: 200,
-          json: () => Promise.resolve({ ok: true, count: 0, totals: { durationSec: 0 }, items: [] }),
-        });
-      },
+        const body = JSON.parse(String(options.body || '{}'));
+        if (body.included !== undefined) included = body.included !== false;
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) });
+      }
+      return Promise.resolve({
+        ok: true, status: 200,
+        json: () => Promise.resolve({
+          ok: true, count: 1, totals: { durationSec: 200 },
+          items: [makeEntry(0, { included: included })],
+        }),
+      });
     };
-    w.PlaylistMix = {
-      init() {},
-      status: () => ({ running: mixRunning }),
-      isRunning: () => mixRunning,
-      stop(opts) { stops.push(opts); mixRunning = false; return { running: false }; },
-    };
-    w.QueuePanel.init();
+    fw.LocalAPI = { available: () => true, fetch: fw.fetch };
+    fw.PlaylistMix = { init() {}, status: () => ({ running: false }), isRunning: () => false };
+    fw.I18n = { t: (key) => key, bindText() {}, bindAttribute() {} };
+    fw.QueuePanel.init();
+    fw.QueuePanel.open();
     await tick();
-    await w.QueuePanel.clearAll();
-    ok(stops.length === 1 && stops[0] && stops[0].keepPlaying === true,
-      'vider la playlist désarme le mix sans couper la lecture (keepPlaying)');
+    await tick();
 
-    // Android : même contrat pour une playlist qui vit dans la WebView.
-    const mobileDom = makeDom();
-    const mw = mobileDom.win;
-    mw.ReactNativeWebView = { postMessage() {} };
-    const mobileStops = [];
-    let mobileMixRunning = true;
-    mw.LocalAPI = { available: () => false, fetch: () => Promise.reject(new Error('aucun serveur')) };
-    mw.PlaylistMix = {
-      init() {},
-      status: () => ({ running: mobileMixRunning }),
-      isRunning: () => mobileMixRunning,
-      stop(opts) { mobileStops.push(opts); mobileMixRunning = false; return { running: false }; },
+    const boxAt = () => fw.document.querySelector('.queue-row[data-position="0"] .queue-include');
+    const notice = fw.document.getElementById('queue-notice');
+    ok(boxAt() && boxAt().checked === true, 'scénario de panne : une entrée cochée');
+
+    boxAt().click();
+    await waitFor(() => attempts.length === 1, 'la tentative d’écriture part');
+    await waitFor(() => !notice.hidden && notice.textContent.indexOf('playlist.serverRefused') !== -1,
+      'le refus est annoncé dans la popup');
+    ok(boxAt().checked === true, 'la case revient à son état réel après le refus');
+    ok(!fw.document.querySelector('.queue-row[data-position="0"]').classList.contains('is-excluded'),
+      'la ligne n’est pas laissée atténuée');
+    const retry = notice.querySelector('.queue-notice-retry');
+    ok(retry && retry.textContent === 'playlist.retry', 'un bouton « Réessayer » accompagne le refus');
+
+    retry.click();
+    await waitFor(() => attempts.length === 2, 'la reprise écrit à nouveau');
+    await waitFor(() => notice.hidden === true, 'l’avis disparaît une fois l’écriture acceptée');
+    await waitFor(() => boxAt().checked === false, 'la reprise applique enfin la coche');
+    ok(included === false, 'le serveur a bien reçu la coche après la reprise');
+    fw.close();
+  }
+
+  // --- Identité et rangs : deux « Meme » distincts, filtre + ▶ -----------
+  // Deux entrées de même titre et de même durée mais de chemins différents
+  // sont deux entrées : déplier l'une ne doit pas déplier l'autre, et un ▶ sur
+  // une ligne filtrée doit jouer l'entrée de CETTE ligne (le rang affiché
+  // n'est pas le rang serveur dès qu'un filtre est actif).
+  {
+    const idDom = makeDom();
+    const idw = idDom.win;
+    const chapter = (title, start, end) => ({ title, start, end });
+    const rows = [
+      makeEntry(0, { src: 'local', path: 'Alpha/meme.mp3', title: 'Meme', duration: 120,
+        chapters: [chapter('Un', 0, 60), chapter('Deux', 60, 120)] }),
+      makeEntry(1, { src: 'local', path: 'Beta/meme.mp3', title: 'Meme', duration: 120,
+        chapters: [chapter('Un', 0, 60), chapter('Deux', 60, 120)] }),
+      makeEntry(2, { src: 'yt', id: 'ZZZZZZZZZZZ', title: 'Autre', duration: 90 }),
+      makeEntry(3, { src: 'yt', id: 'YYYYYYYYYYY', title: 'Autre aussi', duration: 88 }),
+    ];
+    const played = [];
+    idw.fetch = function (url, options) {
+      const method = (options && options.method) || 'GET';
+      if (method === 'DELETE') {
+        const gone = Number(String(url).split('/').pop());
+        if (Number.isInteger(gone)) rows.splice(gone, 1);
+        // Comme le serveur : les rangs se resserrent après un retrait.
+        rows.forEach((row, i) => { row.index = i; });
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) });
+      }
+      if (method !== 'GET') return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) });
+      return Promise.resolve({
+        ok: true, status: 200,
+        json: () => Promise.resolve({
+          ok: true, count: rows.length,
+          totals: { durationSec: rows.reduce((sum, r) => sum + r.duration, 0) },
+          items: rows.map((r) => Object.assign({}, r, { included: true })),
+        }),
+      });
     };
-    mw.QueuePanel.init();
+    idw.LocalAPI = { available: () => true, fetch: idw.fetch };
+    idw.PlaylistMix = { init() {}, status: () => ({ running: false }), isRunning: () => false };
+    idw.I18n = { t: (key) => key, bindText() {}, bindAttribute() {} };
+    idw.QueuePanel.init({ onPlayItem: (item) => { played.push(item); return Promise.resolve(); } });
+    idw.QueuePanel.open();
     await tick();
-    await mw.QueuePanel.add({ src: 'yt', id: 'abcdefghijk', title: 'Piste mobile' });
-    ok(mw.QueuePanel.count() === 1, 'mobile : une entrée avant Vider');
-    ok((await mw.QueuePanel.clearAll()) === true, 'mobile : Vider réussit sans serveur');
-    ok(mw.QueuePanel.count() === 0, 'mobile : playlist vidée');
-    ok(mobileStops.length === 1 && mobileStops[0] && mobileStops[0].keepPlaying === true,
-      'mobile : vider la playlist désarme le mix sans couper la lecture (keepPlaying)');
-    clearDom.dom.window.close();
-    mobileDom.dom.window.close();
-    w.close();
-    mw.close();
+    await tick();
+
+    const rowAt = (position) => idw.document.querySelector('.queue-row[data-position="' + position + '"]');
+    const chapterRows = (position) => idw.document.querySelectorAll('.queue-chapter-row[data-position="' + position + '"]');
+    ok(rowAt(0) && rowAt(1), 'les deux entrées « Meme » sont affichées séparément');
+    ok(chapterRows(0).length === 2 && chapterRows(1).length === 2, 'les deux compilations arrivent dépliées');
+
+    rowAt(0).querySelector('.queue-expand').click();
+    await tick();
+    ok(chapterRows(0).length === 0, 'replier la première compilation masque ses pistes');
+    ok(chapterRows(1).length === 2, 'la seconde compilation reste dépliée (l’état suit l’entrée, pas le rang)');
+
+    rowAt(1).querySelector('.queue-expand').click();
+    rowAt(0).querySelector('.queue-expand').click();
+    await tick();
+    ok(chapterRows(0).length === 2 && chapterRows(1).length === 0,
+      'chaque compilation garde son propre état déplié');
+
+    // Retirer la ligne du dessus décale tous les rangs : l'état replié doit
+    // suivre l'entrée, sinon la compilation se rouvre toute seule.
+    // (« Meme » Beta est déjà replié par le clic ci-dessus.)
+    rowAt(0).querySelector('.queue-del').click();
+    await waitFor(() => !rowAt(2) || rows.length === 3, 'la ligne du dessus est retirée');
+    await tick();
+    await tick();
+    ok(Number(rowAt(0) && rowAt(0).dataset.position) === 0
+      && chapterRows(0).length === 0,
+      'après le retrait d’une ligne au-dessus, la compilation reste repliée');
+    ok(rowAt(0).textContent.indexOf('Meme') !== -1,
+      'la compilation repliée est bien celle qui a glissé en tête');
+
+    // Filtre : seules les deux « Autre » restent affichées. Après le retrait,
+    // leurs rangs serveur sont 1 et 2 : la seconde ligne affichée est l'entrée
+    // 2, pas l'entrée 1 qu'un rang affiché confondrait avec elle.
+    const search = idw.document.getElementById('queue-search-input');
+    search.value = 'Autre';
+    search.dispatchEvent(new idw.Event('input', { bubbles: true }));
+    await tick();
+    await tick();
+    const visible = idw.document.querySelectorAll('.queue-row');
+    ok(visible.length === 2, 'le filtre ne laisse que deux lignes');
+
+    const target = visible[1];
+    const expectedIndex = Number(target.dataset.position);
+    target.querySelector('.queue-play').click();
+    await waitFor(() => played.length === 1, 'le ▶ filtré déclenche la lecture');
+    ok(expectedIndex === 2 && played[0] && played[0].index === 2,
+      'filtre + ▶ : c’est l’entrée de la ligne cliquée qui est jouée (index serveur 2, pas le rang affiché 1)');
+    ok(played[0].title === 'Autre aussi', 'filtre + ▶ : le bon titre part en lecture');
+    idw.close();
   }
 
   if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }

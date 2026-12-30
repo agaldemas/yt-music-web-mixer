@@ -7,6 +7,12 @@
  *
  * Aucune donnée n'est injectée en HTML : titres, artistes et URL de vignette
  * passent par textContent / attributs, jamais par innerHTML.
+ *
+ * Index — trois espaces nommés, jamais confondus : `entryIndex` (rang serveur,
+ * le seul qu'un PATCH ou un DELETE accepte), `orderIndex` (rang dans le
+ * périmètre joué par le mix) et le rang affiché (`data-position`, dérivé de
+ * `state.visiblePositions`). Une variable nommée `index` seule est un défaut.
+ * `entryKey(item)` est la SEULE identité d'une entrée : le mix s'y rapporte.
  */
 (function () {
   'use strict';
@@ -64,14 +70,6 @@
     // Compilations déployées : position de playlist → true. L'état survit à un
     // `render()` (le rafraîchissement de 3 s ne referme pas une liste ouverte).
     expanded: {},
-    // Structure déjà connue côté client, par identifiant de source : évite de
-    // redemander la même vidéo à chaque ouverture de la fiche.
-    chapterCache: {},
-    // Entrées déjà sondées dans cette session : une seule requête par source,
-    // jamais une tempête au chargement d'une playlist de 1 200 lignes.
-    chapterProbed: {},
-    chapterApplied: {},
-    chapterProbing: null,
   };
   var els = { root: null, body: null, totals: null, openBtn: null, openCount: null,
     search: null, searchClear: null, searchCount: null, includeVisible: null,
@@ -98,6 +96,30 @@
 
   function available() {
     return !!(api() && typeof api().available === 'function' && api().available());
+  }
+
+  // Un seul chemin vers l'API de la playlist : l'enveloppe typée de
+  // `LocalAPI.request` (timeout, un retry sur un échec rejouable, jamais
+  // d'exception). Aucun `fetch` nu dans ce module : une panne devient un
+  // résultat, pas une exception avalée.
+  function callApi(pathname, options) {
+    var layer = api();
+    if (layer && typeof layer.request === 'function') return layer.request(pathname, options || {});
+    // Hôte qui ne fournit qu'un `fetch` (page de test, WebView ancienne) : même
+    // forme de résultat, sans timeout ni retry — c'est l'hôte qui transporte.
+    if (layer && typeof layer.fetch === 'function') {
+      return Promise.resolve(layer.fetch(pathname, options || {})).then(function (res) {
+        var shaped = function (data) {
+          return { ok: !!res.ok, status: res.status || 0, data: data, code: res.ok ? '' : 'http', retryable: false };
+        };
+        // HEAD, 204, réponse sans corps : il n'y a rien à décoder.
+        if (!res || typeof res.json !== 'function') return shaped(null);
+        return res.json().then(shaped, function () { return shaped(null); });
+      }, function () {
+        return { ok: false, status: 0, data: null, code: 'network', retryable: false };
+      });
+    }
+    return Promise.resolve({ ok: false, status: 0, data: null, code: 'unavailable', retryable: true });
   }
 
   // Même format que le transport DJ : M:SS, H:MM:SS au-delà d'une heure.
@@ -240,7 +262,7 @@
     var seen = Object.create(null);
     var ranked = [];
     for (var i = 0; i < list.length; i += 1) {
-      var key = itemKey(pool[list[i]]);
+      var key = entryKey(pool[list[i]]);
       // Doublons autorisés dans la playlist : l'occurrence départage sans
       // dépendre des positions voisines (un retrait ne retourne pas la liste).
       seen[key] = (seen[key] || 0) + 1;
@@ -435,6 +457,22 @@
     return parts.join('|');
   }
 
+  // Nombre d'écritures locales appliquées à l'écran. Une réponse de sondage
+  // demandée AVANT une écriture décrit un état antérieur : l'appliquer
+  // effacerait la coche ou les bornes que l'utilisateur vient de poser.
+  var localWrites = 0;
+
+  function noteLocalWrite() {
+    localWrites += 1;
+  }
+
+  // Une écriture locale déjà peinte à l'écran ne doit pas provoquer une
+  // reconstruction complète au sondage suivant : la signature suit ce qui est
+  // affiché, sinon chaque coche reconstruisait toute la liste.
+  function markRendered() {
+    state.signature = signatureOf(state.items);
+  }
+
   function apply(data) {
     if (state.ephemeral) return;
     var raw = data && Array.isArray(data.items) ? data.items : [];
@@ -445,9 +483,10 @@
     state.count = Math.max(items.length, announced - dropped);
     state.totals = (data && data.totals) || null;
     notify();
-    // Compilations pas encore structurées : une sonde de fond par source, pour
-    // que le déploiement soit là sans ouvrir la fiche.
-    warmChapters();
+    // Compilations pas encore structurées : une demande de résolution par
+    // source, pour que le déploiement soit là sans ouvrir la fiche. Le serveur
+    // écrit la structure dans l'entrée, la relève suivante l'affiche.
+    requestChapters();
     // Rien n'a changé : la liste garde ses lignes (et donc les pochettes déjà
     // chargées). Le rafraîchissement de 3 s ne reconstruit plus 1 274 lignes.
     if (!state.open) return;
@@ -482,13 +521,13 @@
     var incoming = (items || []).filter(function (item) { return !isAppleDoubleItem(item); });
     var source = append ? state.items.concat(incoming) : incoming;
     state.ephemeral = true;
-    state.items = source.map(function (item, index) {
+    state.items = source.map(function (item, entryIndex) {
       return Object.assign({
         addedAt: Date.now(), src: 'yt', path: '', url: '', size: 0,
         title: '', uploader: '', duration: 0, thumbnailUrl: '', cueAt: 0,
         cueEndAt: 0, cueFit: false, included: true, cached: false, status: 'queued', ready: false,
         resolved: true, progress: null, file: '',
-      }, item, { index: index });
+      }, item, { index: entryIndex });
     });
     state.count = state.items.length;
     state.totals = { durationSec: state.items.reduce(function (sum, item) {
@@ -502,8 +541,9 @@
 
   function setError() {
     if (state.ephemeral) return;
-    // File illisible ou serveur absent : rien à afficher, pas de message
-    // d'erreur dans la popup.
+    // Rien à afficher du tout (premier chargement en échec) : la popup reste
+    // vide, l'avis au-dessus dit pourquoi. Une liste déjà affichée n'est jamais
+    // effacée par une panne : voir `refresh`.
     state.items = [];
     state.count = 0;
     state.totals = null;
@@ -512,16 +552,20 @@
   }
 
   function fetchQueueData() {
-    return api().fetch('/api/queue', { cache: 'no-store' }).then(function (res) {
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      return res.json();
+    return callApi('/api/queue', { cache: 'no-store' }).then(function (result) {
+      // L'échec typé est transmis tel quel : `refresh` sait en faire un avis.
+      if (!result.ok) return Promise.reject(result);
+      return result.data || {};
     });
   }
 
   function refresh() {
     if (state.ephemeral) return Promise.resolve();
     if (!available()) {
-      setError('Serveur local requis pour afficher la playlist.');
+      // Sans serveur, la liste affichée reste celle qu'on connaît : la vider
+      // ferait croire à une playlist perdue.
+      if (!state.items.length) setError();
+      showNotice('playlist.serverUnreachable');
       return Promise.resolve();
     }
     // Un rafraîchissement en vol : on en redemande un à la fin plutôt que de
@@ -531,10 +575,20 @@
       return state.inflight || Promise.resolve();
     }
     state.loading = true;
+    var seq = localWrites;
     state.inflight = fetchQueueData()
-      .then(apply)
-      .catch(function (err) {
-        setError('Lecture de la playlist impossible : ' + (err && err.message ? err.message : 'erreur réseau'));
+      .then(function (data) {
+        // Une écriture locale a eu lieu pendant la requête : cette réponse est
+        // plus ancienne qu'elle, on la jette et on relit tout de suite.
+        if (seq !== localWrites) { state.pendingRefresh = true; return; }
+        apply(data);
+      })
+      .catch(function (failure) {
+        // Une panne passagère n'efface plus la liste (elle était vidée, et
+        // l'utilisateur croyait sa playlist perdue) : on garde l'affiché et on
+        // propose de réessayer.
+        if (!state.items.length) setError();
+        showNotice(failureKey(failure), null, function () { refresh(); });
       })
       .then(function () {
         state.loading = false;
@@ -593,14 +647,17 @@
       return Promise.resolve(changed);
     }
     if (!available()) return Promise.resolve(false);
-    return api().fetch('/api/queue/local-path', {
+    return callApi('/api/queue/local-path', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         oldPath: from, newPath: to,
         title: values.title, uploader: values.uploader, size: values.size,
       }),
-    }).then(function (res) { return res.ok; }).catch(function () { return false; });
+    }).then(function (result) {
+      if (!result.ok) showNotice(failureKey(result), null, function () { renameLocal(from, to, values); });
+      return result.ok;
+    });
   }
 
   function el(tag, className, text) {
@@ -628,22 +685,22 @@
   // ===== Morceau chargé sur une voie (surlignage de sa ligne) =====
 
   // Identité stable d'une entrée : le chemin relatif pour un MP3 local, l'id
-  // pour une référence distante. C'est la même clé pour la playlist et pour
-  // ce que les decks chargent, donc aucun rapprochement par titre.
-  function entryKey(src, id, path) {
-    if (src === 'local') return path ? 'local:' + path : '';
-    if (!id) return '';
-    return (src === 'sc' ? 'sc:' : 'yt:') + id;
-  }
-
-  function itemKey(item) {
-    return entryKey(item && item.src, item && item.id, item && item.path);
+  // pour une référence distante. C'est la même clé pour la playlist, pour le
+  // mix et pour ce que les decks chargent — donc aucun rapprochement par titre,
+  // et une seule fonction d'identité dans tout le programme.
+  // Deux entrées de même titre et de même id mais de chemins différents sont
+  // deux entrées distinctes : la clé suit le support, pas le texte affiché.
+  function entryKey(item) {
+    if (!item) return '';
+    if (item.src === 'local') return item.path ? 'local:' + item.path : '';
+    if (!item.id) return '';
+    return (item.src === 'sc' ? 'sc:' : 'yt:') + item.id;
   }
 
   // Appelée par app.js à chaque changement de morceau d'une voie.
   function setNowPlaying(deck, track) {
     if (deck !== 'A' && deck !== 'B') return;
-    var key = track ? entryKey(track.src, track.id, track.path) : '';
+    var key = track ? entryKey(track) : '';
     state.nowPlaying[deck] = key ? { key: key } : null;
     applyNowPlaying();
     // La piste en cours change l'entrée « à venir » : le bandeau Playlist des
@@ -671,7 +728,7 @@
     if (!row) {
       // Ligne hors de la fenêtre construite : on ouvre la fenêtre autour d'elle
       // au lieu de construire toutes les lignes qui la précèdent.
-      var at = state.positions.indexOf(pos);
+      var at = state.visiblePositions.indexOf(pos);
       if (at < 0) return false;
       renderAt(Math.max(0, at - 5));
       rebuilt = true;
@@ -698,7 +755,7 @@
       var row = rows[i];
       var item = state.items[Number(row.dataset.position)];
       if (!item) continue;
-      var key = itemKey(item);
+      var key = entryKey(item);
       var onDeck = !!(key && ((state.nowPlaying.A && state.nowPlaying.A.key === key)
         || (state.nowPlaying.B && state.nowPlaying.B.key === key)));
       row.classList.toggle('is-mixing', onDeck);
@@ -731,7 +788,7 @@
   // Cette voie joue-t-elle bien CE fichier ? L'enchaînement automatique change
   // de voie sans passer par `setNowPlaying` : la source chargée fait foi.
   function deckHoldsItem(deckId, item) {
-    var key = itemKey(item);
+    var key = entryKey(item);
     var playing = state.nowPlaying[deckId];
     if (playing && playing.key === key) return true;
     var live = window.state && window.state.players ? window.state.players[deckId] : null;
@@ -756,7 +813,7 @@
       if (!children.length) continue;
       // Une voie en lecture prime sur une voie en pause : pendant une bascule,
       // les deux portent le même fichier.
-      var index = -1;
+      var chapterIndex = -1;
       var fallback = -1;
       for (var d = 0; d < 2; d += 1) {
         var deckId = d === 0 ? 'A' : 'B';
@@ -765,12 +822,12 @@
         if (found < 0) continue;
         var live = window.state.players[deckId];
         var isPlaying = Number(live.getPlayerState()) === 1;
-        if (isPlaying) { index = found; break; }
+        if (isPlaying) { chapterIndex = found; break; }
         if (fallback < 0) fallback = found;
       }
-      if (index < 0) index = fallback;
+      if (chapterIndex < 0) chapterIndex = fallback;
       for (var c = 0; c < children.length; c += 1) {
-        var on = Number(children[c].dataset.chapter) === index;
+        var on = Number(children[c].dataset.chapter) === chapterIndex;
         children[c].classList.toggle('is-playing', on);
         if (on) children[c].setAttribute('aria-current', 'true');
         else children[c].removeAttribute('aria-current');
@@ -797,7 +854,7 @@
       for (var k = 0; k < keys.length && shown < 0; k += 1) {
         if (!keys[k]) continue;
         for (var j = 0; j < state.items.length; j += 1) {
-          if (itemKey(state.items[j]) === keys[k]) { shown = j; break; }
+          if (entryKey(state.items[j]) === keys[k]) { shown = j; break; }
         }
       }
     }
@@ -1017,8 +1074,8 @@
     var url = item.src === 'yt'
       ? '/api/meta/' + encodeURIComponent(item.id)
       : '/api/sc/resolve?url=' + encodeURIComponent(item.url || item.id);
-    return api().fetch(url, { cache: 'no-store' })
-      .then(function (res) { return res.ok ? res.json() : null; })
+    return callApi(url, { cache: 'no-store' })
+      .then(function (result) { return result.ok ? result.data : null; })
       .then(function (payload) {
         var meta = item.src === 'sc' && payload && payload.track ? payload.track : payload;
         return Object.assign({}, item || {}, meta || {});
@@ -1029,8 +1086,8 @@
   function remoteAudioInfo(item) {
     if (!available() || !item.id) return Promise.resolve(null);
     var src = item.src === 'sc' ? 'sc' : 'yt';
-    return api().fetch('/api/audio-info/' + encodeURIComponent(item.id) + '?src=' + src, { cache: 'no-store' })
-      .then(function (res) { return res.ok ? res.json() : null; })
+    return callApi('/api/audio-info/' + encodeURIComponent(item.id) + '?src=' + src, { cache: 'no-store' })
+      .then(function (result) { return result.ok ? result.data : null; })
       .then(function (data) {
         if (data && data.cached && data.info) return { info: data.info, fileName: data.fileName || '' };
         // Le serveur répond : le MP3 n'est pas encore extrait, rien à lire.
@@ -1047,10 +1104,10 @@
       return Promise.resolve(null);
     }
     var name = String(item.id) + '.mp3';
-    return api().fetch('/api/download-ready/' + encodeURIComponent(item.id) + '?src=' + src,
+    return callApi('/api/download-ready/' + encodeURIComponent(item.id) + '?src=' + src,
       { method: 'HEAD', cache: 'no-store' })
-      .then(function (res) {
-        if (!res.ok) return null;
+      .then(function (result) {
+        if (!result.ok) return null;
         return window.AudioInfo.inspect({
           kind: 'url',
           url: '/api/audio/' + encodeURIComponent(item.id) + '?src=' + src,
@@ -1215,23 +1272,18 @@
     return '';
   }
 
-  // Un MP3 local sans frames CHAP mais avec l'URL YouTube d'origine : la
-  // structure est demandée à cette vidéo et attachée à l'entrée locale.
+  // Un MP3 local sans frames CHAP mais avec l'URL YouTube d'origine : le
+  // serveur va chercher la structure de la vidéo, l'écrit dans le fichier puis
+  // dans l'entrée. Ici on demande, puis on repeint la fiche — rien d'autre.
   function resolveLocalChapters(item, audio, token) {
     if (!item || item.src !== 'local' || chaptersOf(item).length > 1) return;
-    var id = youtubeIdFromTags(audio && audio.info && audio.info.tags);
-    if (!id) return;
-    fetchChapters({ src: 'yt', id: id }).then(function (tracks) {
-      if (!tracks || tracks.length < 2) return;
-      var key = chapterSourceKey(item);
-      var at = findPositionByKey(key);
-      if (at >= 0) state.items[at].chapters = tracks;
-      state.chapterCache[key] = tracks;
-      saveChapters(key, tracks).then(function () {
-        if (token !== infoState.token || !infoOpen()) return;
-        paintInfoChapters(at >= 0 ? state.items[at] : item, tracks);
-      });
-    }).catch(function () { /* aucune structure à ajouter */ });
+    if (!youtubeIdFromTags(audio && audio.info && audio.info.tags)) return;
+    requestResolve(item).then(function (body) {
+      var entry = body && body.entry ? body.entry : null;
+      var tracks = entry ? chaptersOf(entry) : [];
+      if (!tracks.length || token !== infoState.token || !infoOpen()) return;
+      paintInfoChapters(entry, tracks);
+    });
   }
 
   // Section « Pistes » de la fiche : lecture seule, titre d'abord puis
@@ -1525,9 +1577,9 @@
     var list = els.body.querySelector('.queue-list');
     if (!list) return;
     list.textContent = '';
-    state.windowStart = Math.max(0, Math.min(start, Math.max(0, state.positions.length - 1)));
+    state.windowStart = Math.max(0, Math.min(start, Math.max(0, state.visiblePositions.length - 1)));
     state.rendered = state.windowStart;
-    appendRows(list, state.positions, state.windowStart, ROW_CHUNK);
+    appendRows(list, state.visiblePositions, state.windowStart, ROW_CHUNK);
   }
 
   // Prépare une tranche précédente avant la première ligne construite, en
@@ -1540,7 +1592,7 @@
     var first = list.firstChild;
     var before = body.scrollHeight;
     for (var i = from; i < state.windowStart; i += 1) {
-      var nodes = buildEntryNodes(state.items[state.positions[i]], state.positions[i]);
+      var nodes = buildEntryNodes(state.items[state.visiblePositions[i]], state.visiblePositions[i]);
       for (var n = 0; n < nodes.length; n += 1) list.insertBefore(nodes[n], first);
     }
     state.windowStart = from;
@@ -1551,13 +1603,13 @@
   // Défilement : une tranche de plus en bas, une tranche de moins en haut.
   function extendOnScroll() {
     var body = els.body;
-    if (!state.open || !body || !state.positions.length) return;
+    if (!state.open || !body || !state.visiblePositions.length) return;
     if (body.scrollTop < 400) prependRows();
     if (body.scrollHeight - body.scrollTop - body.clientHeight > 400) return;
-    if (state.rendered >= state.positions.length) return;
+    if (state.rendered >= state.visiblePositions.length) return;
     var list = body.querySelector('.queue-list');
     if (!list) return;
-    appendRows(list, state.positions, state.rendered, ROW_CHUNK);
+    appendRows(list, state.visiblePositions, state.rendered, ROW_CHUNK);
   }
 
   function render() {
@@ -1575,15 +1627,15 @@
       : '';
 
     // Aucune entrée : rien à afficher, pas de texte d'erreur ni d'état vide.
-    if (!state.items.length) { state.positions = []; state.matchCount = 0; state.rendered = 0; applyFilter(); renderMixUi(); return; }
+    if (!state.items.length) { state.visiblePositions = []; state.matchCount = 0; state.rendered = 0; applyFilter(); renderMixUi(); return; }
 
-    state.positions = visiblePositions();
-    state.matchCount = state.positions.length;
+    state.visiblePositions = visiblePositions();
+    state.matchCount = state.visiblePositions.length;
     state.rendered = 0;
     state.windowStart = 0;
     var list = el('div', 'queue-list');
     els.body.appendChild(list);
-    appendRows(list, state.positions, 0, ROW_CHUNK);
+    appendRows(list, state.visiblePositions, 0, ROW_CHUNK);
     applyFilter();
     renderMixUi();
     paintChapterRows();
@@ -1613,7 +1665,7 @@
       if (!info || !info.key) continue;
       var position = -1;
       for (var i = 0; i < state.items.length; i += 1) {
-        if (itemKey(state.items[i]) === info.key) { position = i; break; }
+        if (entryKey(state.items[i]) === info.key) { position = i; break; }
       }
       if (position < 0) continue;
       if (isPlaying(decks[d])) return position;
@@ -1647,9 +1699,9 @@
   // le crossfader glisse sur la durée du fondu, la piste sortante est mise en
   // pause. Aucun enchaînement parallèle n'est écrit ici.
   function playNext() {
-    var index = nextPosition(playingPosition());
-    if (index < 0 || typeof state.onPlayItem !== 'function') return Promise.resolve(false);
-    var item = state.items[index];
+    var entryIndex = nextPosition(playingPosition());
+    if (entryIndex < 0 || typeof state.onPlayItem !== 'function') return Promise.resolve(false);
+    var item = state.items[entryIndex];
     if (!item) return Promise.resolve(false);
     var result;
     try { result = state.onPlayItem(item); } catch (err) { result = Promise.reject(err); }
@@ -1669,18 +1721,18 @@
   // joue (mix ou voie), sinon la première cochée. C'est ce que montre le
   // bandeau Playlist des decks ; `null` quand la liste est vide ou terminée.
   function upcoming() {
-    var index = nextPosition(playingPosition());
-    return index < 0 ? null : state.items[index] || null;
+    var entryIndex = nextPosition(playingPosition());
+    return entryIndex < 0 ? null : state.items[entryIndex] || null;
   }
 
   // ===== Mix automatique (js/playlist-mix.js) =====
 
   function mix() { return window.PlaylistMix; }
 
-  // Position dans la playlist complète de la piste jouée par le mix (repli sur
-  // l'index du mix quand le module ne fournit pas `position`).
+  // Rang dans la playlist (espace des PATCH) de la piste jouée par le mix
+  // (repli sur `orderIndex`, le rang dans le périmètre du mix).
   function currentPosition(st) {
-    return Number.isInteger(st.position) ? st.position : st.index;
+    return Number.isInteger(st.position) ? st.position : st.orderIndex;
   }
 
   // Peint les lignes déjà construites : tête et suite du mix quand il tourne,
@@ -1694,8 +1746,8 @@
     var rows = els.body ? els.body.querySelectorAll('.queue-row') : [];
     for (var i = 0; i < rows.length; i++) {
       var pos = Number(rows[i].dataset.position);
-      // `position` / `nextPosition` = position dans la playlist complète ;
-      // `index` compte les seules entrées cochées.
+      // `position` / `nextPosition` = rang dans la playlist complète ;
+      // `orderIndex` = rang parmi les seules entrées cochées.
       rows[i].classList.toggle('is-mixing', pos === current);
       rows[i].classList.toggle('is-next', pos === next);
     }
@@ -1740,7 +1792,7 @@
       if (!running) {
         els.mixStatus.textContent = st && st.hint ? st.hint : '';
       } else {
-        var line = 'Mix ' + (st.index + 1) + '/' + st.total + (st.query ? ' filtrés « ' + st.query + ' »' : '')
+        var line = 'Mix ' + (st.orderIndex + 1) + '/' + st.total + (st.query ? ' filtrés « ' + st.query + ' »' : '')
           + ' · ' + st.deck + ' · ' + (st.title || '—');
         if (st.next) line += ' — suite : ' + st.next;
         if (st.skipped) line += ' · ' + st.skipped + ' ignoré' + (st.skipped > 1 ? 's' : '');
@@ -1768,28 +1820,25 @@
     if (!item) return Promise.resolve(null);
     if (state.ephemeral) return Promise.resolve(setLocalItems([item], true));
     if (!available()) return Promise.resolve(null);
-    return api().fetch('/api/queue?duplicates=1', {
+    return callApi('/api/queue?duplicates=1', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ items: [item] }),
     })
-      .then(function (res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        return res.json();
-      })
-      .then(function (data) {
-        // Entrée ajoutée à la main : sa sonde repart de zéro (voir postItems).
-        var addedKey = chapterSourceKey(item);
-        if (addedKey) { delete state.chapterProbed[addedKey]; delete state.chapterApplied[addedKey]; }
-        return refresh().then(function () { return data; });
+      .then(function (result) {
+        if (!result.ok) {
+          showNotice(failureKey(result), null, function () { add(item); });
+          return null;
+        }
+        return refresh().then(function () { return result.data; });
       });
   }
 
-  function removeAt(index, button) {
+  function removeAt(entryIndex, button) {
     if (state.ephemeral) {
-      if (!Number.isInteger(index) || index < 0 || index >= state.items.length) return Promise.resolve();
+      if (!Number.isInteger(entryIndex) || entryIndex < 0 || entryIndex >= state.items.length) return Promise.resolve();
       var remaining = state.items.slice();
-      remaining.splice(index, 1);
+      remaining.splice(entryIndex, 1);
       setLocalItems(remaining);
       return Promise.resolve();
     }
@@ -1798,18 +1847,19 @@
       button.disabled = true;
       button.setAttribute('aria-busy', 'true');
     }
-    return api().fetch('/api/queue/' + encodeURIComponent(index), { method: 'DELETE' })
-      .then(function (res) {
-        // 404 = un autre client a déjà retiré la ligne : on resynchronise.
-        if (!res.ok && res.status !== 404) throw new Error('HTTP ' + res.status);
-        return refresh();
-      })
-      .catch(function (err) {
+    return callApi('/api/queue/' + encodeURIComponent(entryIndex), { method: 'DELETE' })
+      .then(function (result) {
         if (button) {
           button.disabled = false;
           button.removeAttribute('aria-busy');
         }
+        // 404 = un autre client a déjà retiré la ligne : on resynchronise.
+        if (result.ok || result.status === 404) return refresh();
+        // La ligne est toujours là (elle n'a jamais disparu de l'écran) : on
+        // remet le bouton en service et on dit pourquoi.
         render();
+        showNotice(failureKey(result), null, function () { removeAt(entryIndex, null); });
+        return null;
       });
   }
 
@@ -1852,9 +1902,17 @@
 
   // Une compilation arrive déployée : ses morceaux se lisent dans la playlist
   // sans avoir à deviner un chevron. Le clic sur `▾` replie ; seul l'état
-  // replié est mémorisé (`expanded[position] === false`), pour la session.
+  // replié est mémorisé, pour la session, sous la clé de l'ENTRÉE et non sous
+  // le rang affiché : filtrer la liste ou retirer une ligne ne doit pas
+  // replier la compilation voisine.
+  function expandedKey(position) {
+    var item = state.items[position];
+    var key = item ? entryKey(item) : '';
+    return key || ('#' + position);
+  }
+
   function isExpanded(position) {
-    return state.expanded[position] !== false;
+    return state.expanded[expandedKey(position)] !== false;
   }
 
   function toggleExpanded(position) {
@@ -1865,12 +1923,12 @@
     var siblings = els.body.querySelectorAll('.queue-chapter-row[data-position="' + position + '"]');
     var i;
     if (isExpanded(position)) {
-      state.expanded[position] = false;
+      state.expanded[expandedKey(position)] = false;
       for (i = 0; i < siblings.length; i += 1) {
         if (siblings[i].parentNode) siblings[i].parentNode.removeChild(siblings[i]);
       }
     } else {
-      state.expanded[position] = true;
+      state.expanded[expandedKey(position)] = true;
       var nodes = buildChapterRows(state.items[position], position);
       var anchor = row;
       for (i = 0; i < nodes.length; i += 1) {
@@ -1963,36 +2021,33 @@
     if (!chapter) return Promise.resolve(false);
     var previous = chapterEnabled(chapter);
     chapter.enabled = !!value;
+    noteLocalWrite();
     paintChapterIncluded(position, chapterIndex, chapter.enabled);
     if (state.ephemeral || !available()) {
       if (state.ephemeral) persistMobileQueue();
       return Promise.resolve(true);
     }
-    return api().fetch('/api/queue/' + encodeURIComponent(Number(item.index)) + '/chapters', {
+    return callApi('/api/queue/' + encodeURIComponent(Number(item.index)) + '/chapters', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chapters: tracks }),
     })
-      .then(function (res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        return true;
-      })
-      .catch(function (err) {
+      .then(function (result) {
+        if (result.ok) { markRendered(); return true; }
+        // La case revient à son état réel : l'écran ne garde jamais une
+        // sélection que le serveur n'a pas enregistrée.
         chapter.enabled = previous;
         paintChapterIncluded(position, chapterIndex, previous);
-        if (window.console) console.warn('queue-panel: sélection de piste non enregistrée — ' + (err && err.message ? err.message : err));
+        showNotice(failureKey(result), null, function () { setChapterEnabled(position, chapterIndex, value); });
         return false;
       });
   }
 
-  // Structure d'une compilation : cache client par source, jamais deux
-  // requêtes pour la même source. Un MP3 local porte sa structure dans ses
-  // frames CHAP ; une vidéo la porte dans ses chapitres YouTube (ou dans le MP3
-  // du cache, côté serveur).
+  // Lecture à la demande de la structure d'une compilation (fiche
+  // d'information). Aucune écriture, aucun cache client : le serveur est le
+  // seul auteur, et il a déjà son propre cache disque (`readChaptersCache`).
   function fetchChapters(item) {
     if (!item) return Promise.resolve([]);
-    var key = chapterSourceKey(item);
-    if (state.chapterCache[key]) return Promise.resolve(state.chapterCache[key]);
     if (state.ephemeral || !available()) return Promise.resolve([]);
     var url;
     if (item.src === 'local') {
@@ -2002,76 +2057,25 @@
       if (!item.id) return Promise.resolve([]);
       url = '/api/chapters/' + encodeURIComponent(item.id) + '?src=' + (item.src === 'sc' ? 'sc' : 'yt');
     }
-    return api().fetch(url, { cache: 'no-store' })
-      .then(function (res) { return res.ok ? res.json() : null; })
+    return callApi(url, { cache: 'no-store' })
+      .then(function (result) { return result.ok ? result.data : null; })
       .then(function (body) {
         var tracks = body && Array.isArray(body.tracks)
           ? body.tracks.filter(function (track) {
             return track && Number(track.end) > Number(track.start);
           })
           : [];
-        // Un résultat vide n'est pas mémorisé : le serveur peut être en train
-        // d'analyser, ou la réponse arriver avant le fichier. Sans cela, une
-        // seule réponse vide condamnait la fiche pour toute la session.
-        if (tracks.length) state.chapterCache[key] = tracks;
         return tracks;
       })
       .catch(function () { return []; });
   }
 
-  function findPositionByKey(key) {
-    for (var i = 0; i < state.items.length; i += 1) {
-      if (chapterSourceKey(state.items[i]) === key) return i;
-    }
-    return -1;
-  }
-
-  // Enregistre la structure sur l'entrée de playlist (elle reste UNE entrée :
-  // l'index ne bouge pas). Le déploiement devient disponible au rendu suivant.
-  function saveChapters(key, tracks) {
-    var position = findPositionByKey(key);
-    if (position < 0 || !tracks || tracks.length < 2) return Promise.resolve(false);
-    var item = state.items[position];
-    item.chapters = tracks;
-    if (state.ephemeral) {
-      persistMobileQueue();
-      if (state.open) render();
-      return Promise.resolve(true);
-    }
-    if (!available()) return Promise.resolve(false);
-    return api().fetch('/api/queue/' + encodeURIComponent(Number(item.index)) + '/chapters', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chapters: tracks }),
-    })
-      .then(function (res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        // Un rafraîchissement de 3 s déjà en vol peut avoir remplacé
-        // `state.items` pendant la requête : la structure est réappliquée sur
-        // l'entrée courante avant de repeindre, sinon le déploiement
-        // n'apparaîtrait qu'au sondage suivant.
-        var at = findPositionByKey(key);
-        if (at >= 0) state.items[at].chapters = tracks;
-        if (state.open) render();
-        return true;
-      })
-      .catch(function (err) {
-        if (window.console) console.warn('queue-panel: structure de compilation non enregistrée — ' + (err && err.message ? err.message : err));
-        return false;
-      });
-  }
-
-  // Chauffe en tâche de fond : une compilation montre son déploiement sans
-  // qu'on ouvre sa fiche. Une requête par source et par session, sérialisée.
+  // Sources déjà demandées dans cette session : une seule requête par source,
+  // jamais une tempête au chargement d'une playlist de 1 200 lignes.
+  var chaptersAsked = Object.create(null);
+  // En deçà de ce seuil, une vidéo n'est pas une compilation : elle se joue
+  // d'un bout à l'autre, et une requête réseau pour rien est du bruit.
   var CHAPTER_PROBE_MIN_SEC = 900;
-  // Sonde en échec ou vide : nouvel essai après ce délai, au plus trois fois
-  // par source et par session (un refus anti-bot ne doit pas bloquer la
-  // playlist, une analyse encore en cours doit pouvoir aboutir).
-  var CHAPTER_PROBE_RETRY_MS = 45000;
-  var CHAPTER_PROBE_TRIES = 3;
-  // Réapplication d'une structure déjà connue : inutile de réécrire à chaque
-  // sondage de 3 s tant que le serveur n'a pas encore répondu.
-  var CHAPTER_APPLY_RETRY_MS = 5000;
 
   function worthProbing(item) {
     if (!item) return false;
@@ -2083,36 +2087,56 @@
     return Number(item.duration) >= CHAPTER_PROBE_MIN_SEC || !Number(item.duration);
   }
 
-  function warmChapters() {
-    if (state.ephemeral || !available() || state.chapterProbing) return;
+  // Demande la résolution d'une entrée au serveur ; rend la réponse, ou null si
+  // la requête a échoué. Idempotent côté serveur : une entrée déjà structurée
+  // répond `unchanged` sans rien relire.
+  function requestResolve(item) {
+    if (!item || state.ephemeral || !available()) return Promise.resolve(null);
+    // Une couche réseau qui lève (ou qui refuse) ne doit jamais interrompre le
+    // rendu de la liste : la demande de structure est un bonus, pas un préalable.
+    try {
+      // Sonde de fond : un échec ne mérite pas d'avis (l'utilisateur n'a rien
+      // demandé), il redevient demandable au sondage suivant.
+      return callApi('/api/queue/' + encodeURIComponent(Number(item.index)) + '/chapters/resolve', { method: 'POST' })
+        .then(function (result) { return result.ok ? result.data : null; })
+        .catch(function () { return null; });
+    } catch (_) {
+      return Promise.resolve(null);
+    }
+  }
+
+  // Clé de la mémoire : l'INSTANCE de l'entrée, pas la source. Une compilation
+  // retirée puis remise est une nouvelle entrée (nouvel `addedAt`) : elle doit
+  // pouvoir redemander sa structure sans qu'on ait à réinitialiser quoi que ce
+  // soit à l'ajout — c'était la cause de « la liste n'apparaît qu'une fois ».
+  function chaptersKey(item) {
+    return chapterSourceKey(item) + '#' + String(Number(item.addedAt) || 0);
+  }
+
+  function askChapters(item, key) {
+    chaptersAsked[key] = true;
+    requestResolve(item).then(function (body) {
+      // Échec réseau ou serveur : la source redevient demandable, le sondage
+      // suivant réessaie. Un refus définitif (`unchanged`) ne se redemande pas.
+      if (!body) { delete chaptersAsked[key]; return; }
+      if (!body.unchanged) refresh();
+    });
+  }
+
+  // Structure d'une compilation : une demande par source et par session, et
+  // c'est le SERVEUR qui écrit — dans le fichier, puis dans l'entrée. Le client
+  // ne fait que demander et relire, donc plus de cache client servant de vérité
+  // (c'était la cause de « la liste n'apparaît qu'une fois »).
+  function requestChapters() {
+    if (state.ephemeral || !available()) return;
     for (var i = 0; i < state.items.length; i += 1) {
       var item = state.items[i];
       if (!worthProbing(item) || chaptersOf(item).length > 1) continue;
-      var key = chapterSourceKey(item);
-      if (state.chapterCache[key]) {
-        // Structure déjà connue dans cette session : elle est réappliquée sur
-        // l'entrée. Sans cela, vider la playlist puis remettre la même
-        // compilation laissait une entrée sans pistes — le cache bloquait la
-        // sonde et rien n'écrivait la structure sur la nouvelle entrée.
-        var applied = Number(state.chapterApplied[key]) || 0;
-        if (!applied || Date.now() - applied > CHAPTER_APPLY_RETRY_MS) {
-          state.chapterApplied[key] = Date.now();
-          saveChapters(key, state.chapterCache[key]);
-        }
-        continue;
-      }
-      var probe = state.chapterProbed[key];
-      if (probe && (probe.tries >= CHAPTER_PROBE_TRIES || Date.now() - probe.at < CHAPTER_PROBE_RETRY_MS)) continue;
-      state.chapterProbed[key] = { at: Date.now(), tries: (probe ? probe.tries : 0) + 1 };
-      state.chapterProbing = fetchChapters(item).then(function (tracks) {
-        state.chapterProbing = null;
-        return tracks.length > 1 ? saveChapters(key, tracks) : null;
-      }).catch(function () {
-        state.chapterProbing = null;
-        // Un échec ne condamne pas l'entrée pour la session : le prochain
-        // rafraîchissement peut réessayer.
-        delete state.chapterProbed[key];
-      });
+      var key = chaptersKey(item);
+      if (chaptersAsked[key]) continue;
+      // Une seule demande par cycle de rafraîchissement : une playlist de
+      // 1 200 lignes ne déclenche jamais une tempête de requêtes.
+      askChapters(item, key);
       return;
     }
   }
@@ -2123,6 +2147,7 @@
     var previous = item.included !== false;
     var next = !!value;
     item.included = next;
+    noteLocalWrite();
     paintIncluded(position, next);
     renderMixUi();
     syncIncludeVisible();
@@ -2130,21 +2155,18 @@
       if (state.ephemeral) persistMobileQueue();
       return Promise.resolve(true);
     }
-    return api().fetch('/api/queue/' + encodeURIComponent(Number(item.index)), {
+    return callApi('/api/queue/' + encodeURIComponent(Number(item.index)), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ included: next }),
     })
-      .then(function (res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        return true;
-      })
-      .catch(function (err) {
+      .then(function (result) {
+        if (result.ok) { markRendered(); return true; }
         item.included = previous;
         paintIncluded(position, previous);
         renderMixUi();
         syncIncludeVisible();
-        if (window.console) console.warn('queue-panel: inclusion non enregistrée — ' + (err && err.message ? err.message : err));
+        showNotice(failureKey(result), null, function () { setIncludedAt(position, next); });
         return false;
       });
   }
@@ -2179,26 +2201,24 @@
     item.cueAt = next.cueAt;
     item.cueEndAt = next.cueEndAt;
     item.cueFit = next.cueFit;
+    noteLocalWrite();
     paintCue(position);
     if (state.ephemeral || !available()) {
       if (state.ephemeral) persistMobileQueue();
       return Promise.resolve(true);
     }
-    return api().fetch('/api/queue/' + encodeURIComponent(Number(item.index)), {
+    return callApi('/api/queue/' + encodeURIComponent(Number(item.index)), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(next),
     })
-      .then(function (res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        return true;
-      })
-      .catch(function (err) {
+      .then(function (result) {
+        if (result.ok) { markRendered(); return true; }
         item.cueAt = previous.cueAt;
         item.cueEndAt = previous.cueEndAt;
         item.cueFit = previous.cueFit;
         paintCue(position);
-        if (window.console) console.warn('queue-panel: bornes non enregistrées — ' + (err && err.message ? err.message : err));
+        showNotice(failureKey(result), null, function () { setCues(position, cues); });
         return false;
       });
   }
@@ -2215,6 +2235,7 @@
     });
     var indices = positions.map(function (position) { return Number(state.items[position].index); });
     if (els.includeVisible) els.includeVisible.disabled = true;
+    noteLocalWrite();
     changes.forEach(function (change) {
       state.items[change.position].included = next;
       paintIncluded(change.position, next);
@@ -2225,22 +2246,19 @@
       syncIncludeVisible();
       return Promise.resolve(true);
     }
-    return api().fetch('/api/queue/included', {
+    return callApi('/api/queue/included', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ indices: indices, included: next }),
     })
-      .then(function (res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        return refresh().then(function () { return true; });
-      })
-      .catch(function (err) {
+      .then(function (result) {
+        if (result.ok) { markRendered(); return refresh().then(function () { return true; }); }
         changes.forEach(function (change) {
           state.items[change.position].included = change.included;
           paintIncluded(change.position, change.included);
         });
         renderMixUi();
-        if (window.console) console.warn('queue-panel: inclusion groupée non enregistrée — ' + (err && err.message ? err.message : err));
+        showNotice(failureKey(result), null, function () { setIncludedVisible(); });
         return false;
       })
       .then(function (result) {
@@ -2269,7 +2287,7 @@
     setIncludedAt(position, target.checked);
   }
 
-  function take(index) { return removeAt(index); }
+  function take(entryIndex) { return removeAt(entryIndex); }
 
   // ===== Sauvegarde / chargement JSON =====
   // Même méthode que la sauvegarde MP3 (§19.4) : Blob + lien <a download>;
@@ -2371,11 +2389,11 @@
     return save.save(new window.Blob([text], { type: 'application/json' }), name)
       .then(function (result) {
         var where = typeof save.label === 'function' ? save.label(result) : '';
-        folderNotice('playlist.exportSaved', { path: where || name });
+        showNotice('playlist.exportSaved', { path: where || name });
         return folderWrite.then(function () { return true; });
       })
       .catch(function () {
-        folderNotice('playlist.exportFailed');
+        showNotice('playlist.exportFailed');
         return folderWrite.then(function () { return false; });
       });
   }
@@ -2400,12 +2418,14 @@
       return Promise.resolve(true);
     }
     if (!available()) return Promise.resolve(false);
-    return api().fetch('/api/queue', { method: 'DELETE' })
-      .then(function (res) { return res.ok; })
-      .then(function (ok) {
-        return refresh().then(function () { return ok; });
-      })
-      .catch(function () { return false; });
+    return callApi('/api/queue', { method: 'DELETE' })
+      .then(function (result) {
+        if (!result.ok) {
+          showNotice(failureKey(result), null, function () { clearAll(); });
+          return false;
+        }
+        return refresh().then(function () { return true; });
+      });
   }
 
   // Le mix automatique suit la playlist : la liste vidée le désarme. Sans
@@ -2468,28 +2488,18 @@
   }
 
   function postItems(items, allowDuplicates, skipRefresh, throwOnError) {
-    return api().fetch('/api/queue' + (allowDuplicates ? '?duplicates=1' : ''), {
+    return callApi('/api/queue' + (allowDuplicates ? '?duplicates=1' : ''), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ items: items }),
     })
-      .then(function (res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        return res.json();
-      })
-      .then(function (data) {
-        // Entrées (re)ajoutées : leur sonde repart de zéro. Une compilation
-        // vidée puis remise doit pouvoir redemander ses pistes, même après
-        // trois tentatives infructueuses plus tôt dans la session.
-        (items || []).forEach(function (entry) {
-          var key = chapterSourceKey(entry);
-          if (key) { delete state.chapterProbed[key]; delete state.chapterApplied[key]; }
-        });
-        return skipRefresh ? data : refresh().then(function () { return data; });
-      })
-      .catch(function (err) {
-        if (throwOnError) throw err;
-        return null;
+      .then(function (result) {
+        if (!result.ok) {
+          showNotice(failureKey(result), null, function () { postItems(items, allowDuplicates); });
+          if (throwOnError) throw result;
+          return null;
+        }
+        return skipRefresh ? result.data : refresh().then(function () { return result.data; });
       });
   }
 
@@ -2540,9 +2550,9 @@
     if (!available()) return Promise.resolve(null);
     var batches;
     try { batches = chunkItems(items); } catch (_) { return Promise.resolve(null); }
-    return api().fetch('/api/queue', { method: 'DELETE' })
-      .then(function (res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
+    return callApi('/api/queue', { method: 'DELETE' })
+      .then(function (result) {
+        if (!result.ok) throw result;
       })
       .then(function () {
         return batches.reduce(function (chain, batch) {
@@ -2561,8 +2571,11 @@
           return { ok: true, count: items.length };
         });
       })
-      .catch(function (err) {
-        if (window.console) console.warn('queue-panel: playlist locale non synchronisée — ' + (err && err.message ? err.message : err));
+      .catch(function () {
+        // La liste locale reste celle de l'utilisateur (aucune perte). L'avis
+        // est affiché par `commitFolderItems`, qui sait distinguer un succès
+        // confirmé d'une synchronisation non confirmée : un second message ici
+        // ferait doublon.
         return null;
       });
   }
@@ -2581,8 +2594,8 @@
     return Promise.all([persistFolderItems(items, allowDuplicates), folderWrite]).then(function (results) {
       var data = results[0];
       var written = results[1];
-      if (written === false) folderNotice('playlist.folderWriteFailed');
-      else folderNotice(data ? successKey : 'playlist.folderServerFailed', { count: items.length });
+      if (written === false) showNotice('playlist.folderWriteFailed');
+      else showNotice(data ? successKey : 'playlist.folderServerFailed', { count: items.length });
       return data;
     });
   }
@@ -2620,36 +2633,101 @@
   // bloquante — elle exigeait un clic pour « Playlist reconstruite : 269
   // pistes », alors que le résultat est déjà visible dans la liste.
   var NOTICE_MS = 6000;
+  // Messages de repli : le catalogue i18n fait foi, ceci évite une clé brute à
+  // l'écran si un catalogue est en retard.
+  var NOTICE_TEXT = {
+    'playlist.folderTracksReplaced': 'Playlist reconstruite depuis le dossier : {{count}} pistes, playlist.json mis à jour.',
+    'playlist.folderNoAudio': 'Aucun morceau audio : playlist et playlist.json mis à jour, avec 0 piste.',
+    'playlist.folderWriteFailed': 'Playlist créée depuis le dossier, mais impossible de mettre à jour playlist.json.',
+    'playlist.folderServerFailed': 'Playlist et playlist.json mises à jour localement, mais la synchronisation du serveur n’a pas pu être confirmée.',
+    'playlist.exportSaved': 'Playlist exportée : {{path}}',
+    'playlist.exportFailed': 'Export de la playlist impossible.',
+    'playlist.folderOperationFailed': 'Impossible de lire le dossier sélectionné.',
+    'playlist.retry': 'Réessayer',
+    'playlist.serverUnreachable': 'Serveur local injoignable : la modification n’a pas été enregistrée.',
+    'playlist.serverTimeout': 'Le serveur local ne répond pas : la modification n’a pas été enregistrée.',
+    'playlist.serverRefused': 'Le serveur a refusé la modification.',
+  };
+
+  // Cause de transport → clé de message. L'utilisateur voit une cause, jamais
+  // un texte d'exception ni la valeur d'un `HTTP 500`.
+  var FAILURE_KEYS = {
+    unavailable: 'playlist.serverUnreachable',
+    network: 'playlist.serverUnreachable',
+    timeout: 'playlist.serverTimeout',
+    http: 'playlist.serverRefused',
+  };
+
+  function failureKey(failure) {
+    return FAILURE_KEYS[(failure && failure.code) || ''] || 'playlist.serverRefused';
+  }
+
+  function noticeText(key, params) {
+    var message = window.I18n && typeof window.I18n.t === 'function'
+      ? window.I18n.t(key, params)
+      : String(NOTICE_TEXT[key] || NOTICE_TEXT['playlist.folderOperationFailed']);
+    return String(message || '').replace(/\{\{(\w+)\}\}/g, function (match, name) {
+      return params && params[name] !== undefined ? String(params[name]) : match;
+    });
+  }
+
+  // Le texte vit dans un `<span>` : sans cela, écrire le message effacerait le
+  // bouton « Réessayer » qui l'accompagne.
+  function noticeTextNode() {
+    if (!els.notice) return null;
+    var existing = els.notice.querySelector('.queue-notice-text');
+    if (existing) return existing;
+    els.notice.textContent = '';
+    var text = document.createElement('span');
+    text.className = 'queue-notice-text';
+    els.notice.appendChild(text);
+    return text;
+  }
+
+  function noticeRetry(action) {
+    if (!els.notice) return;
+    var button = els.notice.querySelector('.queue-notice-retry');
+    if (!action) { if (button) button.remove(); return; }
+    if (!button) {
+      button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'queue-notice-retry';
+      els.notice.appendChild(button);
+    }
+    button.textContent = noticeText('playlist.retry');
+    button.onclick = function (event) {
+      event.stopPropagation();
+      hideNotice();
+      action();
+    };
+  }
 
   function hideNotice() {
     if (state.noticeTimer) { clearTimeout(state.noticeTimer); state.noticeTimer = null; }
-    if (els.notice) { els.notice.hidden = true; els.notice.textContent = ''; }
+    if (!els.notice) return;
+    els.notice.hidden = true;
+    var text = els.notice.querySelector('.queue-notice-text');
+    if (text) text.textContent = '';
+    else els.notice.textContent = '';
+    noticeRetry(null);
   }
 
-  function folderNotice(key, params) {
-    var messages = {
-      'playlist.folderTracksReplaced': 'Playlist reconstruite depuis le dossier : {{count}} pistes, playlist.json mis à jour.',
-      'playlist.folderNoAudio': 'Aucun morceau audio : playlist et playlist.json mis à jour, avec 0 piste.',
-      'playlist.folderWriteFailed': 'Playlist créée depuis le dossier, mais impossible de mettre à jour playlist.json.',
-      'playlist.folderServerFailed': 'Playlist et playlist.json mises à jour localement, mais la synchronisation du serveur n’a pas pu être confirmée.',
-      'playlist.exportSaved': 'Playlist exportée : {{path}}',
-      'playlist.exportFailed': 'Export de la playlist impossible.',
-      'playlist.folderOperationFailed': 'Impossible de lire le dossier sélectionné.',
-    };
-    var message = window.I18n && typeof window.I18n.t === 'function'
-      ? window.I18n.t(key, params)
-      : String(messages[key] || messages['playlist.folderOperationFailed'])
-        .replace(/\{\{(\w+)\}\}/g, function (match, name) {
-          return params && params[name] !== undefined ? String(params[name]) : match;
-        });
+  // Un avis dans la popup : une ligne, jamais une alerte bloquante. Sans action
+  // il s'efface seul au bout de 6 s ; avec une action (« Réessayer ») il reste
+  // tant qu'on ne l'a pas utilisée ou fermée — une panne ne doit pas disparaître
+  // avant d'avoir été lue.
+  function showNotice(key, params, action) {
     if (!els.notice) return;
-    if (state.noticeTimer) clearTimeout(state.noticeTimer);
+    var text = noticeTextNode();
+    if (!text) return;
+    if (state.noticeTimer) { clearTimeout(state.noticeTimer); state.noticeTimer = null; }
     // Vider d'abord : deux avis de même texte se succèdent (deux dossiers
     // enchaînés), et le second doit réapparaître comme un avis neuf.
-    els.notice.textContent = '';
-    els.notice.textContent = message;
+    text.textContent = '';
+    text.textContent = noticeText(key, params);
+    noticeRetry(action);
     els.notice.hidden = false;
-    state.noticeTimer = setTimeout(hideNotice, NOTICE_MS);
+    if (!action) state.noticeTimer = setTimeout(hideNotice, NOTICE_MS);
   }
 
   function addFolderRows(FL) {
@@ -2694,7 +2772,7 @@
       return addFolderRows(FL);
     }).catch(function (err) {
       if (window.console) console.warn('queue-panel: dossier ignoré — ' + (err && err.message ? err.message : err));
-      folderNotice('playlist.folderOperationFailed');
+      showNotice('playlist.folderOperationFailed');
       return null;
     });
   }
@@ -2746,9 +2824,9 @@
     }
     var button = target.closest('.queue-del');
     if (!button || !els.body.contains(button)) return;
-    var index = Number(button.dataset.index);
-    if (!Number.isInteger(index) || index < 0) return;
-    removeAt(index, button);
+    var entryIndex = Number(button.dataset.index);
+    if (!Number.isInteger(entryIndex) || entryIndex < 0) return;
+    removeAt(entryIndex, button);
   }
 
   function startTimer() {
@@ -2981,6 +3059,9 @@
 
   window.QueuePanel = {
     init: init,
+    // Une seule fonction d'identité pour tout le programme : le mix et les
+    // decks s'y rapportent au lieu d'en entretenir une copie.
+    entryKey: entryKey,
     open: open,
     close: close,
     refresh: refresh,

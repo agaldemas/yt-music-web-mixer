@@ -6,6 +6,10 @@
  * éphémère, bornée) et de `prefetchQueue` (chauffe de métadonnées) — ici on
  * ne traite rien, on retient une intention, et l'ordre compte.
  *
+ * Rangs : `entryIndex` = rang dans ce fichier, le seul qu'une mutation
+ * accepte (`orderIndex` et `rowIndex` appartiennent au mix et à l'affichage,
+ * jamais au stockage).
+ *
  * Persistée dans ./cache/queue.json (hors de cache/audio, donc jamais
  * élaguée par le cacheManager) : un redémarrage du serveur ne perd pas la
  * playlist. Écriture atomique (tmp + rename), sérialisée, et GROUPÉE : une

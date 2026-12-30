@@ -302,7 +302,11 @@
     "infoSource": "Source",
     "infoVideoId": "ID YouTube",
     "infoUrl": "URL",
-    "chaptersTitle": "Pistes de la compilation"
+    "chaptersTitle": "Pistes de la compilation",
+    "retry": "Réessayer",
+    "serverUnreachable": "Serveur local injoignable : la modification n’a pas été enregistrée.",
+    "serverTimeout": "Le serveur local ne répond pas : la modification n’a pas été enregistrée.",
+    "serverRefused": "Le serveur a refusé la modification."
   },
   "identify": {
     "title": "Processus d’identification",

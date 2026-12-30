@@ -5,6 +5,15 @@
  * téléchargent rien : elles décrivent l'intention de lecture et laissent le
  * client décider quand extraire (`POST /api/prepare/:id`).
  *
+ * Convention d'indexation — trois espaces, jamais confondus :
+ *   `entryIndex`  rang d'une entrée dans le fichier de playlist (SEUL espace
+ *                 valable pour `PATCH`/`DELETE` ; c'est le `:index` des routes,
+ *                 nom hérité conservé pour la compatibilité des URL) ;
+ *   `orderIndex`  rang dans le périmètre joué par le mix (entrées cochées) ;
+ *   `rowIndex`    rang affiché dans la popup (liste filtrée).
+ * Une route ne reçoit QUE `entryIndex` : un client qui envoie un rang filtré
+ * modifie la mauvaise entrée, et c'était le défaut à supprimer.
+ *
  * GET /api/queue répond avec tout ce qu'une page de gestion a besoin
  * d'afficher — position, identité, métadonnées, état du cache — sans jamais
  * déclencher d'appel réseau bloquant : les métadonnées viennent du cache
@@ -17,9 +26,13 @@
 
 const express = require('express');
 const path = require('path');
-const { ROOT, RE_VIDEOID } = require('../config');
+const { ROOT, RE_VIDEOID, limits } = require('../config');
 const { RE_SOUND_CLOUD_ID } = require('../soundcloud');
 const { hasCached, cachePathFor } = require('../extract');
+const { detectRoot, resolveFile } = require('../library');
+const {
+  readFileChapters, readFileYouTubeId, embedFileChapters, analyzeChapters,
+} = require('../youtube-chapters');
 const { readMetaCache } = require('../youtube-meta');
 const { schedulePrefetch } = require('../prefetch');
 const progress = require('../progress');
@@ -126,9 +139,117 @@ function describe(entry) {
   };
 }
 
+// Fichier de playlist : `QUEUE_FILE` laisse un test travailler sur une copie
+// temporaire au lieu de `cache/queue.json`, qui appartient à l'utilisateur.
+const QUEUE_FILE = process.env.QUEUE_FILE || path.join(ROOT, 'cache', 'queue.json');
+
+// Structure d'une compilation attachée à une entrée, dans l'ordre de vérité :
+//   1. les frames CHAP du fichier (MP3 de la bibliothèque, ou MP3 déjà en cache) ;
+//   2. les chapitres YouTube (`yt-dlp -J`), pour une vidéo ou pour un MP3 local
+//      qui porte encore l'URL d'origine dans ses tags ;
+//   3. les horodatages de la description, produits par `analyzeChapters`.
+//
+// Le serveur est le SEUL auteur : il écrit la structure dans le fichier au
+// passage puis dans l'entrée de playlist. Un client n'a jamais à écrire
+// `chapters` pour que les pistes apparaissent — il demande, puis relit.
+async function resolveEntryChapters(entry, analyze) {
+  if (!entry) return { tracks: [], source: 'none', warnings: [] };
+  // SoundCloud ne publie pas de chapitres : liste vide, pas un refus.
+  if (entry.src === 'sc') return { tracks: [], source: 'none', warnings: ['unsupported-source'] };
+
+  let file = '';
+  if (entry.src === 'local') {
+    const root = detectRoot(limits.musicRoot);
+    file = root ? resolveFile(root, entry.path) : '';
+    if (!file) {
+      return { error: { status: 404, code: 'library-no-file', message: 'Fichier introuvable.' } };
+    }
+  } else if (hasCached(entry.id)) {
+    file = cachePathFor(entry.id);
+  }
+
+  if (file) {
+    const fromFile = readFileChapters(file);
+    if (fromFile.length > 1) return { tracks: fromFile, source: 'file', warnings: [] };
+  }
+
+  const id = entry.src === 'yt' ? entry.id : (file ? readFileYouTubeId(file) : '');
+  if (!id) return { tracks: [], source: 'none', warnings: [] };
+
+  try {
+    const found = await analyze(id);
+    const tracks = Array.isArray(found && found.tracks) ? found.tracks : [];
+    // Le découpage est sauvegardé dans le fichier, pas seulement dans la
+    // playlist (idempotent : `embedFileChapters` ne réécrit pas le même).
+    if (tracks.length > 1 && file) {
+      try { embedFileChapters(file, tracks); } catch (_) { /* verrouillé : la structure reste utile */ }
+    }
+    return {
+      tracks,
+      source: (found && found.source) || 'yt-chapters',
+      warnings: (found && Array.isArray(found.warnings)) ? found.warnings : [],
+    };
+  } catch (err) {
+    return {
+      error: {
+        status: err.code === 'antibot' ? 451 : 502,
+        code: err.code || 'extract',
+        message: err.message || 'Chapitres indisponibles.',
+      },
+    };
+  }
+}
+
 module.exports = function register(app, ctx) {
-  const store = ctx.queueStore || createQueueStore({ file: path.join(ROOT, 'cache', 'queue.json') });
+  const store = ctx.queueStore || createQueueStore({ file: QUEUE_FILE });
   ctx.queueStore = store;
+  // Couture de test : la résolution passe par le module réel sauf si
+  // l'application en fournit un autre (même modèle que routes/youtube.js).
+  const analyze = (ctx && typeof ctx.analyzeChapters === 'function') ? ctx.analyzeChapters : analyzeChapters;
+
+  // --- POST /api/queue/:index/chapters/resolve ---
+  // Demande la structure d'une compilation. Idempotente : une entrée qui porte
+  // déjà ses pistes n'est ni relue ni réécrite (`unchanged: true`). C'est le
+  // seul chemin par lequel des pistes apparaissent — le client n'écrit jamais
+  // `chapters`, il demande et relit la playlist.
+  app.post('/api/queue/:index/chapters/resolve', async (req, res) => {
+    const index = Number(req.params.index);
+    if (!Number.isInteger(index) || index < 0) {
+      return res.status(400).json({ ok: false, error: 'Index invalide : entier positif attendu.', code: 'invalid-index' });
+    }
+    const entry = store.list()[index];
+    if (!entry) {
+      return res.status(404).json({ ok: false, error: 'Entrée absente de la playlist.', code: 'no-such-index' });
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    if (Array.isArray(entry.chapters) && entry.chapters.length > 1) {
+      return res.json({ ok: true, unchanged: true, source: 'entry', entry: describe(entry) });
+    }
+
+    const found = await resolveEntryChapters(entry, analyze);
+    if (found.error) {
+      return res.status(found.error.status).json({ ok: false, error: found.error.message, code: found.error.code });
+    }
+    const tracks = found.tracks.filter((track) => Number(track.end) > Number(track.start));
+    if (tracks.length < 2) {
+      // Rien à structurer : ce n'est pas une erreur, et la réponse le dit, sinon
+      // la page redemanderait indéfiniment la même entrée.
+      return res.json({ ok: true, unchanged: true, source: found.source, entry: describe(entry) });
+    }
+    try {
+      store.setChapters(index, tracks);
+    } catch (err) {
+      return res.status(err.status || 400).json({ ok: false, error: err.message, code: err.code || 'invalid' });
+    }
+    const updated = store.list()[index];
+    return res.json({
+      ok: true,
+      unchanged: false,
+      source: found.source,
+      warnings: found.warnings,
+      entry: describe(updated),
+    });
+  });
 
   // --- GET /api/queue ---
   app.get('/api/queue', (req, res) => {

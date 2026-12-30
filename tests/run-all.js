@@ -62,6 +62,7 @@ const TESTS = [
   'test_bpm_detector.js',
   'test_mixer_bar_layout.js',
   'test_local_api.js',
+  'test_queue_api.js',
   'test_music_recognition.js',
   'test_identify_routes.js',
   'test_identify_samples.js',
@@ -76,6 +77,9 @@ const TESTS = [
   'test_local_load.js',
   'test_track_waveform.js',
   'test_track_silence.js',
+  // Scénario navigateur (phase 0 de optimize-playlist.md) : six invariants de
+  // la playlist dans un vrai Chrome, `SKIP:` sans navigateur. Lent (~15 s).
+  'scenario-playlist.js',
 ];
 let failed = 0;
 for (const file of TESTS) {

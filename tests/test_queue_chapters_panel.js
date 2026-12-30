@@ -124,12 +124,12 @@ async function waitFor(predicate, label) {
   const entries = [
     makeEntry(0, { title: 'CULTURE (Roots Reggae)', duration: 4699 }),
     makeEntry(1, { id: 'single000001', title: 'Morceau simple', duration: 210 }),
-    // MP3 du dossier musique : sa structure est dans ses frames CHAP, lue par
-    // `/api/library/chapters`. Durée inconnue (0) : la sonde doit quand même
-    // avoir lieu, c'est le cas normal d'une compilation importée.
+    // MP3 du dossier musique : sa structure est dans ses frames CHAP, que le
+    // serveur lit et écrit sur l'entrée. Durée inconnue (0) : la demande doit
+    // quand même avoir lieu, c'est le cas normal d'une compilation importée.
     makeEntry(2, { src: 'local', id: 'Culture/compil.mp3', path: 'Culture/compil.mp3', title: 'Culture', duration: 0 }),
   ];
-  const calls = { chapters: [], patches: [], chapterFetch: [] };
+  const calls = { chapters: [], patches: [], chapterFetch: [], resolve: [] };
 
   const dom = new JSDOM('<!doctype html><html><body>' + HTML + '</body></html>', {
     url: 'http://127.0.0.1:5400/',
@@ -164,12 +164,35 @@ async function waitFor(predicate, label) {
       calls.chapterFetch.push(href);
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, source: 'file', tracks: TRACKS }) });
     }
+    if (method === 'POST' && /\/chapters\/resolve$/.test(href)) {
+      // Contrat du serveur : il décide de la structure et l'écrit sur l'entrée.
+      // Une entrée déjà structurée répond `unchanged`, un morceau simple aussi.
+      const index = Number(href.split('/api/queue/')[1].split('/')[0]);
+      const entry = entries[index];
+      calls.resolve.push({ url: href, index: index, id: entry ? entry.id : '' });
+      if (!entry) {
+        return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({ ok: false, code: 'no-such-index' }) });
+      }
+      if ((entry.chapters || []).length > 1) {
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, unchanged: true, source: 'entry', entry }) });
+      }
+      const tracks = /single/.test(entry.id) ? [] : TRACKS;
+      if (tracks.length > 1) entry.chapters = tracks.map((track) => Object.assign({}, track));
+      return Promise.resolve({
+        ok: true, status: 200,
+        json: () => Promise.resolve({
+          ok: true, unchanged: tracks.length < 2, source: tracks.length > 1 ? 'yt-chapters' : 'none', entry,
+        }),
+      });
+    }
     if (method === 'POST' && /\/api\/queue(\?|$)/.test(href)) {
       // Ajout : le serveur crée l'entrée SANS structure (elle arrive par la
       // sonde ou par le PATCH /chapters).
       const body = JSON.parse(String(options.body || '{}'));
       const added = (body.items || []).map((item) => {
-        const entry = makeEntry(entries.length, { id: item.id, src: item.src || 'yt', chapters: [] });
+        // `addedAt` neuf, comme `queue-store.pickFields` : c'est lui qui
+        // distingue une entrée remise d'une entrée déjà vue.
+        const entry = makeEntry(entries.length, { id: item.id, src: item.src || 'yt', chapters: [], addedAt: Date.now() });
         entries.push(entry);
         return entry;
       });
@@ -201,13 +224,15 @@ async function waitFor(predicate, label) {
   await waitFor(() => win.document.querySelectorAll('.queue-row').length === entries.length,
     entries.length + ' lignes de playlist');
 
-  // --- Sonde de fond : la compilation longue est structurée --------------
-  await waitFor(() => calls.patches.filter((call) => /\/api\/queue\/0\/chapters$/.test(call.url)).length >= 1,
-    'la sonde de fond enregistre la structure de la vidéo');
-  const warm = calls.patches.find((call) => /\/api\/queue\/0\/chapters$/.test(call.url)) || { chapters: [] };
-  ok(warm.chapters.length === 2, 'structure enregistrée par PATCH /chapters (' + warm.chapters.length + ')');
-  ok(calls.chapterFetch.length === 2, 'deux sondes seulement : la vidéo longue et le MP3 local (' + calls.chapterFetch.length + ')');
-  ok(/single/.test(calls.chapterFetch.join(',')) === false, 'le morceau de 3 min 30 n\'est pas sondé');
+  // --- Demande de résolution : le serveur est le seul auteur -------------
+  await waitFor(() => calls.resolve.length >= 1, 'une demande de résolution part pour la compilation');
+  const asked = calls.resolve.map((call) => call.index);
+  ok(new Set(asked).size === asked.length, 'aucune source demandée deux fois (' + JSON.stringify(asked) + ')');
+  ok(calls.resolve[0] && /^\/api\/queue\/0\/chapters\/resolve$/.test(calls.resolve[0].url),
+    'la demande porte l\'index de l\'entrée (' + (calls.resolve[0] && calls.resolve[0].url) + ')');
+  ok(calls.patches.filter((call) => /\/chapters$/.test(call.url)).length === 0,
+    'aucune écriture cliente de `chapters` : la structure vient du serveur');
+  await waitFor(() => entries[0].chapters.length === 2, 'le serveur a structuré la compilation');
 
   await waitFor(() => win.document.querySelector('.queue-row[data-position="0"] .queue-expand'),
     'la compilation vidéo est déployable');
@@ -292,9 +317,9 @@ async function waitFor(predicate, label) {
   // --- MP3 local : la structure vient du fichier ---------------------------
   await waitFor(() => win.document.querySelector('.queue-row[data-position="2"] .queue-expand'),
     'un MP3 local porteur de chapitres est déployable');
-  ok(calls.chapterFetch.some((href) => href.indexOf('/api/library/chapters?path=Culture%2Fcompil.mp3') === 0),
-    'la structure locale est lue par /api/library/chapters (URL observée : '
-    + JSON.stringify(calls.chapterFetch[calls.chapterFetch.length - 1]) + ')');
+  ok(calls.resolve.some((call) => call.index === 2),
+    'le MP3 local a sa demande de résolution (index observés : '
+    + JSON.stringify(calls.resolve.map((call) => call.index)) + ')');
   const localRow = win.document.querySelector('.queue-row[data-position="2"]');
   ok(!!localRow.querySelector('.queue-expand'), 'dépliant présent sur la ligne locale');
   const localChildren = win.document.querySelectorAll('.queue-chapter-row[data-position="2"]');
@@ -321,8 +346,9 @@ async function waitFor(predicate, label) {
     'compilation remise dans une playlist vidée : ses morceaux apparaissent');
   ok(win.document.querySelector('.queue-row[data-position="0"] .queue-expand'),
     'la compilation remise est déployable');
-  ok(calls.patches.filter((call) => /\/api\/queue\/0\/chapters$/.test(call.url)).length >= 2,
-    'la structure est réécrite sur la nouvelle entrée');
+  ok(calls.resolve.filter((call) => call.index === 0).length >= 2,
+    'la nouvelle entrée redemande sa structure au serveur ('
+    + calls.resolve.filter((call) => call.index === 0).length + ' demandes)');
 
   // --- Piste en cours de lecture : la ligne fille est mise en avant ------
   // Le cas signalé : seule la compilation parente était teintée.

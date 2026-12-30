@@ -68,9 +68,78 @@
     return healthPromise;
   }
 
+  // Enveloppe unique des appels d'API : un timeout dur, un seul retry sur un
+  // échec rejouable (réseau, timeout, 5xx, 429) et un résultat TYPÉ. Elle ne
+  // lève jamais : l'appelant décide de ce qu'il montre à l'utilisateur.
+  var REQUEST_TIMEOUT_MS = 8000;
+  var RETRYABLE_STATUS = [429, 500, 502, 503, 504];
+
+  function readBody(res) {
+    return res.text().then(function (text) {
+      if (!text) return null;
+      try { return JSON.parse(text); } catch (_) { return text; }
+    }).catch(function () { return null; });
+  }
+
+  function requestOnce(url, options, timeoutMs) {
+    var controller = typeof window.AbortController === 'function' ? new window.AbortController() : null;
+    var timedOut = false;
+    var timer = null;
+    var send = Object.assign({}, options);
+    if (controller) {
+      send.signal = controller.signal;
+      timer = setTimeout(function () {
+        timedOut = true;
+        try { controller.abort(); } catch (_) { /* déjà terminé */ }
+      }, timeoutMs);
+    }
+    function clear() { if (timer) { clearTimeout(timer); timer = null; } }
+    return authorizedFetch(url, send).then(function (res) {
+      return readBody(res).then(function (data) {
+        clear();
+        return {
+          ok: res.ok,
+          status: res.status,
+          data: data,
+          code: res.ok ? '' : 'http',
+          retryable: RETRYABLE_STATUS.indexOf(res.status) !== -1,
+        };
+      });
+    }, function (err) {
+      clear();
+      var message = String((err && err.message) || '');
+      return {
+        ok: false,
+        status: 0,
+        data: null,
+        // file://, session refusée, réseau coupé, délai : quatre causes, quatre
+        // messages côté interface, jamais un texte d'exception.
+        code: timedOut ? 'timeout' : (/file:|disponible en file:/.test(message) ? 'unavailable' : 'network'),
+        retryable: true,
+      };
+    });
+  }
+
+  function request(url, options) {
+    var opts = Object.assign({}, options || {});
+    var timeoutMs = Number(opts.timeoutMs) || REQUEST_TIMEOUT_MS;
+    var retries = opts.retries === undefined ? 1 : Math.max(0, Math.floor(Number(opts.retries) || 0));
+    delete opts.timeoutMs;
+    delete opts.retries;
+    function attempt(left) {
+      return requestOnce(url, opts, timeoutMs).then(function (result) {
+        if (result.ok || !result.retryable || left <= 0) return result;
+        return attempt(left - 1);
+      });
+    }
+    return attempt(retries);
+  }
+
   window.LocalAPI = {
     available: isHttp,
     fetch: authorizedFetch,
+    request: request,
+    requestTimeoutMs: REQUEST_TIMEOUT_MS,
     getToken: getToken,
     getHealth: getHealth,
   };

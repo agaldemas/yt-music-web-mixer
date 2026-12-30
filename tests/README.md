@@ -17,7 +17,7 @@ sinon il ne tourne jamais.
 ## Commandes
 
 ```bash
-npm test            # toute la suite (64 fichiers)
+npm test            # toute la suite (73 fichiers, scénario navigateur inclus)
 npm run check:syntax # node --check sur js/, server/, tests/
 npm run i18n:check   # cohérence des fichiers de locale
 npm run cov          # couverture V8 ligne à ligne (outil, jamais dans npm test)
@@ -25,6 +25,19 @@ npm run test:network # intégration Piped réelle : test_multi, test_audio_track
 ```
 
 Un seul fichier : `node tests/test_playlist_mix.js`.
+
+Scénario navigateur (six invariants de la playlist, un vrai Chrome) :
+
+```bash
+node tests/scenario-playlist.js
+```
+
+Il lance son propre Chrome headless (`--mute-audio`, profil temporaire, port
+DevTools dynamique) et monte son propre serveur : `QUEUE_FILE` et `MUSIC_ROOT`
+pointent sur un dossier temporaire, donc `cache/queue.json` de l'utilisateur
+n'est jamais touché. Sans Chrome (`CHROME_BIN` pour en désigner un) ou sans la
+fixture, il sort en `SKIP:` avec le code 0 — `SKIP` n'est pas un échec. Un
+`FAIL` affiche les valeurs mesurées et le code de sortie devient 1.
 
 ## Catalogue
 
@@ -70,6 +83,7 @@ Un seul fichier : `node tests/test_playlist_mix.js`.
 | `test_extract.js` | Cache d'extraction, dédoublonnage, arguments `yt-dlp`, classification d'erreurs |
 | `test_description_prefetch.js` | Préchargement authentifié des métadonnées : ordonnancement, dédoublonnage |
 | `test_task_queue.js` | File de tâches bornée : concurrence et ordonnancement |
+| `test_queue_api.js` | `LocalAPI.request` : timeout dur (AbortController), un seul retry sur réseau/timeout/5xx/429, aucun retry sur 400 ni 403, résultat typé `{ ok, status, data, code, retryable }` qui ne lève jamais, corps non JSON conservé, jeton local posé |
 | `test_local_api.js` | Jeton de session, injection d'en-tête, reprise sur 403 |
 | `test_messages.js` | Messages DJ : FIFO, arbitrage de claim, validation, expiration, protection API |
 
@@ -108,17 +122,18 @@ Un seul fichier : `node tests/test_playlist_mix.js`.
 | `test_queue_batching.js` | Écritures groupées : une seule écriture atomique par rafale |
 | `test_queue_routes.js` | Routes HTTP de la file, noms de fichiers pointés préservés |
 | `test_queue_rename.js` | Renommage d'une entrée : position conservée, chemin assaini |
-| `test_queue_panel.js` | Popup ♫ Playlist : recherche, coches, tête de playlist, rendu, métadonnées, vignettes (pochette locale relue après réassociation du dossier, miniature YouTube déduite de l'id), renommage local Android, suivi du morceau en cours hors fenêtre et verrou du filtre pendant le mix |
+| `test_queue_panel.js` | Popup ♫ Playlist : recherche, coches, tête de playlist, rendu, métadonnées, vignettes (pochette locale relue après réassociation du dossier, miniature YouTube déduite de l'id), renommage local Android, suivi du morceau en cours hors fenêtre, verrou du filtre pendant le mix, **écriture refusée** (retour arrière de la coche, avis avec bouton « Réessayer », reprise appliquée), deux compilations de même titre restant indépendantes (dépliées et après décalage des rangs) et filtre + ▶ jouant l'entrée de la ligne cliquée |
 | `test_playlist_covers.js` | Pochettes ID3 paresseuses des lignes locales ; sur Android, lecture Range de la pochette via `/api/mobile-folder/file` ; `retryMisses()` après réassociation du dossier |
 | `test_queue_row_play.js` | `▶` d'une ligne : voie libre et fondu vers elle ; sur mobile, sonde `HEAD` du fichier du dossier (`410` d'une clé démontée annoncée) |
 | `test_chapters_parse.js` | Structure d'une compilation : `chapters` yt-dlp, horodatages de description (titre puis temps ET temps puis titre), monotonie, garde de durée, numérotation interne, zéro artiste inventé |
-| `test_chapters_route.js` | `GET /api/chapters/:id` : contrat (`source`, `tracks`, `warnings`), liste vide en 200, `src=sc` sans yt-dlp, 400/451/502 ; `GET /api/library/chapters?path=` : pistes lues dans les frames `CHAP` d'un vrai MP3, 200 vide sans chapitres, chemin hors racine refusé |
+| `test_chapters_route.js` | `GET /api/chapters/:id` : contrat (`source`, `tracks`, `warnings`), liste vide en 200, `src=sc` sans yt-dlp, 400/451/502 ; `GET /api/library/chapters?path=` : pistes lues dans les frames `CHAP` d'un vrai MP3, 200 vide sans chapitres, chemin hors racine refusé ; `POST /api/queue/:index/chapters/resolve` : structure écrite sur l'entrée depuis le fichier, idempotence (`unchanged`, source `entry`), 404 entrée absente / fichier introuvable, 400 index invalide, 200 `none` quand il n'y a rien, MP3 tagué → vidéo d'origine (une analyse), 502 transmis sans rien écrire |
 | `test_queue_chapters.js` | `PATCH /api/queue/:index/chapters` : structure persistée sur l'entrée, index et nombre d'entrées inchangés, bornes incohérentes jetées, refus sans écriture |
-| `test_queue_chapters_panel.js` | Popup : sonde de fond, dépliant `▾`, lignes `.queue-chapter-row` hors `.queue-row`, titre complet + `début · durée`, `▶` d'une piste en `cueAt`/`cueEndAt`, piste **en cours** mise en avant (`.is-playing`, `aria-current`), enchaînement automatique de la piste suivante sur l'**autre** voie en fondu (`chainTrack`, bornes, dernière piste → rien), case par piste, section Pistes de la fiche, compilation remise après playlist vidée |
+| `test_queue_chapters_panel.js` | Popup : demande de résolution au serveur (une par entrée, aucune écriture cliente de `chapters`), dépliant `▾`, lignes `.queue-chapter-row` hors `.queue-row`, titre complet + `début · durée`, `▶` d'une piste en `cueAt`/`cueEndAt`, piste **en cours** mise en avant (`.is-playing`, `aria-current`), enchaînement automatique de la piste suivante sur l'**autre** voie en fondu (`chainTrack`, bornes, dernière piste → rien), case par piste, section Pistes de la fiche, compilation remise après playlist vidée |
 | `test_chapters_info_sheet.js` | Fiche : liste de pistes à la place de la description quand le morceau en porte, rubriques dupliquées (synopsis / Full description) retirées, `purl` conservé ; MP3 local sans `CHAP` mais avec URL YouTube → structure de la vidéo d'origine attachée |
 | `test_chapter_play_seek.js` | ▶ d'une piste de compilation : `seekTo(cueAt)` avant la lecture, `stopAt` = fin de la piste, mix jamais repris (`stop` appelé, `adopt` jamais), lecture sans rechargement sur la voie qui porte le fichier, fondu de bascule `fadeDeck(deck,0)` → `fadeDeck(deck,1)` ; entrée sans cue → aucun seek ; wrapper piped : `seekTo` avant chargement retenu (`pendingSeek`) et appliqué au `canplay` |
 | `test_id3_chapters.js` | Frames `CHAP`/`CTOC` sur un vrai MP3 : relecture interne **et** `ffprobe`, octets MPEG identiques, frames tierces préservées, v2.4 créé sans tag ; `readFileChapters`/`embedFileChapters` (numérotation retirée à la lecture, écriture idempotente) |
 | `test_playlist_mix.js` | Mix automatique A→B→A : alternance, préchargement, calendrier du fondu, périmètre ; tête du mix sur le morceau en cours d'une playlist de dossier (URL SAF) |
+| `scenario-playlist.js` | **Navigateur réel** (Chrome headless + CDP) : jouer une plage démarre à son cue et avance sans revenir à 0, la piste en cours est la seule marquée `.is-playing`, la suivante démarre sur l'autre voie à son cue, l'enchaînement s'arrête à la fin, les pistes reviennent après un vidage de playlist puis un réajout, la popup rouverte les montre déployées, et le filtre est verrouillé pendant le mix. `SKIP:` sans navigateur |
 
 ### UI, démarrage, séquenceur, mobile
 
@@ -166,7 +181,8 @@ Outils (lancer à la main) :
 | `coverage.js` | Couverture ligne à ligne depuis les dumps V8 (`npm run cov`) |
 | `run-all.js` | Enchaîne la suite et renvoie le statut agrégé |
 | `run-network.js` | Intégration réseau : `test_multi.js`, `test_audio_track.js` |
-| `cdp-runner.js` | Joue une page de test HTML dans Chrome headless via CDP (exige `ws`) |
+| `cdp-runner.js` | Joue une page de test HTML autonome dans Chrome headless via CDP (exige `ws`, Chrome déjà ouvert sur 9222) |
+| `scenario-playlist.js` | Scénario navigateur de la playlist ; il est **dans** `npm test`, et sort en `SKIP:` sans Chrome |
 
 Diagnostics et sondes, **non bloquants** (ils impriment une trace et sortent en
 0) : `test_scratch_release.js`, `test_scratch_detective.js`. Sondes réseau

@@ -302,7 +302,11 @@
     "infoSource": "Source",
     "infoVideoId": "YouTube ID",
     "infoUrl": "URL",
-    "chaptersTitle": "Compilation tracks"
+    "chaptersTitle": "Compilation tracks",
+    "retry": "Retry",
+    "serverUnreachable": "Local server unreachable: the change was not saved.",
+    "serverTimeout": "The local server is not responding: the change was not saved.",
+    "serverRefused": "The server refused the change."
   },
   "identify": {
     "title": "Identification process",

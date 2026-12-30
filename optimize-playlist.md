@@ -1,0 +1,576 @@
+# Optimiser la gestion des playlists — plan par phases
+
+> Référence : `CLAUDE.md` (architecture, conventions), `piped-enhancement-tasks-list.md` §26 à §45
+> (historique de la playlist), `improve-app.js.md` (même méthode de découpage), `tests/README.md`.
+
+## Demande
+
+« Fais une analyse critique de la structure et du fonctionnement du programme, pour voir s'il n'y a pas
+de moyen de simplifier toute la gestion des playlists, pour avoir un comportement stable et une
+meilleure tolérance aux erreurs rencontrées, pour améliorer l'UX. »
+
+## Constat mesuré (2026-12-30)
+
+```
+js/queue-panel.js     3 019 lignes   169 fonctions   34 drapeaux d'état   26 écouteurs
+js/playlist-mix.js    1 208 lignes    54 fonctions   29 drapeaux          29 garde-fous conditionnels
+js/deck-playback.js     498 lignes     7 fonctions de chargement/lecture
+js/app.js               981 lignes    15 usages de stopAt   27 drapeaux
+```
+
+Duplication mesurée :
+
+| Ce qui est dupliqué | Mesure | Où |
+|---|---:|---|
+| « Qui joue quoi » | 55 accès sur **5 stockages** (`nowPlaying`, `videoIds`, `lastLocalPath`, `localQueuePaths`, `currentVideoId`) | queue-panel 15, deck-playback 12, app 11, playlist-mix 10, message-send 7 |
+| Bornes de lecture | **210 accès** (`cueAt`, `cueEndAt`, `stopAt`, `audibleEnd`, `headSilence`) | 5 modules |
+| Identité d'une piste | **9 fonctions** (`entryKey`, `itemKey`, `chapterSourceKey`, `deckHas`, `entryOnDeck`, `locateEntry`, `deckHoldsItem`, `chapterAt`) | `entryKey` et `itemKey` existent en double |
+| Index | **67 usages**, **3 espaces** (index d'entrée serveur, position cochée, rang filtré) | 3 modules |
+| Chemins de lecture | **8 entrées** distinctes | `playQueueItem`, `chainTrack`, `loadEntry`, `cueTrack`, `loadLocalFile`, `loadLocalUrl`, `loadQueuedLocalFile`, `resumeFrom` |
+| Appels playlist | **17 appels `api().fetch('/api/queue…)`** ; `LocalAPI.authorizedFetch` pose le jeton et ne rejoue qu'un 403, sans timeout, sans abort, sans résultat typé | queue-panel |
+| Erreurs avalées | **29 `catch`**, dont 6 qui ne font qu'un `console.warn` | queue-panel |
+
+### Les cinq causes structurelles
+
+1. **L'entrée est à la fois donnée et objet d'interface.** Elle porte des champs métier (`id`, `src`,
+   `path`, `cueAt`, `cueEndAt`, `included`, `cueFit`) et l'interface y accroche ses caches (`expanded`,
+   `chapterCache`, `chapterSaving`, `chapterProbed`, `followKey`, `signature`). Un cache d'affichage
+   finit par servir de vérité métier — c'est la cause exacte de « la liste ne s'affiche qu'une fois »,
+   et le garde horodaté ajouté dessus est un pansement.
+2. **Les bornes existent sous quatre noms pour la même chose.** Un extrait, c'est un intervalle
+   `{début, fin}`. Aujourd'hui : `cueAt`/`cueEndAt` sur l'entrée, `stopAt` sur la voie,
+   `audibleEnd`/`headSilence` dans la mesure, reconvertis les uns dans les autres par chaque module.
+   C'est la cause de « ça revient au début » : deux modules réécrivent les mêmes bornes.
+3. **« Qui joue quoi » est deviné, jamais su.** Chaque module refait sa détection (`deckHoldingItem`,
+   `deckHas`, `entryOnDeck`, `paintChapterRows`). Chaque correctif a invalidé le diagnostic précédent.
+4. **La coordination lecture / mix / enchaînement est un protocole implicite** : `handoff`, `adopt`,
+   `release`, `takeover`, `resumeFrom`, `trackChain`, avec `manual`, `gen`, `fading`, `scheduled`,
+   `ready`, `expected` — 29 conditions le protègent. Un besoin nouveau (la bascule de voie) s'est
+   ajouté comme un sixième mécanisme en parallèle. Les tests jsdom passaient parce qu'ils testaient
+   chaque mécanisme isolément, jamais leur interaction.
+5. **Trois espaces d'index se confondent** sous le même nom `index` : entrée serveur (PATCH), position
+   cochée (mix), rang filtré (DOM).
+
+## Décisions de cadrage (à ne pas rouvrir en cours de route)
+
+1. **Deux concepts, et ils suffisent** : une **entrée** (donnée pure) et un **span** `{from, to}`
+   (seule façon d'exprimer des bornes, de la piste de compilation à la fin mesurée).
+2. **Une voie a un propriétaire, un seul** : `manual`, `mix`, `chain` ou aucun. `nowPlaying`,
+   `videoIds`, `lastLocalPath` deviennent des **sorties** du runtime, plus jamais lues par du code de
+   décision.
+3. **Une intention par action.** `play(entry, span, {fade})`, `startMix`, `stop`, `skip`. Un seul
+   réducteur choisit la voie, le chargement et le fondu. Aucun module ne joue « en passant par un
+   autre chemin ».
+4. **Le serveur est le seul auteur de la structure d'une compilation.** Le client lit et coche, il
+   n'écrit jamais `chapters`, ni directement ni par une sonde de fond.
+5. **Aucune architecture nouvelle.** Pas de bundler, pas d'ESM, pas de framework (interdits par
+   `CLAUDE.md`) : des IIFE qui lisent `window.state` et les modules `window.*`, comme le reste.
+6. **Aucune régression visible.** Chaque phase livre le même comportement qu'avant. Si une phase
+   change un comportement, c'est un bug de phase, pas un effet de bord accepté.
+7. **Le filet d'abord.** Aucune phase ne commence avant que la phase 0 soit verte.
+
+## Principes et garde-fous (KISS, SRP, YAGNI, DRY)
+
+Ce chantier simplifie. Une phase qui ajoute plus de lignes qu'elle n'en retire n'est pas une phase de
+simplification : elle est revue avant d'être livrée.
+
+### KISS — la solution la plus courte qui marche
+
+- **Quatre objets, pas cinq.** Entrée, span, `DeckRuntime`, intention. Toute idée qui demande un
+  cinquième concept attend la phase 8 ou n'entre pas.
+- **Aucune abstraction anticipée.** Un helper n'apparaît que lorsqu'une troisième occurrence est
+  mesurée dans le code, jamais parce qu'elle « viendra probablement ».
+- **Un seul mécanisme par besoin.** Pas de bus d'événements, pas de machine à états générique, pas de
+  bibliothèque de rendu : une fonction, une boucle, un `Set`.
+- **Pas de nouveau réglage.** Aucune option dans la modal Paramètres, aucune constante exposée à
+  l'utilisateur : les valeurs (1,2 s de fondu, 8 s de timeout, 300 entrées de LRU) restent des
+  constantes nommées dans le module concerné.
+- **S'arrêter au premier palier qui passe.** Si la phase 4 suffit à rendre la lecture stable, les
+  phases 5 et 6 se font plus tard, séparément, avec le filet en place.
+
+### SRP — une responsabilité par module, une tâche par fonction
+
+| Module | Responsabilité, et rien d'autre | N'a pas le droit de |
+|---|---|---|
+| `js/queue-panel.js` | afficher et éditer la playlist (rendu, filtre, formulaire) | jouer, charger, décider quel deck |
+| `js/deck-runtime.js` (nouveau) | savoir **qui occupe quelle voie** | charger, jouer, rendre |
+| `js/deck-playback.js` | **charger et jouer** un span sur une voie désignée | choisir la voie, décider de la suite |
+| `js/playlist-mix.js` | **ordonner** la suite (ordre, mesure, spans à venir) | charger, rendre, écrire l'état d'une voie |
+| `js/app.js` | câblage et intentions (`stopAtTick` → intention) | contenir une règle métier de playlist |
+| `server/queue-store.js` | persistance validée de l'état playlist | parser des chapitres, lancer yt-dlp |
+| `server/youtube-chapters.js` | **produire** la structure d'une compilation | décider de l'afficher ou de la jouer |
+
+- Une fonction fait une chose : `rangeForTrack` construit un span, `chainTrack` joue, `advanceTrackChain`
+  choisit la suite. Si une fonction doit être décrite par « et », elle est coupée.
+- **Aucune fonction de plus de 80 lignes** dans les modules touchés ; aucune fonction de rendu qui
+  joue, aucune fonction de lecture qui écrive dans le DOM.
+- **Dépendances dans un seul sens** : `queue-panel → deck-playback → deck-runtime → audio-player →
+  audio-engine`. Jamais l'inverse, jamais de cycle, jamais un module qui écrit dans le `state` d'un
+  autre.
+
+### YAGNI — supprimer plutôt qu'ajouter
+
+- Chaque phase a un **budget de lignes** : solde négatif ou nul attendu sur `queue-panel.js` et
+  `playlist-mix.js`. Les seules additions autorisées sont `deck-runtime.js` (phase 4, ~150 lignes) et
+  l'enveloppe `LocalAPI.request` (phase 2, ~40 lignes).
+- Toute ligne supprimée est remplacée par **rien** : pas de commentaire qui décrit le code retiré, pas
+  de fonction conservée « au cas où », pas de drapeau laissé à `false`.
+- Pas de gestion de cas qui n'existe pas dans le produit (playlist > 100 000 entrées, trois fenêtres
+  simultanées, reprise après coupure de courant).
+
+### DRY — mesuré, pas supposé
+
+- Une seule fonction d'identité (`entryKey`), une seule lecture de « qui joue quoi » (`DeckRuntime`),
+  une seule construction de bornes (`{from, to}`), une seule enveloppe d'appel réseau.
+- **Pas de DRY cosmétique** : deux boucles de 4 lignes qui font deux choses différentes restent deux
+  boucles. On factorise ce qui a la même **raison de changer**, jamais ce qui se ressemble.
+
+### Contraintes de projet (non négociables)
+
+- `CLAUDE.md` : pas de bundler, pas d'ESM, pas de framework ; IIFE qui lisent `window.state` et les
+  modules `window.*` ; commentaires et documentation en français, résumé anglais en tête de fichier.
+- Le serveur reste le seul auteur de la structure d'une compilation ; aucune écriture cliente de
+  `chapters`.
+- `cache/queue.json` est un fichier utilisateur : sauvegardé et restauré à chaque passe serveur.
+- Toute page de `docs/project/` existe en FR et EN : une page modifiée sans son jumelle est une page
+  à moitié faite.
+- Rien ne part sans `npm test`, `check:syntax`, `i18n:check` et les invariants de la phase 0.
+
+### Signes qu'on s'est égaré (arrêter et revenir)
+
+- Un **drapeau d'état temporaire** apparaît pour faire passer une phase : c'est un contournement, pas
+  une simplification.
+- Une **branche conditionnelle de plus** dans `playlist-mix.js` pour distinguer « manuel » et « mix » :
+  c'est exactement ce que la phase 6 doit supprimer.
+- Un **nouveau chemin de lecture**, même court, même « juste pour l'enchaînement ».
+- Un **cache indexé par position**, même local, même temporaire.
+- Une phase qui **touche trois modules à la fois** : elle doit être coupée en deux.
+- Un test réécrit pour qu'il **passe** au lieu de décrire le comportement attendu.
+- Une fonction **renommée sans être simplifiée** : le renommage seul n'est pas une phase.
+
+## Récapitulatif
+
+| Phase | Objet | Gain | Risque | Sortie |
+|---|---|---|---|---|
+| 0 | Filet : invariants en navigateur réel | — | Faible | 6 invariants rejouables, SKIP si pas de navigateur |
+| 1 | Un seul auteur pour les chapitres | −80 lignes, −4 drapeaux, classe de bug supprimée | Faible | La structure survit à un vidage de playlist, testé |
+| 2 | Enveloppe d'appel API unique + surface d'erreur + rollback | 17 appels unifiés, erreurs visibles | Faible | Une panne serveur est visible et rejouable |
+| 3 | Clé par entrée, index nommés | −4 fonctions d'identité, 3 index distincts | Faible | Un ▶ ne peut plus viser la mauvaise ligne |
+| 4 | `DeckRuntime` + intention : lecture manuelle | −6 mécanismes à terme, 1 identité | Moyen | ▶ d'une piste = un seul chemin |
+| 5 | L'enchaînement comme propriétaire | `trackChain` + cas spécial de `stopAtTick` supprimés | Moyen | Enchaînement sans timer parallèle |
+| 6 | Le mix comme propriétaire | 29 garde-fous → ~10 | Élevé | Mix et manuel ne se réécrivent plus |
+| 7 | Jeton de version par entrée | Plus de dernier-écrit-gagne entre deux fenêtres | Moyen | Conflit détecté, pas écrasé |
+| 8 | Rendu par view-model (optionnel) | 21 `paint*/apply*/render*` → 1 | Élevé | Session dédiée, pas dans ce chantier |
+
+**Budget de lignes.** Solde négatif ou nul attendu sur les phases 1, 2, 3, 5, 6 et 7. Les seules
+additions autorisées : `js/deck-runtime.js` (~150 lignes, phase 4) et `LocalAPI.request` (~40 lignes,
+phase 2). Une phase qui grossit `queue-panel.js` ou `playlist-mix.js` est une phase à revoir, pas à
+livrer.
+
+---
+
+## Phase 0 — Filet : six invariants en navigateur réel [x]
+
+**Objectif.** Les 71 suites jsdom sont vertes pendant que le parcours utilisateur échoue : il n'existe
+aucun test qui rejoue le geste réel (clic, audio qui joue, position qui avance). Sans ce filet, les
+phases 4 à 6 déplaceront les bugs au lieu de les supprimer.
+
+- [x] `tests/scenario-playlist.js` : **`SKIP:` + code 0** quand aucun Chrome n'est disponible
+      (`CHROME_BIN` pour en désigner un, `CHROME_CDP_URL` pour s'attacher à un navigateur déjà ouvert),
+      quand la fixture manque, ou quand le serveur ne démarre pas. Jamais rouge sans navigateur.
+- [x] Scénario unique sur une fixture locale (`tests/samples/08-piste-8.mp3` copié dans un
+      `MUSIC_ROOT` temporaire, trois plages de 60 s écrites par `embedFileChapters`), serveur monté
+      **dans le processus de test** :
+      1. **Jouer une plage** : ▶ de la 2ᵉ piste → position au cue (~60 s, jamais 0), `currentTime`
+         qui avance, `stopAt` = 120.
+      2. **Enchaîner** : position forcée à 118,8 s → la piste 3 démarre sur **l'autre** voie, à son
+         cue (~120 s), la voie sortante ne progresse plus, `stopAt` = 180.
+      3. **Suivre** : exactement une `.queue-chapter-row.is-playing`, `data-chapter="1"`,
+         `aria-current="true"`.
+      4. **Retrouver** : `clearAll()` → 0 ligne → `POST /api/queue` → `refresh()` → 3 lignes.
+      5. **Réouvrir** : `close()` puis `open()` → 3 lignes, toutes visibles (`offsetParent`).
+      6. **Filtre verrouillé** : `#queue-mix-toggle` → `#queue-search-input.disabled`, `setQuery`
+         refuse la saisie, puis déverrouillé.
+- [x] Un verdict par invariant (`OK` / `FAIL` + valeurs mesurées), code de sortie 1 au premier `FAIL`.
+- [x] `tests/README.md` : commande, lancement de Chrome, isolation de `cache/queue.json`, règle
+      « `SKIP` n'est pas un échec », ligne au catalogue et à la table « hors de `npm test` ».
+
+**Sortie atteinte** (`node tests/scenario-playlist.js`, 2026-12-30) :
+
+```
+OK    1. jouer une plage au cue      {"deck":"A","cueReached":60.04,"after":61.25,"stopAt":120,"advancing":true}
+OK    3. suivre la piste en cours    {"count":1,"chapters":["1"],"aria":"true"}
+OK    2. enchaîner sur l'autre voie  {"from":"A","to":"B","stopAt":{"A":null,"B":180},"nextStart":120.1,"startedAtCue":true,"outgoingStopped":true}
+OK    4. retrouver les pistes après un vidage  {"emptiedFirst":true,"rows":3}
+OK    5. réouvrir la playlist        {"rows":3,"visible":3}
+OK    6. filtrer verrouillé pendant le mix     {"locked":true,"refused":true,"released":true}
+✓ 6/6 invariants verts.
+```
+
+**Le filet peut rougir** (sabotage mesuré, puis restauration — sans quoi il ne prouve rien) :
+
+| Sabotage temporaire | Invariants passés au rouge | Valeur observée |
+|---|---|---|
+| Les deux `seekTo` du chemin de lecture manuelle neutralisés | 1 et 3 | `cueReached: 0.05` au lieu de 60 ; ligne 0 marquée au lieu de la 1 |
+| Les trois `seekTo` (lecture + chargement + chaîne) neutralisés | 1, 2 et 3 | `nextStart: 0.04`, `startedAtCue: false` |
+| `warmChapters()` rendant immédiatement (`if (true) return;`, l'ancien garde) | 5 sur 6 | 0 ligne de piste : « la liste n'apparaît pas » |
+
+Deux constats sortis de ces mesures, à consommer en phase 4 :
+
+- **Le placement au cue est écrit trois fois** (`loadQueueItemOnDeck`, `playQueueItem`, `chainTrack`) :
+  neutraliser un seul des trois ne change rien, ce qui explique qu'un correctif local « ne marche pas »
+  et qu'un autre casse ailleurs. C'est la duplication des bornes du constat, vue au ras du code.
+- **`stopAtTick` dépend de `requestAnimationFrame`** : le scénario tourne donc dans un Chrome headless
+  dédié, `--mute-audio`, profil temporaire, port DevTools dynamique — jamais la fenêtre de
+  l'utilisateur, jamais de son.
+
+**Écart assumé par rapport au plan** : une ligne de production a changé.
+`server/routes/queue.js` lit `process.env.QUEUE_FILE` (défaut : `cache/queue.json`), sans quoi tout
+serveur de test écrit dans la playlist réelle de l'utilisateur. Comportement inchangé sans la variable ;
+c'est le seul moyen de monter le serveur dans le processus de test au lieu de sauvegarder/restaurer le
+fichier utilisateur à chaque exécution.
+
+## Phase 1 — Un seul auteur pour la structure d'une compilation [x]
+
+**Objectif.** Supprimer la classe de bug « la liste ne s'affiche qu'une fois » au lieu de la contenir.
+Trois écrivains cohabitaient : la sonde cliente `warmChapters` (3 tentatives, 45 s d'écart, garde
+horodaté), l'écriture `CHAP` du serveur au passage, et `setCues` du mix.
+
+- [x] `POST /api/queue/:index/chapters/resolve` : le serveur fait ce que fait `GET /api/chapters/:id`
+      (fichier → YouTube → description), écrit `CHAP`/`CTOC` dans le MP3, écrit la structure dans
+      l'entrée (`store.setChapters`) et renvoie `{ entry }` complet. Idempotente : entrée déjà
+      structurée → `200 { unchanged: true, source: 'entry' }` ; rien à structurer → `200`
+      `{ unchanged: true, source: 'none' }` (sinon la page redemanderait sans fin) ; entrée absente →
+      404 `no-such-index` ; index invalide → 400 ; fichier introuvable → 404 `library-no-file` ;
+      analyse en panne → 451/502 transmis, rien d'écrit. Couture de test `ctx.analyzeChapters`, comme
+      `routes/youtube.js`.
+- [x] `js/queue-panel.js` : `warmChapters`, `saveChapters`, `findPositionByKey` et les 5 drapeaux de
+      cache disparaissent. Il reste `requestChapters()` (une demande par cycle de rafraîchissement),
+      `askChapters` (mémoire) et `requestResolve` (l'appel). `fetchChapters` ne sert plus qu'à **lire**
+      la fiche, sans écrire.
+- [x] `chaptersAsked` est une mémoire locale de module (pas un drapeau d'état), clée par
+      `source#addedAt` : une compilation retirée puis remise est une **entrée neuve** et redemande sa
+      structure, sans aucun code de réinitialisation à l'ajout. C'est le correctif de fond — une
+      mémoire par *source* était exactement le mécanisme qui empêchait la liste de revenir.
+- [x] `setChapterEnabled` garde son `PATCH /api/queue/:index/chapters` : c'est désormais la **seule**
+      écriture cliente de `chapters` (cocher/décocher une piste), et elle sera branchée sur
+      `LocalAPI.request` en phase 2.
+- [x] `tests/test_chapters_route.js` : 8 blocs de contrat (fichier, idempotence, 404 entrée, 400 index,
+      404 fichier, `none`, MP3 tagué → vidéo d'origine avec une seule analyse, 502 sans écriture).
+      `test_queue_chapters_panel.js` : une demande par entrée, aucune source demandée deux fois, aucune
+      écriture cliente, nouvelle entrée → nouvelle demande. Le jeton (403) n'est pas rejoué : il est
+      couvert par `test_scratch_slice.js` et `test_library_samples.js`.
+- [x] `tests/test_chapters_info_sheet.js` et `tests/test_queue_panel.js` : leurs faux serveurs
+      répondent à `resolve` au lieu de casser sur un POST sans corps.
+
+**Sortie atteinte** :
+
+```
+js/queue-panel.js     3 019 → 2 955 lignes          drapeaux state.* : 34 → 30
+catch muets           29 → 27 (dont 9 console.warn)  écritures clientes de `chapters` : 1 (cocher)
+grep chapterCache|chapterSaving|chapterProbed|chapterAdded  → 0
+node tests/scenario-playlist.js  → 6/6, dont « retrouver après un vidage » et « rouvrir »
+node tests/test_chapters_route.js + test_queue_chapters_panel.js + info_sheet + queue_panel → verts
+```
+
+**Le filet a servi** : à la première tentative, `chaptersAsked` était clé par source et l'invariant 4 du
+scénario est passé au rouge (`rows: 0`) — la liste ne revenait pas après un vidage, exactement le bug
+signalé par l'utilisateur, détecté en un run au lieu d'un aller-retour. Le scénario a aussi révélé que
+`requestResolve` devait être défensif : une couche réseau qui lève ne doit jamais interrompre le rendu
+(`test_queue_panel.js` l'a prouvé, corrigé par un `try` autour de l'appel).
+
+**Écart assumé** : deux lignes de production touchent `tests/` par leurs coutures
+(`ctx.analyzeChapters` dans `routes/queue.js`), et `limits.musicRoot` est lu à chaque résolution plutôt
+que capturé au chargement.
+
+---
+
+## Phase 2 — Une enveloppe d'appel, une surface d'erreur, un retour arrière [x]
+
+**Objectif.** Une panne réseau de la playlist était un `console.warn` : l'écran gardait l'état
+optimiste et l'utilisateur ne savait pas que rien n'avait été enregistré. Une panne de lecture, elle,
+**vidait la liste** — l'utilisateur croyait sa playlist perdue.
+
+- [x] `js/local-api.js` : `request(path, { method, body, timeoutMs = 8000, retries = 1 })` au-dessus
+      d'`authorizedFetch` (qui garde le jeton et la reprise sur 403). `AbortController` + timeout dur,
+      un seul retry sur un échec rejouable (réseau, timeout, 5xx, 429), résultat typé
+      `{ ok, status, data, code, retryable }`, **jamais d'exception**. `authorizedFetch` reste exporté
+      tel quel pour les autres appelants.
+- [x] Les 16 `api().fetch('/api/queue…)` de `queue-panel.js` passent par un `callApi()` local :
+      `grep -c "api().fetch" js/queue-panel.js` = **0**. Repli documenté pour un hôte qui ne fournit
+      qu'un `fetch` (page de test, WebView ancienne) : même forme de résultat, sans timeout ni retry —
+      c'est alors l'hôte qui transporte.
+- [x] Une surface d'erreur : `showNotice(key, params, action)` sur `#queue-notice`, texte dans un
+      `<span class="queue-notice-text">` et bouton `.queue-notice-retry`. Un avis sans action s'efface
+      en 6 s (comportement existant des avis de dossier) ; un avis d'échec **reste** jusqu'à la reprise
+      ou la fermeture. Quatre messages : serveur injoignable, pas de réponse, modification refusée,
+      « Réessayer » — dans `locales/web/{fr,en}.json` **et** dans les registres `file://` régénérés.
+- [x] Une cause par message, jamais un texte technique : `failureKey()` mappe `unavailable`/`network` →
+      injoignable, `timeout` → pas de réponse, `http` → refusé. Les 9 `console.warn` des mutations de
+      playlist disparaissent ; il en reste **4**, tous des échecs de **lecture/transport** (morceau
+      suivant, piste de compilation, scan de dossier) qui relèvent des phases 4 et 5.
+- [x] Retour arrière : `included`, `cues` et `chapters` **l'avaient déjà** (le plan supposait le
+      contraire — vérifié, chacun capture `previous` et le réapplique). Chaque `catch` qui ne faisait
+      qu'avertir est devenu un retour arrière + un avis avec reprise.
+- [x] `refresh()` ne vide plus la liste sur une panne passagère : `setError()` n'est appelé que s'il n'y
+      a **rien** à l'écran. C'était le pire mensonge de l'interface.
+- [x] `markRendered()` : une écriture locale déjà peinte met la signature à jour, donc le sondage ne
+      reconstruit plus la liste pour rien. Et un compteur `localWrites` (local au module, pas un
+      drapeau d'état) écarte une réponse de sondage **demandée avant** une écriture locale : elle
+      décrit un état antérieur à la coche et l'effacerait.
+- [x] `tests/test_queue_api.js` (nouveau, 21 assertions) : succès, 503 rejoué, 400 non rejoué, 429
+      rejoué, timeout typé en < 100 ms, réseau, `retries: 0`, corps non JSON, 403 rendu sans exception,
+      jeton local posé. `tests/test_queue_panel.js` : scénario de panne isolé — la tentative part, la
+      case revient à son état réel, la ligne n'est pas laissée atténuée, le bouton « Réessayer » est là,
+      la reprise applique enfin la coche et l'avis disparaît.
+
+**Sortie atteinte** :
+
+```
+js/local-api.js        +68 lignes (l'enveloppe), 0 dépendance ajoutée (AbortController natif)
+js/queue-panel.js      3 019 → 3 084 lignes  ·  api().fetch : 16 → 0  ·  catch muets : 9 → 4
+drapeaux state.*       30 (inchangé)  ·  compteurs locaux : localWrites
+npm test               73/73 (test_queue_api.js enregistré)
+scénario navigateur    6/6
+```
+
+**Deux découvertes pendant la phase, à retenir** :
+
+- Le plan affirmait que « `chapters` et les bornes » n'avaient pas de retour arrière : **faux**, les
+  trois mutations en avaient un. Le manque était ailleurs — l'échec était *silencieux*.
+- L'invariant 2 du scénario vérifiait que la voie sortante ne progresse plus **pendant** le fondu de
+  1,2 s, alors qu'elle joue encore à ce moment-là : il passait par hasard. Il mesure maintenant après
+  la fin du fondu. Un test qui passe par hasard est un test qui échouera au pire moment.
+
+**Écart assumé** : `callApi()` garde un repli `fetch` pour les hôtes sans `LocalAPI.request` (les
+suites jsdom injectent un faux `LocalAPI` qui n'a que `fetch`). Le chemin réel — navigateur,
+`index.html` — passe toujours par l'enveloppe complète.
+
+---
+
+## Phase 3 — Une clé par entrée, des index nommés [x]
+
+**Objectif.** Supprimer la classe « mauvaise ligne jouée / mauvais état réutilisé » avant de toucher à
+la lecture.
+
+- [x] `js/queue-panel.js` : `itemKey` **supprimé**, `entryKey(item)` conservé et exporté
+      (`window.QueuePanel.entryKey`). `state.expanded` est indexé par la clé de l'entrée
+      (`expandedKey(position)`) et non par le rang affiché.
+- [x] `js/playlist-mix.js` : la copie locale d'`entryKey` devient un relais vers
+      `QueuePanel.entryKey`. `state.idx` → `state.orderIndex`, `state.positions` →
+      `state.orderPositions`, et `status()` expose `orderIndex` (plus de `index` nu qui laissait
+      croire au rang serveur).
+- [x] Nommage : `index` disparaît des paramètres et variables des deux modules (`removeAt(entryIndex)`,
+      `loadEntry(orderIndex)`, `applySilenceFit(entry)`, `writeCues(entry)`, `nextIndex(orderIndex)`,
+      `adopt(entry, deck, { orderIndex })`, `chapterIndex` pour la piste en cours).
+      `state.visiblePositions` remplace `state.positions` dans `queue-panel`, qui ne portait pas le
+      même sens que celui du mix : deux `positions` pour deux espaces.
+      Reste une seule exception documentée : `entry.index` sur un objet transporté de la popup vers le
+      mix — c'est le champ du contrat serveur.
+- [x] `server/routes/queue.js` et `server/queue-store.js` : note de tête explicite — `:index` reste
+      le nom d'URL, il désigne `entryIndex` (rang du fichier), jamais `orderIndex` ni `rowIndex`.
+- [x] `tests/test_queue_panel.js` : deux compilations « Meme » (chemins différents) — déplier l'une
+      n'affecte pas l'autre ; retirer la ligne du dessus laisse la compilation **repliée** après le
+      décalage des rangs ; filtre actif + ▶ sur la seconde ligne joue l'entrée 2 (pas le rang 1).
+
+**Sortie atteinte** :
+
+```
+grep -rn "function itemKey" js/           = 0   (fonction supprimée)
+grep -rn "state\.idx" js/                 = 0
+js/playlist-mix.js   index           = 3  (commentaires + `entry.index` du contrat)
+js/queue-panel.js    index nu        = 1  (commentaire historique, `state.visiblePositions` cité)
+npm test                                   = 73/73
+npm run check:syntax                       = 165/165
+i18n:check                                 = OK
+```
+
+**Ce qui a cassé en route, et pourquoi c'était un vrai défaut** :
+
+- `plan()` renvoyait l'objet avec la clé `positions` ; renommer `state.positions` sans renommer la
+  clé de retour a fait tomber **11 assertions** d'un coup dans `test_playlist_mix.js`. C'est la preuve
+  que trois `positions` différentes coexistaient sous le même mot — exactement ce que la phase visait.
+- La double copie d'`entryKey` n'était pas cosmétique : le faux `QueuePanel` des tests unitaires ne
+  fournissait pas `entryKey`, et la panne est apparue immédiatement. Les tests disent maintenant que
+  l'identité est un **contrat de la popup**, pas une fonction libre du mix.
+
+**Test nouveau, mesuré par sabotage** (règle du plan : un test qui ne casse sur rien est un test
+aveugle) :
+
+| Sabotage | Ce qui tombe |
+|---|---|
+| `expandedKey` réduit au rang affiché | « après le retrait d'une ligne au-dessus, la compilation reste repliée » |
+| `▶` branché sur `state.items[0]` | « filtre + ▶ : c'est l'entrée de la ligne cliquée qui est jouée (index serveur 2, pas le rang affiché 1) » |
+
+---
+
+## Phase 4 — `DeckRuntime` + intention : la lecture manuelle [ ]
+
+**Objectif.** Une seule vérité « qui joue quoi », et un seul chemin pour jouer une plage.
+
+- [ ] Nouveau `js/deck-runtime.js` (IIFE, ~150 lignes) :
+      `set(deck, { owner, entryKey, span, ready })`, `get(deck)`, `ownerOf(deck)`, `find(key)`,
+      `clear(deck)`, et un événement `onChange` (une seule souscription, pas d'observateur par module).
+      Il **écrit** `state.nowPlaying`, `state.videoIds`, `state.localQueuePaths` : ces trois-là
+      deviennent des sorties, plus des sources.
+- [ ] `DeckPlayback.playQueueItem` et `chainTrack` fusionnent en `Playback.play(intent)` avec
+      `{ entry, span, fade, owner }` : un seul chargement, un seul `seekTo(span.from)`, un seul
+      `stopAt = span.to`, une seule classification d'erreur, un seul fondu (`AudioEngine.fadeDeck`).
+      `deckHoldingItem` remplacé par `DeckRuntime.find(entryKey)`.
+- [ ] `paintChapterRows` et `paintDeckRows` lisent `DeckRuntime` au lieu de `nowPlaying` +
+      `lastLocalPath` + `videoIds` (identité unique, la règle « une voie en lecture prime » reste).
+- [ ] `state.trackChain` **survit** à cette phase (la phase 5 le supprime) mais n'est plus lu que par
+      `stopAtTick`.
+- [ ] `tests/test_chapter_play_seek.js` réécrit sur `Playback.play` : mêmes assertions (aucun
+      rechargement, un seul seek au cue, `stopAt` = fin, fondu 0 → 1), plus la lecture qui met à jour
+      `DeckRuntime` (owner, entryKey, span).
+
+**Sortie** : ▶ d'une piste ne passe plus que par une fonction ; `grep -c "deckHoldingItem" js/` = 0 ;
+invariantes 1, 3 et 5 de la phase 0 vertes.
+
+---
+
+## Phase 5 — L'enchaînement comme propriétaire, sans timer parallèle [ ]
+
+**Objectif.** L'enchaînement n'est pas un mécanisme à part : c'est un propriétaire qui connaît sa suite.
+
+- [ ] `DeckRuntime` porte `next: { entry, span } | null` pour la voie propriétaire `chain`.
+- [ ] `app.js` `stopAtTick` : plus de cas particulier `trackChain`. Il lit le propriétaire de la voie ;
+      si `owner === 'chain'` et que `position ≥ span.to − fade`, il appelle `Playback.next(deck)`.
+      Un seul endroit décide, comme pour le mix.
+- [ ] `state.trackChain` et `QueuePanel.advanceTrackChain` supprimés ; `rangeForTrack` reste (c'est la
+      construction d'un span, pas de la coordination).
+- [ ] `tests/test_queue_chapters_panel.js` : les assertions d'enchaînement migrent vers
+      `tests/test_deck_runtime.js` (nouveau) : `next` posé au ▶ d'une piste, consommé à la fin,
+      piste décochée enjambée, dernière piste → `next = null` et arrêt normal.
+
+**Sortie** : `grep -rn "trackChain" js/` = 0 ; invariant 2 de la phase 0 vert, avec la même trace de
+journal qu'aujourd'hui (`seek B`, `play B`, `ramp`, `pause A`).
+
+---
+
+## Phase 6 — Le mix comme propriétaire [ ]
+
+**Objectif.** Le mix cesse de tenir un second modèle de la lecture. C'est la phase qui supprime le
+`handoff`/`adopt`/`release` et la classe de bug « ça revient au début et le son est en pause ».
+
+- [ ] `PlaylistMix` délègue l'attribution des voies à `DeckRuntime` et à `Playback` : `loadEntry`
+      devient « choisir le span de l'entrée » + `Playback.play({ owner: 'mix', … })`.
+- [ ] Supprimer `handoff`, `adopt`, `release`, `resumeFrom`, `takeover` (déjà retiré) et, avec eux,
+      `manual`, `expected`, `ready`, `fading`, `gen` **là où ils ne servent qu'à se protéger l'un
+      l'autre**. `gen` reste pour annuler un chargement en vol. Objectif : ~10 garde-fous au lieu de 29.
+- [ ] Une intention utilisateur pendant le mix (▶ d'une ligne, morceau chargé à la main) se traduit
+      par `DeckRuntime.set(deck, { owner: 'manual' })` puis un retour au mix au morceau suivant :
+      même comportement qu'aujourd'hui (§28.14), exprimé dans un seul modèle.
+- [ ] `tests/test_playlist_mix.js` : les 71 assertions restent la référence. Celles qui testent
+      `handoff`/`adopt`/`release` sont réécrites sur le runtime ; aucune n'est supprimée sans
+      équivalent.
+
+**Sortie** : `grep -c "handoff\|adopt\|release" js/` = 0 ; invariantes 1, 2 et 6 vertes ; le mix
+enchaîne sans jamais recharger une entrée à `cueAt 0`.
+
+---
+
+## Phase 7 — Jeton de version par entrée [ ]
+
+**Objectif.** Deux fenêtres, le polling de 3 s et le batch d'écriture de 50 ms autorisent aujourd'hui un
+écrasement en dernier-écrit-gagne.
+
+- [ ] `server/queue-store.js` : `ver` par entrée, incrémenté à chaque mutation ; `describe()` le renvoie.
+- [ ] `PATCH`/`DELETE` acceptent `ifVer` optionnel : `409 { conflict: true, entry }` si la version a
+      changé, l'entrée à jour dans la réponse.
+- [ ] `js/queue-panel.js` : toute mutation envoie `ifVer` ; sur 409, relire l'autre fenêtre, afficher le
+      bandeau « modifié ailleurs » et appliquer l'action une fois sur la version fraîche (pas de boucle).
+- [ ] `tests/test_queue_routes.js` : `ifVer` correct → 200, obsolète → 409 avec l'entrée à jour, absent
+      → comportement actuel (rétrocompatible). `tests/test_queue_panel.js` : 409 → une seule reprise,
+      pas de ping-pong.
+
+**Sortie** : deux onglets qui cochent la même entrée ne s'écrasent plus silencieusement.
+
+---
+
+## Phase 8 — Rendu par view-model (optionnel, session dédiée) [ ]
+
+**Objectif.** Une seule fonction de rendu qui diff une structure dérivée, à la place des 21
+`paint*/apply*/render*`. Non incluse dans ce chantier : elle exige les phases 1 à 3 terminées et un
+filet navigateur complet.
+
+- [ ] `viewModel = items.map(entry => ({ key, row, chapters, flags }))`, `render(viewModel, prev)`.
+- [ ] Supprimer `state.expanded`, `state.signature`, `state.followKey`, `state.windowStart` (remplacés
+      par la clé et un tri stable), `state.rendered`, `state.positions`.
+- [ ] Le suivi de la piste en cours devient une propriété du view-model, plus une fonction de peinture
+      qui parcourt le DOM.
+
+**Sortie** : `queue-panel.js` sous ~2 000 lignes, un seul point d'entrée de rendu.
+
+---
+
+## Écueils (à lire avant chaque phase)
+
+- ⚠️ **Ne jamais indexer un cache par position.** Toute la famille de bugs de ce chantier vient de là
+  (phase 3 et suivantes).
+- ⚠️ **Ne jamais recharger une source pour jouer une plage** : la voie qui la porte se replace au cue.
+  Un second chargement repart de 0, coûte des secondes et peut échouer sans bruit.
+- ⚠️ **Ne pas laisser deux propriétaires sur une voie.** `DeckRuntime.set` doit être le seul écrivain ;
+  un module qui écrit `state.videoIds` en direct casse la vérité.
+- ⚠️ **Un `catch` sans résultat typé est un bug**, pas une protection : après la phase 2, plus aucun
+  `console.warn` seul dans `queue-panel.js`.
+- ⚠️ **Les tests jsdom ne prouvent pas la lecture** : aucun décodage MP3, aucun `plan` audio, aucun
+  `requestAnimationFrame` dans un onglet caché. Tout ce qui touche au temps se vérifie par la phase 0.
+- ⚠️ **Le serveur reste seul auteur de `chapters`** (phase 1) : réintroduire une écriture cliente
+  ramène le bug « liste affichée une fois ».
+- ⚠️ **`PATCH /api/queue/included` (route groupée, §38) doit rester déclarée avant `/:index`** ; toute
+  nouvelle route paramétrée doit se placer après elle.
+- ⚠️ **`queue.json` est un fichier utilisateur** : chaque passe serveur le sauvegarde et le restaure
+  (`~/.hermes/cache/scratch/queue-*.json`), et le serveur de test est arrêté par PID.
+
+## Règles pour que la playlist ne regrossisse pas
+
+1. Un drapeau d'état nouveau = une justification écrite dans ce fichier, sinon pas de drapeau.
+2. Un comportement nouveau s'exprime comme une **intention**, jamais comme un chemin de lecture de plus.
+3. Aucune fonction de lecture au-delà de `Playback.play` / `Playback.next` / `Playback.stop`.
+4. Aucune écriture de `chapters` côté client (phase 1).
+5. Toute mutation d'écran a un retour arrière et une surface d'erreur (phase 2).
+6. Une fonctionnalité de playlist livrée sans invariant navigateur n'est pas terminée.
+
+## Validation par phase
+
+Après **chaque** phase :
+
+```
+npm run check:syntax        → tous les fichiers valides
+npm test                    → tous les fichiers de tests verts
+npm run i18n:check          → catalogues et registres file:// valides
+node tests/scenario-playlist.js   → 6 invariants verts (SKIP accepté sans navigateur)
+git diff --stat             → aucun fichier hors du périmètre de la phase
+budget de lignes            → solde ≤ 0 hors deck-runtime.js et LocalAPI.request
+```
+
+Et trois contrôles de principe, à écrire dans le compte rendu de la phase :
+
+- **aucun drapeau d'état nouveau** (`git diff` sur les `state.*` ajoutés : zéro hors `DeckRuntime`) ;
+- **aucun chemin de lecture nouveau** (`grep -c "function .*play" js/deck-playback.js` ne bouge qu'à la
+  baisse) ;
+- **aucun `catch` muet ajouté**, et un de moins qu'avant dans `queue-panel.js`.
+
+Mesures à reporter en fin de phase 6, pour vérifier que le chantier simplifie vraiment :
+
+| Mesure | Aujourd'hui | Cible |
+|---|---:|---:|
+| `queue-panel.js` | 3 019 lignes | < 2 400 |
+| Drapeaux d'état `queue-panel` | 34 | < 22 |
+| Garde-fous conditionnels `playlist-mix` | 29 | < 12 |
+| Fonctions d'identité d'une piste | 9 | 1 |
+| Stockages de « qui joue quoi » | 5 | 1 (`DeckRuntime`) |
+| Chemins de lecture | 8 | 3 (`play`, `next`, `stop`) |
+| Appels playlist hors `LocalAPI.request` | 17 | 0 |
+| `catch` qui se taisent | 6 | 0 |
+
+## Hors périmètre
+
+- Remplacer `cache/queue.json` par SQLite : inutile, le batch de 50 ms supprime déjà le coût réel (§42.4).
+- Réécrire en framework, bundler ou ESM (interdits par `CLAUDE.md`).
+- Le séquenceur et le mode YouTube IFrame : hors playlist.
+- La mesure de silence (`js/track-silence.js`) et le calcul des spans mesurés : conservés tels quels, ils
+  produisent des `{from, to}` que la phase 4 consomme sans les connaître.
+- Le rendu par view-model (phase 8) : session dédiée, après la phase 6.

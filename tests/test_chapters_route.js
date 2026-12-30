@@ -200,6 +200,134 @@ async function withServer(analyze, run) {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 
+  // --- POST /api/queue/:index/chapters/resolve ----------------------------
+  // Le serveur est le SEUL auteur de la structure : il lit le fichier, écrit
+  // dans l'entrée, et une seconde demande ne fait rien. Le jeton est celui de
+  // toutes les routes `/api` (voir test_scratch_slice.js), pas rejoué ici.
+  const resolveRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ytwm-chapters-resolve-'));
+  const resolveQueueDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ytwm-chapters-queue-'));
+  fs.mkdirSync(path.join(resolveRoot, 'Culture'));
+  const sampleHead = fs.readFileSync(path.join(__dirname, 'samples', '08-piste-8.mp3'));
+
+  fs.writeFileSync(path.join(resolveRoot, 'Culture', 'compil.mp3'), Id3Write.chapters(sampleHead, TRACKS));
+  fs.writeFileSync(path.join(resolveRoot, 'Culture', 'nu.mp3'), sampleHead);
+  fs.writeFileSync(path.join(resolveRoot, 'Culture', 'purl.mp3'),
+    Id3Write.comment(sampleHead, 'YTWM:{"version":2,"id":"V2MMb6KCHCk"}'));
+
+  const { createQueueStore } = require(path.resolve(__dirname, '..', 'server', 'queue-store'));
+  const registerQueueRoutes = require(path.resolve(__dirname, '..', 'server', 'routes', 'queue'));
+  const queueStore = createQueueStore({ file: path.join(resolveQueueDir, 'queue.json') });
+  queueStore.add([
+    { src: 'local', path: 'Culture/compil.mp3', title: 'Compilation de test' },
+    { src: 'local', path: 'Culture/absent.mp3', title: 'Fichier absent' },
+    { src: 'local', path: 'Culture/nu.mp3', title: 'Sans chapitres' },
+    { src: 'local', path: 'Culture/purl.mp3', title: 'MP3 tagué' },
+  ]);
+
+  let resolvedAnalysis = 0;
+  const resolveApp = express();
+  registerQueueRoutes(resolveApp, {
+    queueStore,
+    analyzeChapters: (id) => {
+      resolvedAnalysis += 1;
+      assert.strictEqual(id, 'V2MMb6KCHCk', 'identifiant lu dans les tags du fichier');
+      return Promise.resolve({ id, source: 'yt-chapters', tracks: TRACKS, warnings: [] });
+    },
+  });
+  const resolveServer = resolveApp.listen(0, '127.0.0.1');
+  await new Promise((resolve) => resolveServer.once('listening', resolve));
+  const resolveBase = 'http://127.0.0.1:' + resolveServer.address().port;
+  const previousResolveRoot = limits.musicRoot;
+  limits.musicRoot = resolveRoot;
+  const resolveAt = (index) => fetch(resolveBase + '/api/queue/' + index + '/chapters/resolve', { method: 'POST' });
+  try {
+    // 1. Fichier porteur de CHAP : structure écrite sur l'entrée, sans analyse.
+    const first = await resolveAt(0);
+    const firstBody = await first.json();
+    assert.strictEqual(first.status, 200);
+    assert.strictEqual(firstBody.ok, true);
+    assert.strictEqual(firstBody.unchanged, false);
+    assert.strictEqual(firstBody.source, 'file');
+    assert.strictEqual(firstBody.entry.chapters.length, 2, 'deux pistes sur l\'entrée');
+    assert.strictEqual(firstBody.entry.chapters[0].title, 'Love Shine Bright');
+    assert.strictEqual(resolvedAnalysis, 0, 'le fichier suffit : aucune analyse réseau');
+    assert.strictEqual(queueStore.list()[0].chapters.length, 2, 'structure persistée dans la playlist');
+    assert.strictEqual(queueStore.list().length, 4, 'les pistes ne créent aucune entrée');
+
+    // 2. Idempotence : la seconde demande ne relit rien et ne réécrit rien.
+    const second = await resolveAt(0).then((r) => r.json());
+    assert.strictEqual(second.unchanged, true);
+    assert.strictEqual(second.source, 'entry');
+    assert.strictEqual(second.entry.chapters.length, 2);
+
+    // 3. Entrée absente : 404 explicite, pas un 200 trompeur.
+    const missing = await resolveAt(9);
+    assert.strictEqual(missing.status, 404);
+    assert.strictEqual((await missing.json()).code, 'no-such-index');
+
+    // 4. Index invalide : 400.
+    const invalid = await resolveAt('x');
+    assert.strictEqual(invalid.status, 400);
+
+    // 5. Fichier introuvable : 404, la page saura le dire.
+    const gone = await resolveAt(1);
+    assert.strictEqual(gone.status, 404);
+    assert.strictEqual((await gone.json()).code, 'library-no-file');
+
+    // 6. Rien à structurer : 200 + unchanged, pour que la page n'insiste pas.
+    const bare = await resolveAt(2).then((r) => r.json());
+    assert.strictEqual(bare.ok, true);
+    assert.strictEqual(bare.unchanged, true);
+    assert.strictEqual(bare.source, 'none');
+    assert.deepStrictEqual(bare.entry.chapters, []);
+
+    // 7. MP3 sans CHAP mais tagué : la vidéo d'origine donne la structure, qui
+    //    est écrite dans le fichier ET dans l'entrée.
+    const tagged = await resolveAt(3).then((r) => r.json());
+    assert.strictEqual(tagged.unchanged, false);
+    assert.strictEqual(tagged.source, 'yt-chapters');
+    assert.strictEqual(resolvedAnalysis, 1, 'une seule analyse');
+    assert.strictEqual(tagged.entry.chapters.length, 2);
+    const reread = await fetch(resolveBase + '/api/queue').then((r) => r.json());
+    assert.strictEqual(reread.items[3].chapters.length, 2, 'la playlist relue porte la structure');
+  } finally {
+    limits.musicRoot = previousResolveRoot || '';
+    await new Promise((resolve) => resolveServer.close(resolve));
+    fs.rmSync(resolveRoot, { recursive: true, force: true });
+    fs.rmSync(resolveQueueDir, { recursive: true, force: true });
+  }
+
+  // 8. Panne de l'analyseur : le code HTTP est transmis, jamais un 200 vide.
+  const failDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ytwm-chapters-fail-'));
+  fs.mkdirSync(path.join(failDir, 'Culture'));
+  fs.writeFileSync(path.join(failDir, 'Culture', 'purl.mp3'),
+    Id3Write.comment(sampleHead, 'YTWM:{"version":2,"id":"V2MMb6KCHCk"}'));
+  const failStore = createQueueStore({ file: path.join(failDir, 'queue.json') });
+  failStore.add([{ src: 'local', path: 'Culture/purl.mp3', title: 'MP3 tagué' }]);
+  const failApp = express();
+  registerQueueRoutes(failApp, {
+    queueStore: failStore,
+    analyzeChapters: () => {
+      const error = new Error('yt-dlp chapitres a échoué.');
+      error.code = 'extract';
+      return Promise.reject(error);
+    },
+  });
+  const failServer = failApp.listen(0, '127.0.0.1');
+  await new Promise((resolve) => failServer.once('listening', resolve));
+  const previousFailRoot = limits.musicRoot;
+  limits.musicRoot = failDir;
+  try {
+    const failure = await fetch('http://127.0.0.1:' + failServer.address().port + '/api/queue/0/chapters/resolve', { method: 'POST' });
+    assert.strictEqual(failure.status, 502);
+    assert.strictEqual((await failure.json()).code, 'extract');
+    assert.deepStrictEqual(failStore.list()[0].chapters, [], 'un échec n\'écrit rien');
+  } finally {
+    limits.musicRoot = previousFailRoot || '';
+    await new Promise((resolve) => failServer.close(resolve));
+    fs.rmSync(failDir, { recursive: true, force: true });
+  }
+
   console.log('Chapitres : route conforme.');
 })().catch((error) => {
   console.error('FAIL : ' + error.message);

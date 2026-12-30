@@ -1327,6 +1327,7 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 72 | 42.4 | Écritures de `cache/queue.json` regroupées (50 ms) : une rafale de mutations produit une seule écriture atomique | 🟡 Back-end (persistance) | ✅ |
 | 73 | 43.1 | Popup Playlist : la tête du mix est mise en évidence (barre bleue `is-mixing`) même hors des 120 lignes construites, et l'ouverture de la popup aligne le morceau en cours en tête de liste | 🟢 Interface (rendu par tranches) | ✅ |
 | 74 | 43.2 | Champ de recherche verrouillé pendant le mix (champ et ✕ désactivés, infobulle, `setQuery` refuse) : `>>` et les bandeaux Playlist ne peuvent plus annoncer une suite hors du périmètre figé | 🟢 Interface + i18n | ✅ |
+| 76 | 46 | Optimisation de la playlist, phases 0-3 : filet navigateur (6 invariants), structure demandée au serveur (`POST …/chapters/resolve`), enveloppe d'appel typée + avis d'échec avec reprise, une seule identité (`entryKey`) et trois espaces d'index nommés — plan et mesures dans `optimize-playlist.md` | 🟡 Transverse (popup + mix + transport) | [~] |
 | 75 | 45 | Pistes de compilation dans la playlist : structure sur l'entrée (`CHAP`/`CTOC`, YouTube, description), lignes déployées, lecture au cue sans rechargement, piste en cours mise en avant, enchaînement automatique sur l'autre voie en fondu | 🟡 Lecteur (bornes, fondu, chaîne) + une entrée existante | ✅ |
 
 ---
@@ -3483,6 +3484,10 @@ sous l'entrée, se replient, se jouent au cue, et s'enchaînent d'elles-mêmes s
       réseau), sinon l'analyse et l'écrit dans le MP3 du cache au passage (`CHAP` + `CTOC`, idempotent).
       `GET /api/library/chapters?path=` fait de même pour un MP3 du dossier musique, en lisant l'id
       YouTube dans les tags du fichier quand les frames manquent. 200 avec `tracks: []` s'il n'y a rien.
+- [x] `POST /api/queue/:index/chapters/resolve` **remplit** l'entrée : le serveur lit le fichier, sinon
+      analyse, écrit `CHAP` dans le MP3 puis la structure sur l'entrée, et répond `unchanged: true` quand
+      l'entrée porte déjà ses pistes ou qu'il n'y a rien à structurer (entrée absente → 404, analyse en
+      échec → 451/502, jamais un 200 vide trompeur).
 - [x] `PATCH /api/queue/:index/chapters` range la structure sur l'entrée ; `server/queue-store.js` valide
       (500 pistes max, bornes finies croissantes) et persiste dans `cache/queue.json`.
 - [x] Un seul writer ID3 : `js/id3-write.js` (`chapters`/`readChapters`), testé octet par octet.
@@ -3494,9 +3499,11 @@ sous l'entrée, se replient, se jouent au cue, et s'enchaînent d'elles-mêmes s
       d'ellipse).
 - [x] Déployées **par défaut**, repli par `▾` valable pour la visite en cours seulement (`open()` remet
       `state.expanded = {}`) : rouvrir la popup les remontre toujours.
-- [x] La structure arrive par une sonde de fond (`warmChapters`, 3 tentatives espacées de 45 s, MP3 de
-      plus de 15 min) et le cache de session la **réapplique** sur une entrée nouvelle : vider la playlist
-      puis remettre la compilation redonne les pistes (une écriture au plus toutes les 5 s).
+- [x] Le serveur est le **seul auteur** de la structure : le client demande `chapters/resolve` une fois
+      par entrée (la clé mêle la source et l'`addedAt` de l'entrée, donc une compilation vidée puis
+      remise est une entrée neuve et redemande) et n'écrit jamais `chapters` pour faire apparaître les
+      pistes. Plus de cache client, plus de sonde à tentatives espacées : `PATCH` ne sert qu'à cocher ou
+      décocher une piste, `fetchChapters` qu'à lire à la demande pour la fiche.
 - [x] La fiche d'information liste les pistes en **lecture seule** (titre + horaires, aucun bouton) : la
       lecture appartient à la playlist.
 - [x] **Piste en cours mise en avant** : `paintChapterRows()` lit la position réelle de chaque voie
@@ -3532,10 +3539,13 @@ sous l'entrée, se replient, se jouent au cue, et s'enchaînent d'elles-mêmes s
 
 - [x] `tests/test_chapters_parse.js`, `test_chapters_route.js`, `test_id3_chapters.js`,
       `test_queue_chapters.js`, `test_queue_chapters_panel.js`, `test_chapter_play_seek.js`
-      (enregistrés dans `tests/run-all.js`) : parsing des trois formats, route fichier/réseau, écriture
-      `CHAP`/`CTOC`, lignes déployées, repli/réouverture, compilation remise dans une playlist vidée,
-      lecture sans rechargement, fondu `deck:0` → `deck:1`, enchaînement sur l'autre voie avec les bonnes
-      bornes, dernière piste → rien.
+      (enregistrés dans `tests/run-all.js`) : parsing des trois formats, route fichier/réseau,
+      `chapters/resolve` (structure écrite sur l'entrée, idempotence, 404/400/451/502, MP3 tagué),
+      écriture `CHAP`/`CTOC`, lignes déployées, repli/réouverture, compilation remise dans une playlist
+      vidée, lecture sans rechargement, fondu `deck:0` → `deck:1`, enchaînement sur l'autre voie avec les
+      bonnes bornes, dernière piste → rien.
+- [x] `tests/scenario-playlist.js` : les six gestes dans un vrai Chrome (voir `optimize-playlist.md`,
+      phase 0) — c'est lui qui prouve la lecture, pas les suites jsdom.
 - [x] `npm test` **71/71 fichiers**, `npm run check:syntax` **163/163**.
 - [x] Navigateur (serveur de test, MP3 local à 2 pistes, états de voie forcés) : position 75 s → seule la
       2ᵉ piste est marquée, 10 s → la 1ʳᵉ ; `▶` de la piste 2 → `fade A 0`, `seek A 60`, `play A`,
@@ -3554,10 +3564,99 @@ sous l'entrée, se replient, se jouent au cue, et s'enchaînent d'elles-mêmes s
       second chargement repart de 0, coûte plusieurs secondes et peut échouer silencieusement.
 - ⚠️ **Le mix ne doit pas reprendre la main** sur une piste de compilation : `adopt()` recharge l'entrée
       au cue 0 et efface `stopAt` — c'est exactement le « retour au début, son en pause » signalé.
-- ⚠️ **Le cache de chapitres ne remplace pas l'écriture** : une entrée nouvelle (playlist vidée puis
-      rechargée) doit recevoir la structure, pas seulement la première fois.
+- ⚠️ **Aucune mémoire client ne doit décider si une structure existe** : une entrée nouvelle (playlist
+      vidée puis rechargée) porte un `addedAt` neuf et doit redemander ; une mémoire par *source* laissait
+      croire que c'était déjà fait, et la liste ne revenait jamais. Le serveur répond en 3 ms quand le
+      fichier porte déjà les frames, donc redemander ne coûte rien.
 - ⚠️ **`stopAtTick` n'avance pas dans un onglet caché** (`requestAnimationFrame` suspendu) : le fondu et
       l'enchaînement se vérifient onglet visible.
+
+## 46. Optimisation de la playlist — phases 0 à 3 (2026-12-30)
+
+**Demande.** « Fais une analyse critique de la structure et du fonctionnement du programme, pour voir
+s'il n'y a pas de moyen de simplifier toute la gestion des playlists, pour avoir un comportement stable
+et une meilleure tolérance aux erreurs rencontrées, pour améliorer l'UX. » Le plan, ses mesures et ses
+sept phases restantes sont dans `optimize-playlist.md` ; cette section journalise ce qui est livré.
+
+**Ce que l'analyse a mesuré (2026-12-30, avant travaux).** `queue-panel.js` 3 019 lignes / 169 fonctions
+/ 34 drapeaux, `playlist-mix.js` 1 208 lignes / 29 garde-fous, 55 accès « qui joue quoi » répartis sur
+cinq stockages, 210 accès de bornes, 9 fonctions d'identité, 8 chemins de lecture, 17 appels réseau sans
+timeout ni résultat typé, 29 `catch` dont 6 muets. Cinq causes structurelles en découlent : l'entrée sert
+à la fois de donnée et de cache d'interface, les bornes existent sous quatre noms, le « qui joue quoi »
+est deviné par chaque module, la coordination lecture/mix est un protocole implicite (`handoff`/`adopt`/
+`release`/`takeover`/`trackChain`), et trois espaces d'index se confondent sous le mot `index`.
+
+### 46.1 Phase 0 — un filet dans un vrai navigateur
+
+- [x] `tests/scenario-playlist.js` (CDP, `SKIP` sans Chrome, enregistré dans `run-all.js`) : six
+      invariants d'un seul parcours — jouer une plage au cue, enchaîner sur l'autre voie en fondu, suivre
+      la piste en cours, retrouver les pistes après un vidage, rouvrir la playlist, filtre verrouillé.
+- [x] Pourquoi : les suites jsdom validaient chaque mécanisme isolément pendant que le parcours réel
+      échouait. Validation par sabotage — seek coupé dans `deck-playback.js` → 3/6 en échec ; demande de
+      structure neutralisée → 5/6 en échec (`rows: 0`), le symptôme exact signalé.
+- [x] `QUEUE_FILE` en variable d'environnement (`server/routes/queue.js`) : les tests n'écrasent plus la
+      playlist de l'utilisateur.
+
+### 46.2 Phase 1 — la structure demandée au serveur
+
+- [x] `POST /api/queue/:index/chapters/resolve` : le serveur lit les frames `CHAP` du fichier, sinon
+      analyse, écrit, puis range la structure sur l'entrée. `unchanged: true` quand l'entrée porte déjà ses
+      pistes **ou** qu'il n'y a rien à structurer — sinon la page redemanderait indéfiniment.
+- [x] Suppression de `warmChapters`, `saveChapters`, `findPositionByKey` et de cinq drapeaux
+      (`chapterCache`, `chapterApplied`, `chapterProbed`, `chapterSaving`, `chapterProbing`). La mémoire
+      des demandes est clée `source#addedAt` : une compilation retirée puis remise est une entrée neuve.
+- [x] Mesures : `queue-panel.js` 3 019 → 2 955 lignes, drapeaux 34 → 30, `catch` muets 29 → 27,
+      `PATCH /chapters` client = 1 (cocher/décocher seulement).
+
+### 46.3 Phase 2 — une enveloppe d'appel, une surface d'erreur
+
+- [x] `js/local-api.js` : `request(path, { method, body, timeoutMs = 8000, retries = 1 })` au-dessus
+      d'`authorizedFetch` — `AbortController`, un seul retry sur réseau/timeout/5xx/429, résultat typé
+      `{ ok, status, data, code, retryable }`, **jamais d'exception**. Aucune dépendance ajoutée.
+- [x] Les 16 `api().fetch('/api/queue…)` de la popup passent par `callApi()` (`grep` = 0).
+- [x] Surface d'erreur : `#queue-notice` avec texte et bouton « Réessayer », quatre causes distinctes
+      (serveur injoignable, pas de réponse, modification refusée, reprise), en FR et EN. Les avis de
+      dossier gardent leur message propre et n'ajoutent pas de doublon.
+- [x] `refresh()` ne vide plus la liste sur une panne passagère : `setError()` n'est appelé que s'il n'y a
+      rien à l'écran. Un compteur `localWrites` écarte une réponse de sondage **demandée avant** une
+      écriture locale, qui effaçait la coche ; `markRendered()` évite la reconstruction complète après
+      une écriture déjà peinte.
+- [x] `tests/test_queue_api.js` (21 assertions : timeout, 5xx rejoué, 400 non rejoué, 429, réseau, corps
+      non JSON, jeton posé) et scénario de panne dans `test_queue_panel.js` : case remise dans son état
+      réel, ligne non laissée atténuée, avis + reprise, reprise appliquée.
+- [x] Mesures : `catch` muets 9 → 4 (échecs de lecture/transport restants, phases 4 et 5) ; suite à
+      73 fichiers.
+
+### 46.4 Phase 3 — une identité, trois espaces d'index
+
+- [x] `itemKey` supprimée ; `entryKey(item)` devient la seule identité, exportée (`QueuePanel.entryKey`)
+      et consommée par `js/playlist-mix.js` au lieu de sa copie locale.
+- [x] L'état déplié d'une compilation suit l'entrée (`expandedKey`), pas le rang affiché : retirer une
+      ligne au-dessus ne rouvre plus la compilation repliée.
+- [x] `state.idx` → `state.orderIndex`, `state.positions` → `state.orderPositions` (mix) et
+      `state.visiblePositions` (popup), `status().index` → `status().orderIndex`. Paramètres et variables
+      nommés par leur espace (`entryIndex`, `orderIndex`, `chapterIndex`) ; `:index` des routes documenté
+      comme `entryIndex` dans `queue.js` et `queue-store.js`.
+- [x] Deux tests neufs, validés par sabotage : deux compilations « Meme » de chemins différents restent
+      indépendantes (dépliage, puis après retrait d'une ligne au-dessus) ; filtre actif + ▶ sur la
+      seconde ligne affichée joue l'entrée 2, pas le rang 1.
+
+### 46.5 Écueils rencontrés
+
+- ⚠️ **Le plan se trompait sur le retour arrière** : `included`, les bornes et `chapters` avaient déjà
+      chacun leur capture de l'état précédent. Le manque n'était pas le retour arrière mais le **silence**
+      autour de l'échec (`console.warn` seul).
+- ⚠️ **Un faux serveur qui sérialise sa réponse à l'appel du `fetch`** décrit un état antérieur aux
+      actions de l'utilisateur : le sondage décalé écrasait alors la coche. Corrigé côté application (compteur
+      `localWrites`), pas côté test.
+- ⚠️ **L'invariant « la voie sortante est arrêtée » mesurait pendant le fondu de 1,2 s**, quand elle joue
+      encore : il passait par hasard. Il mesure maintenant après la fin du fondu.
+- ⚠️ **Renommer `state.positions` casse `plan()`** si la clé de retour garde l'ancien nom : 11 assertions
+      tombées d'un coup, ce qui a confirmé que trois `positions` différents vivaient sous le même mot.
+- ⚠️ **Le faux `QueuePanel` des tests ne fournissait pas `entryKey`** : la double identité n'était pas
+      cosmétique, c'était un contrat manquant.
+
+---
 
 ## Notes
 
