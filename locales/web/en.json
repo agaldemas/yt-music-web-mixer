@@ -306,7 +306,8 @@
     "retry": "Retry",
     "serverUnreachable": "Local server unreachable: the change was not saved.",
     "serverTimeout": "The local server is not responding: the change was not saved.",
-    "serverRefused": "The server refused the change."
+    "serverRefused": "The server refused the change.",
+    "changedElsewhere": "The playlist was changed elsewhere: the row was re-read and the action replayed."
   },
   "identify": {
     "title": "Identification process",

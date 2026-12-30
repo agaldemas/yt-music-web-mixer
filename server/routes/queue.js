@@ -121,6 +121,9 @@ function describe(entry) {
     included: entry.included !== false,
     // Bornes issues de la mesure du mix (vrai) ou saisies / jamais mesurées.
     cueFit: entry.cueFit === true,
+    // Jeton de version de la ligne : le client le renvoie en `ifVer` sur sa
+    // prochaine mutation, et une valeur périmée est refusée (409).
+    ver: Number(entry.ver) || 1,
     // Structure de la compilation : de quoi déployer les pistes dans la popup
     // sans recharger l'entrée ni changer son index.
     chapters: Array.isArray(entry.chapters) ? entry.chapters : [],
@@ -206,6 +209,40 @@ module.exports = function register(app, ctx) {
   // Couture de test : la résolution passe par le module réel sauf si
   // l'application en fournit un autre (même modèle que routes/youtube.js).
   const analyze = (ctx && typeof ctx.analyzeChapters === 'function') ? ctx.analyzeChapters : analyzeChapters;
+
+  // ===== Jeton de version par entrée =====
+  // Une mutation peut dire quelle version elle a lue (`ifVer`). Si la ligne a
+  // changé entre-temps — second onglet, mix automatique, autre popup — la
+  // mutation est refusée (409) et la réponse porte l'entrée À JOUR : le client
+  // relit, prévient, et rejoue une fois. Sans `ifVer`, rien ne change
+  // (rétrocompatible avec les clients qui ne connaissent pas le champ).
+  function ifVerOf(req) {
+    const raw = req.body && req.body.ifVer !== undefined ? req.body.ifVer : req.query.ifVer;
+    if (raw === undefined || raw === null || raw === '') return 0;
+    const ver = Number(raw);
+    return Number.isInteger(ver) && ver > 0 ? ver : 0;
+  }
+
+  // Entrée à jour si la version demandée est périmée, sinon null.
+  function staleEntry(index, asked) {
+    if (!asked) return null;
+    const fresh = store.list()[index];
+    if (!fresh) return null;
+    return (Number(fresh.ver) || 1) === asked ? null : fresh;
+  }
+
+  function sendConflict(res, entries) {
+    res.setHeader('Cache-Control', 'no-store');
+    const fresh = (Array.isArray(entries) ? entries : [entries]).filter(Boolean).map(describe);
+    return res.status(409).json({
+      ok: false,
+      conflict: true,
+      code: 'version-conflict',
+      error: 'Entrée modifiée ailleurs : relisez la playlist.',
+      entry: fresh[0] || null,
+      entries: fresh,
+    });
+  }
 
   // --- POST /api/queue/:index/chapters/resolve ---
   // Demande la structure d'une compilation. Idempotente : une entrée qui porte
@@ -327,6 +364,19 @@ module.exports = function register(app, ctx) {
     if (!Array.isArray(body.indices) || body.indices.length > MAX_ENTRIES || typeof body.included !== 'boolean') {
       return res.status(400).json({ ok: false, error: 'Indices et champ « included » booléen attendus.' });
     }
+    // Lot : `ifVers[i]` est la version vue pour `indices[i]`. Une seule ligne
+    // périmée suffit à refuser le lot — décocher 200 lignes sur une liste
+    // périmée écraserait le travail d'un autre onglet.
+    if (Array.isArray(body.ifVers)) {
+      const rows = store.list();
+      const stale = body.indices.map((index, position) => {
+        const asked = Number(body.ifVers[position]);
+        if (!Number.isInteger(asked) || asked <= 0) return null;
+        const row = rows[Number(index)];
+        return row && (Number(row.ver) || 1) !== asked ? row : null;
+      }).filter(Boolean);
+      if (stale.length) return sendConflict(res, stale);
+    }
     try {
       res.json(Object.assign({ ok: true }, store.setIncludedMany(body.indices, body.included)));
     } catch (err) {
@@ -346,6 +396,8 @@ module.exports = function register(app, ctx) {
     if (!Array.isArray(body.chapters)) {
       return res.status(400).json({ ok: false, error: 'Champ « chapters » (tableau) attendu.' });
     }
+    const stale = staleEntry(index, ifVerOf(req));
+    if (stale) return sendConflict(res, stale);
     try {
       res.json(Object.assign({ ok: true }, store.setChapters(index, body.chapters)));
     } catch (err) {
@@ -374,6 +426,8 @@ module.exports = function register(app, ctx) {
     if (hasIncluded && typeof body.included !== 'boolean') {
       return res.status(400).json({ ok: false, error: 'Champ « included » booléen attendu.' });
     }
+    const stale = staleEntry(index, ifVerOf(req));
+    if (stale) return sendConflict(res, stale);
     try {
       let result = null;
       if (hasCues) result = store.setCues(index, { cueAt: body.cueAt, cueEndAt: body.cueEndAt, cueFit: body.cueFit });
@@ -391,6 +445,8 @@ module.exports = function register(app, ctx) {
     if (!Number.isInteger(index) || index < 0) {
       return res.status(400).json({ error: 'Index invalide : entier positif attendu.' });
     }
+    const stale = staleEntry(index, ifVerOf(req));
+    if (stale) return sendConflict(res, stale);
     try {
       const result = store.removeAt(index);
       res.json(Object.assign({ ok: true }, result));

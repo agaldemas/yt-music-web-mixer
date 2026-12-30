@@ -692,6 +692,40 @@
     return runtime && typeof runtime.keyOf === 'function' ? runtime.keyOf(item) : '';
   }
 
+  // ===== Jeton de version (une ligne, deux fenêtres) =====
+  // Chaque mutation envoie la version de la ligne telle qu'elle l'a lue. Le
+  // serveur répond 409 si l'entrée a changé entre-temps et renvoie sa version
+  // fraîche : on l'adopte, le bandeau le dit, et l'action est rejouée UNE fois.
+  // Une seconde collision abandonne — deux onglets ne doivent pas boucler.
+  function verOf(item) {
+    var ver = item && Number(item.ver);
+    return Number.isInteger(ver) && ver > 0 ? ver : 0;
+  }
+
+  function isConflict(result) {
+    return !!(result && (result.status === 409 || (result.data && result.data.conflict === true)));
+  }
+
+  // Recopie l'entrée (ou les entrées) renvoyée(s) par un 409 dans la liste
+  // locale : version, inclusion, bornes, structure. Rend false quand la ligne a
+  // disparu entre-temps (il faut alors relire la playlist entière).
+  function adoptFreshEntries(data) {
+    var list = data && (Array.isArray(data.entries) ? data.entries : (data.entry ? [data.entry] : []));
+    if (!list.length || !Array.isArray(state.items)) return false;
+    var adopted = 0;
+    list.forEach(function (fresh) {
+      if (!fresh) return;
+      for (var i = 0; i < state.items.length; i += 1) {
+        var item = state.items[i];
+        if (!item || Number(item.index) !== Number(fresh.index)) continue;
+        Object.assign(item, fresh);
+        adopted += 1;
+        break;
+      }
+    });
+    return adopted > 0;
+  }
+
   // Clé de l'entrée que porte une voie, lue depuis l'unique enregistrement.
   function deckKey(deck) {
     var runtime = window.DeckRuntime;
@@ -1818,7 +1852,7 @@
       });
   }
 
-  function removeAt(entryIndex, button) {
+  function removeAt(entryIndex, button, retried) {
     if (state.ephemeral) {
       if (!Number.isInteger(entryIndex) || entryIndex < 0 || entryIndex >= state.items.length) return Promise.resolve();
       var remaining = state.items.slice();
@@ -1831,7 +1865,9 @@
       button.disabled = true;
       button.setAttribute('aria-busy', 'true');
     }
-    return callApi('/api/queue/' + encodeURIComponent(entryIndex), { method: 'DELETE' })
+    var ver = verOf(state.items[entryIndex]);
+    var path = '/api/queue/' + encodeURIComponent(entryIndex) + (ver ? '?ifVer=' + ver : '');
+    return callApi(path, { method: 'DELETE' })
       .then(function (result) {
         if (button) {
           button.disabled = false;
@@ -1839,6 +1875,12 @@
         }
         // 404 = un autre client a déjà retiré la ligne : on resynchronise.
         if (result.ok || result.status === 404) return refresh();
+        // 409 : la ligne a changé ailleurs. On adopte sa version fraîche, on le
+        // dit, et on rejoue la suppression une seule fois.
+        if (isConflict(result) && !retried && adoptFreshEntries(result.data)) {
+          showNotice('playlist.changedElsewhere');
+          return removeAt(entryIndex, null, true);
+        }
         // La ligne est toujours là (elle n'a jamais disparu de l'écran) : on
         // remet le bouton en service et on dit pourquoi.
         render();
@@ -2005,7 +2047,7 @@
 
   // Une piste décochée n'est pas retirée : elle reste dans la structure et
   // seule sa sélection change (export, enchaînement depuis la liste).
-  function setChapterEnabled(position, chapterIndex, value) {
+  function setChapterEnabled(position, chapterIndex, value, retried) {
     var item = state.items[position];
     var tracks = chaptersOf(item);
     var chapter = tracks[chapterIndex];
@@ -2018,13 +2060,18 @@
       if (state.ephemeral) persistMobileQueue();
       return Promise.resolve(true);
     }
+    var ver = verOf(item);
     return callApi('/api/queue/' + encodeURIComponent(Number(item.index)) + '/chapters', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chapters: tracks }),
+      body: JSON.stringify(ver ? { chapters: tracks, ifVer: ver } : { chapters: tracks }),
     })
       .then(function (result) {
         if (result.ok) { markRendered(); return true; }
+        if (isConflict(result) && !retried && adoptFreshEntries(result.data)) {
+          showNotice('playlist.changedElsewhere');
+          return setChapterEnabled(position, chapterIndex, value, true);
+        }
         // La case revient à son état réel : l'écran ne garde jamais une
         // sélection que le serveur n'a pas enregistrée.
         chapter.enabled = previous;
@@ -2132,7 +2179,7 @@
     }
   }
 
-  function setIncludedAt(position, value) {
+  function setIncludedAt(position, value, retried) {
     var item = state.items[position];
     if (!item) return Promise.resolve(false);
     var previous = item.included !== false;
@@ -2146,13 +2193,18 @@
       if (state.ephemeral) persistMobileQueue();
       return Promise.resolve(true);
     }
+    var ver = verOf(item);
     return callApi('/api/queue/' + encodeURIComponent(Number(item.index)), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ included: next }),
+      body: JSON.stringify(ver ? { included: next, ifVer: ver } : { included: next }),
     })
       .then(function (result) {
         if (result.ok) { markRendered(); return true; }
+        if (isConflict(result) && !retried && adoptFreshEntries(result.data)) {
+          showNotice('playlist.changedElsewhere');
+          return setIncludedAt(position, next, true);
+        }
         item.included = previous;
         paintIncluded(position, previous);
         renderMixUi();
@@ -2176,7 +2228,7 @@
     bindCueTitle(cue, item);
   }
 
-  function setCues(position, cues) {
+  function setCues(position, cues, retried) {
     var item = state.items[position];
     if (!item || !cues) return Promise.resolve(false);
     var previous = {
@@ -2198,13 +2250,18 @@
       if (state.ephemeral) persistMobileQueue();
       return Promise.resolve(true);
     }
+    var ver = verOf(item);
     return callApi('/api/queue/' + encodeURIComponent(Number(item.index)), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(next),
+      body: JSON.stringify(ver ? Object.assign({ ifVer: ver }, next) : next),
     })
       .then(function (result) {
         if (result.ok) { markRendered(); return true; }
+        if (isConflict(result) && !retried && adoptFreshEntries(result.data)) {
+          showNotice('playlist.changedElsewhere');
+          return setCues(position, cues, true);
+        }
         item.cueAt = previous.cueAt;
         item.cueEndAt = previous.cueEndAt;
         item.cueFit = previous.cueFit;
@@ -2214,7 +2271,7 @@
       });
   }
 
-  function setIncludedVisible() {
+  function setIncludedVisible(retried) {
     var positions = visiblePositions();
     if (!positions.length) return Promise.resolve(false);
     var allIncluded = positions.every(function (position) {
@@ -2225,6 +2282,7 @@
       return { position: position, included: state.items[position].included !== false };
     });
     var indices = positions.map(function (position) { return Number(state.items[position].index); });
+    var ifVers = positions.map(function (position) { return verOf(state.items[position]); });
     if (els.includeVisible) els.includeVisible.disabled = true;
     noteLocalWrite();
     changes.forEach(function (change) {
@@ -2240,10 +2298,17 @@
     return callApi('/api/queue/included', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ indices: indices, included: next }),
+      body: JSON.stringify({ indices: indices, included: next, ifVers: ifVers }),
     })
       .then(function (result) {
         if (result.ok) { markRendered(); return refresh().then(function () { return true; }); }
+        // Une seule ligne du lot avait changé ailleurs : tout le lot est refusé.
+        // On adopte les versions fraîches, on le dit, et on rejoue une fois sur
+        // la liste relue (le périmètre des lignes affichées peut avoir bougé).
+        if (isConflict(result) && !retried) {
+          showNotice('playlist.changedElsewhere');
+          return refresh().then(function () { return setIncludedVisible(true); });
+        }
         changes.forEach(function (change) {
           state.items[change.position].included = change.included;
           paintIncluded(change.position, change.included);
@@ -2660,6 +2725,7 @@
     'playlist.exportSaved': 'Playlist exportée : {{path}}',
     'playlist.exportFailed': 'Export de la playlist impossible.',
     'playlist.folderOperationFailed': 'Impossible de lire le dossier sélectionné.',
+    'playlist.changedElsewhere': 'La playlist a été modifiée ailleurs : la ligne a été relue et l’action rejouée.',
     'playlist.retry': 'Réessayer',
     'playlist.serverUnreachable': 'Serveur local injoignable : la modification n’a pas été enregistrée.',
     'playlist.serverTimeout': 'Le serveur local ne répond pas : la modification n’a pas été enregistrée.',

@@ -570,21 +570,49 @@ entrée dans sa playlist de test, donc aucune autre entrée à cliquer. À faire
 
 ---
 
-## Phase 7 — Jeton de version par entrée [ ]
+## Phase 7 — Jeton de version par entrée [x]
 
 **Objectif.** Deux fenêtres, le polling de 3 s et le batch d'écriture de 50 ms autorisent aujourd'hui un
 écrasement en dernier-écrit-gagne.
 
-- [ ] `server/queue-store.js` : `ver` par entrée, incrémenté à chaque mutation ; `describe()` le renvoie.
-- [ ] `PATCH`/`DELETE` acceptent `ifVer` optionnel : `409 { conflict: true, entry }` si la version a
-      changé, l'entrée à jour dans la réponse.
-- [ ] `js/queue-panel.js` : toute mutation envoie `ifVer` ; sur 409, relire l'autre fenêtre, afficher le
-      bandeau « modifié ailleurs » et appliquer l'action une fois sur la version fraîche (pas de boucle).
-- [ ] `tests/test_queue_routes.js` : `ifVer` correct → 200, obsolète → 409 avec l'entrée à jour, absent
-      → comportement actuel (rétrocompatible). `tests/test_queue_panel.js` : 409 → une seule reprise,
-      pas de ping-pong.
+- [x] `server/queue-store.js` : `ver` par entrée (fichiers antérieurs → 1, donc rétrocompatible),
+      incrémenté par `bump()` sur **chaque** mutation (`setIncluded`, `setIncludedMany`, `setCues`,
+      `setChapters`, `renameLocalPath`). Une entrée neuve démarre à 1, quel que soit le `ver` d'un
+      fichier importé : le jeton appartient au serveur. `describe()` le renvoie.
+- [x] `PATCH`/`DELETE` acceptent `ifVer` (corps pour `PATCH`, requête pour `DELETE`) ; version périmée →
+      `409 { conflict: true, code: 'version-conflict', entry }` avec l'entrée **à jour**. Absent ou
+      illisible → comportement d'origine, rétrocompatible. Le lot `PATCH /api/queue/included` accepte
+      `ifVers` aligné sur `indices` : une seule ligne périmée refuse **tout** le lot (décocher 200 lignes
+      sur une liste périmée écraserait l'autre onglet).
+- [x] `js/queue-panel.js` : les cinq mutations envoient le jeton (`verOf`), et sur 409 adoptent l'entrée
+      fraîche renvoyée (`adoptFreshEntries`), affichent `playlist.changedElsewhere`, puis rejouent
+      l'action **une fois** (paramètre `retried`). Une seconde collision abandonne avec le message
+      d'échec habituel : deux fenêtres ne bouclent jamais. Le lot relit la playlist avant sa reprise
+      unique (son périmètre de lignes affichées a pu changer).
+- [x] `tests/test_queue_routes.js` : jeton correct → 200 et `ver + 1` ; périmé → 409 avec l'entrée à
+      jour **et rien d'écrit** ; absent → 200 (rétrocompatible) ; lot périmé → 409 sans écriture ;
+      `DELETE` périmé → 409, la ligne reste.
+- [x] `tests/test_queue_panel.js` : onglet en version 6, serveur en 7 → deux écritures exactement
+      (6 puis 7), action appliquée, bandeau affiché ; conflit permanent → deux écritures puis état réel
+      du serveur. **Vérifié par sabotage** : sans `ifVer` dans le corps, trois assertions tombent.
 
-**Sortie** : deux onglets qui cochent la même entrée ne s'écrasent plus silencieusement.
+**Sortie** : deux onglets qui cochent la même entrée ne s'écrasent plus silencieusement — le second lit
+la version réelle, le dit, et n'applique qu'une fois.
+
+```
++308 / −19 sur 9 fichiers (phase qui AJOUTE du code, comme annoncé)
+  server/queue-store.js    378 → 402
+  server/routes/queue.js   406 → 462
+  js/queue-panel.js       3095 → 3187
+npm test                    = 75/75      scénario = 6/6
+check:syntax                = 168/168    i18n     = OK
+jest mobile                 = 18/18      (bundle Android resynchronisé)
+```
+
+**Ce qui n'est pas couvert, dit franchement.** `DELETE /api/queue` (vider la playlist) n'a pas de jeton :
+il n'y a pas de version « de la liste », et un vidage est une action délibérée qui ne se rejoue pas.
+L'Android embarqué ne stocke pas de playlist côté serveur (`GET /api/queue` répond toujours 0 entrée) :
+la file y vit dans la WebView, donc aucun jeton n'y circule — et rien n'y est cassé.
 
 ---
 

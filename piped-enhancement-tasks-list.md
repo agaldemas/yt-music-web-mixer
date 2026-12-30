@@ -3728,6 +3728,19 @@ est deviné par chaque module, la coordination lecture/mix est un protocole impl
 
 ---
 
+### 46.9 Phase 7 — jeton de version par entrée (deux onglets)
+
+- [x] `ver` par entrée côté serveur, incrémenté à chaque mutation ; `describe()` le renvoie.
+- [x] `ifVer` optionnel sur `PATCH`/`DELETE`, `ifVers` aligné sur `indices` pour le lot `/included` ;
+      version périmée → `409` avec l'entrée à jour (et rien d'écrit).
+- [x] Côté popup : jeton envoyé par les cinq mutations, 409 → adoption de l'entrée fraîche, bandeau
+      `playlist.changedElsewhere`, reprise **unique** (gardée par `retried`). Pas de ping-pong.
+- [x] Sans jeton (client ancien, Android embarqué), comportement d'origine : rien ne casse.
+- ⚠️ `DELETE /api/queue` (vider) reste sans jeton : il n'y a pas de version de la liste, et un vidage
+      délibéré ne se rejoue pas.
+
+---
+
 ## Notes
 
 - **Nettoyage CSS (2026-08-24)** : `css/styles.css` allégé de ~2 100 caractères — suppression des blocs **entièrement dupliqués** (`.piped-fallback-alert` + `.pfa-*`, `.search-result-uploader`, `.dj-bpm`/`.dj-bpm-value`, `.mixer-sync-status` + `.mixer-btn.is-error/.is-pulsing` + `@keyframes btn-pulse`) et des **classes mortes** (`.deck-results-clear-legacy`, `.search-result-popup.np-tooltip`). Aucune classe utilisée n'a été perdue (vérification par scan croisé CSS ↔ JS/HTML, accolades équilibrées 300/300). Backup : `/tmp/styles.css.bak`.

@@ -117,7 +117,20 @@ function pickFields(row) {
     // Pistes d'une compilation : absentes des fichiers plus anciens et des
     // morceaux simples, jamais une ligne cassée.
     chapters: normalizeChapters(row.chapters),
+    // Jeton de version : incrémenté à CHAQUE mutation de la ligne. Deux
+    // fenêtres (ou le mix et la popup) écrivent la même entrée ; sans jeton,
+    // la dernière écriture gagne en silence. Les fichiers antérieurs démarrent
+    // à 1, ce qui rend le champ rétrocompatible.
+    ver: Number(row.ver) > 0 ? Math.floor(Number(row.ver)) : 1,
   };
+}
+
+// Toute mutation d'une ligne passe par ici : la version est la seule chose que
+// les clients peuvent comparer pour savoir si leur copie est encore fraîche.
+function bump(entry) {
+  if (!entry) return 0;
+  entry.ver = (Number(entry.ver) || 0) + 1;
+  return entry.ver;
 }
 
 // Écritures groupées : une rafale de mutations (mesure du mix sur 100 lignes,
@@ -230,6 +243,9 @@ function createQueueStore(options) {
         skipped.push({ id: entry.id, src: entry.src, reason: 'duplicate' });
         continue;
       }
+      // Une entrée neuve démarre sa propre numérotation de version, quel que
+      // soit le `ver` d'un fichier importé : le jeton appartient au serveur.
+      entry.ver = 1;
       entries.push(entry);
       added.push({ index: entries.length - 1, id: entry.id, src: entry.src, addedAt: entry.addedAt });
     }
@@ -248,8 +264,9 @@ function createQueueStore(options) {
       throw err;
     }
     entries[index].included = included !== false;
+    const ver = bump(entries[index]);
     void persist();
-    return { index, included: entries[index].included, count: entries.length };
+    return { index, included: entries[index].included, ver, count: entries.length };
   }
 
   // Même opération pour les lignes visibles d'un filtre. Valider tout avant de
@@ -272,9 +289,13 @@ function createQueueStore(options) {
       }
     }
     const value = included !== false;
-    for (const index of unique) entries[index].included = value;
+    const versions = {};
+    for (const index of unique) {
+      entries[index].included = value;
+      versions[index] = bump(entries[index]);
+    }
     if (unique.length) void persist();
-    return { indices: unique, included: value, count: entries.length };
+    return { indices: unique, included: value, versions, count: entries.length };
   }
 
   // Réécrit les bornes d'une entrée (mesure du mix automatique : silence de
@@ -305,8 +326,9 @@ function createQueueStore(options) {
     entry.cueAt = cueAt;
     entry.cueEndAt = cueEndAt;
     entry.cueFit = cueFit;
+    const ver = bump(entry);
     void persist();
-    return { index, cueAt, cueEndAt, cueFit, count: entries.length };
+    return { index, cueAt, cueEndAt, cueFit, ver, count: entries.length };
   }
 
   // Attache (ou remplace) la structure d'une compilation à une entrée. Les
@@ -326,8 +348,9 @@ function createQueueStore(options) {
       throw err;
     }
     entries[index].chapters = normalizeChapters(list);
+    const ver = bump(entries[index]);
     void persist();
-    return { index, chapters: entries[index].chapters, count: entries.length };
+    return { index, chapters: entries[index].chapters, ver, count: entries.length };
   }
 
   function removeAt(index) {
@@ -357,6 +380,7 @@ function createQueueStore(options) {
       if (typeof details.title === 'string') entry.title = details.title.slice(0, 300);
       if (typeof details.uploader === 'string') entry.uploader = details.uploader.slice(0, 200);
       if (Number(details.size) > 0) entry.size = Number(details.size);
+      bump(entry);
       updated += 1;
     }
     if (updated) void persist();

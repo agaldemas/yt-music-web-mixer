@@ -1932,6 +1932,74 @@ async function waitFor(predicate, label) {
     fw.close();
   }
 
+  // --- Deux onglets : version périmée relue, action rejouée UNE fois ------
+  // Le cas : cet onglet a lu la ligne en version 6, l'autre onglet l'a cochée
+  // (version 7). Sans jeton, l'écriture écrasait la sienne en silence.
+  {
+    const vDom = makeDom();
+    const vw = vDom.win;
+    const attempts = [];
+    let other = { included: false, ver: 7 };   // l'autre fenêtre a déjà écrit
+    let alwaysConflict = false;
+    vw.fetch = function (url, options) {
+      const method = (options && options.method) || 'GET';
+      if (method !== 'PATCH') {
+        return Promise.resolve({
+          ok: true, status: 200,
+          json: () => Promise.resolve({
+            ok: true, count: 1, totals: { durationSec: 200 },
+            // Ce que CET onglet a lu : encore la version 6.
+            items: [makeEntry(0, { included: true, ver: 6 })],
+          }),
+        });
+      }
+      const body = JSON.parse(String(options.body || '{}'));
+      attempts.push({ ifVer: body.ifVer, included: body.included });
+      if (alwaysConflict || body.ifVer !== other.ver) {
+        return Promise.resolve({
+          ok: false, status: 409,
+          json: () => Promise.resolve({
+            ok: false, conflict: true, code: 'version-conflict',
+            entry: makeEntry(0, { included: other.included, ver: other.ver }),
+          }),
+        });
+      }
+      other = { included: body.included, ver: other.ver + 1 };
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) });
+    };
+    vw.LocalAPI = { available: () => true, fetch: vw.fetch };
+    vw.PlaylistMix = { init() {}, status: () => ({ running: false }), isRunning: () => false };
+    vw.I18n = { t: (key) => key, bindText() {}, bindAttribute() {} };
+    vw.QueuePanel.init();
+    vw.QueuePanel.open();
+    await tick();
+    await tick();
+
+    const box = () => vw.document.querySelector('.queue-row[data-position="0"] .queue-include');
+    const notice = vw.document.getElementById('queue-notice');
+    ok(box() && box().checked === true, 'version : cet onglet affiche encore la coche lue en version 6');
+
+    box().click();
+    await waitFor(() => attempts.length === 2, 'le 409 est suivi d’une seule reprise');
+    ok(attempts[0].ifVer === 6, 'la première écriture envoie la version lue');
+    ok(attempts[1].ifVer === 7, 'la reprise envoie la version fraîche renvoyée par le 409');
+    ok(attempts.length === 2, 'pas de troisième tentative : aucune boucle entre deux fenêtres');
+    ok(other.included === false, 'l’action demandée est bien appliquée sur la version fraîche');
+    await waitFor(() => notice.textContent.indexOf('playlist.changedElsewhere') !== -1,
+      'le bandeau dit que la playlist a changé ailleurs');
+
+    // Conflit permanent : deux tentatives, puis retour à l'état réel du serveur.
+    attempts.length = 0;
+    alwaysConflict = true;
+    other = { included: false, ver: 9 };
+    box().click();
+    await waitFor(() => attempts.length === 2, 'un conflit permanent ne boucle pas');
+    await tick();
+    ok(attempts.length === 2, 'exactement deux écritures, jamais davantage');
+    ok(box().checked === false, 'l’écran garde l’état réel du serveur, pas la coche optimiste');
+    vw.close();
+  }
+
   // --- Identité et rangs : deux « Meme » distincts, filtre + ▶ -----------
   // Deux entrées de même titre et de même durée mais de chemins différents
   // sont deux entrées : déplier l'une ne doit pas déplier l'autre, et un ▶ sur

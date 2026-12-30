@@ -104,6 +104,79 @@ const { createQueueStore } = require('../server/queue-store');
     assert.strictEqual(afterInclude.items[0].cueAt, 12.4, 'les bornes survivent à un changement d’inclusion');
     assert.strictEqual(afterInclude.items[0].cueFit, true);
 
+    // --- Jeton de version par entrée (deux onglets) ---------------------
+    // Chaque ligne porte `ver`, incrémenté à chaque mutation.
+    const versioned = await fetch(base + '/api/queue').then((response) => response.json());
+    const verNow = versioned.items[0].ver;
+    assert.ok(Number.isInteger(verNow) && verNow > 1,
+      'chaque mutation incrémente `ver` (lu : ' + verNow + ')');
+
+    // Jeton périmé : refus 409, l'entrée À JOUR est dans la réponse et la ligne
+    // n'a pas bougé (l'autre onglet aurait sinon été écrasé en silence).
+    const stale = await fetch(base + '/api/queue/0', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ included: false, ifVer: verNow - 1 }),
+    });
+    const staleBody = await stale.json();
+    assert.strictEqual(stale.status, 409);
+    assert.strictEqual(staleBody.conflict, true);
+    assert.strictEqual(staleBody.code, 'version-conflict');
+    assert.ok(staleBody.entry && staleBody.entry.ver === verNow, 'le 409 renvoie l’entrée à jour');
+    assert.strictEqual(staleBody.entry.included, false, 'la valeur réelle de l’autre fenêtre est renvoyée');
+    const untouched = await fetch(base + '/api/queue').then((response) => response.json());
+    assert.strictEqual(untouched.items[0].ver, verNow, 'un 409 n’écrit rien');
+    assert.strictEqual(untouched.items[0].included, false);
+
+    // Jeton correct : la mutation passe et la version avance.
+    const fresh = await fetch(base + '/api/queue/0', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ included: true, ifVer: verNow }),
+    });
+    const freshBody = await fresh.json();
+    assert.strictEqual(fresh.status, 200);
+    assert.strictEqual(freshBody.ver, verNow + 1, 'la version avance de un par mutation');
+
+    // Sans jeton : comportement d’origine, rétrocompatible.
+    const legacy = await fetch(base + '/api/queue/0', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ included: false }),
+    });
+    assert.strictEqual(legacy.status, 200, 'un client sans `ifVer` n’est jamais bloqué');
+
+    const verAfterLegacy = (await fetch(base + '/api/queue').then((response) => response.json())).items[0].ver;
+
+    // Lot (`/included`) : une seule ligne périmée refuse tout le lot.
+    const bulkStale = await fetch(base + '/api/queue/included', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ indices: [0], included: true, ifVers: [verAfterLegacy - 1] }),
+    });
+    const bulkStaleBody = await bulkStale.json();
+    assert.strictEqual(bulkStale.status, 409);
+    assert.strictEqual(bulkStaleBody.entries.length, 1, 'le 409 du lot porte les entrées périmées');
+    const afterBulkStale = await fetch(base + '/api/queue').then((response) => response.json());
+    assert.strictEqual(afterBulkStale.items[0].ver, verAfterLegacy, 'le lot refusé n’écrit rien');
+
+    const bulkFresh = await fetch(base + '/api/queue/included', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ indices: [0], included: true, ifVers: [verAfterLegacy] }),
+    });
+    assert.strictEqual(bulkFresh.status, 200, 'le lot passe quand toutes les versions sont fraîches');
+
+    // DELETE : jeton périmé refusé, jeton frais accepté.
+    const verBeforeDelete = (await fetch(base + '/api/queue').then((response) => response.json())).items[0].ver;
+    const deleteStale = await fetch(base + '/api/queue/0?ifVer=' + (verBeforeDelete - 1), { method: 'DELETE' });
+    assert.strictEqual(deleteStale.status, 409, 'supprimer sur une version périmée est refusé');
+    const stillThere = await fetch(base + '/api/queue').then((response) => response.json());
+    assert.strictEqual(stillThere.count, 1, 'la ligne refusée est toujours là');
+
+    const deleteFresh = await fetch(base + '/api/queue/0?ifVer=' + verBeforeDelete, { method: 'DELETE' });
+    assert.strictEqual(deleteFresh.status, 200, 'supprimer sur la version lue passe');
+
     const cleared = await fetch(base + '/api/queue', { method: 'DELETE' }).then((response) => response.json());
     assert.strictEqual(cleared.count, 0);
     await new Promise((resolve) => setTimeout(resolve, 100));

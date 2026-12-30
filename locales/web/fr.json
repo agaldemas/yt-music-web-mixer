@@ -306,7 +306,8 @@
     "retry": "Réessayer",
     "serverUnreachable": "Serveur local injoignable : la modification n’a pas été enregistrée.",
     "serverTimeout": "Le serveur local ne répond pas : la modification n’a pas été enregistrée.",
-    "serverRefused": "Le serveur a refusé la modification."
+    "serverRefused": "Le serveur a refusé la modification.",
+    "changedElsewhere": "La playlist a été modifiée ailleurs : la ligne a été relue et l’action rejouée."
   },
   "identify": {
     "title": "Processus d’identification",
