@@ -2646,6 +2646,104 @@ body.mode-iframe .deck-scratch { display: none; }
 .queue-title { cursor: pointer; }
 .queue-thumb-wrap:hover .queue-thumb,
 .queue-title:hover { outline: 1px solid #3b82f6; outline-offset: 1px; }
+/* Titre + déploiement des pistes d'une compilation sur la même ligne. */
+.queue-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.queue-title-row .queue-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.queue-expand {
+  flex: 0 0 auto;
+  padding: 0 2px;
+  background: none;
+  border: 0;
+  color: #9aa0ac;
+  font-size: 0.78rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.queue-expand:hover { color: #e7e7ea; }
+/* Ligne de piste d'une compilation. Classe distincte de `.queue-row` : elle ne
+   doit jamais entrer dans le calcul d'inclusion, du shuffle ni des compteurs.
+   Le titre est prioritaire : quand la largeur manque, c'est le bloc horaire qui
+   passe à la ligne (flex-wrap), jamais le titre qui rétrécit. */
+.queue-chapter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 5px 4px 5px 34px;
+  border-bottom: 1px solid #1b1f29;
+  font-size: 0.82rem;
+}
+.queue-chapter-row:last-child { border-bottom: 0; }
+.queue-chapter-include {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  align-self: center;
+  accent-color: #3b82f6;
+  cursor: pointer;
+}
+.queue-chapter-play {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  background: none;
+  border: 1px solid #2e3444;
+  border-radius: 4px;
+  color: #cbd5e1;
+  font-size: 0.7rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.queue-chapter-play:hover { color: #ffffff; border-color: #3b82f6; }
+.queue-chapter-title {
+  flex: 1 1 62%;
+  min-width: 0;
+  color: #cfd3da;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.queue-chapter-time {
+  flex: 0 1 auto;
+  margin-left: auto;
+  color: #9aa0ac;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.queue-chapter-row.is-excluded .queue-chapter-title,
+.queue-chapter-row.is-excluded .queue-chapter-time { opacity: 0.45; }
+/* Piste EN COURS de lecture dans la compilation : la ligne fille prend la
+   teinte de la piste courante, sinon on ne voit que la compilation parente. */
+.queue-chapter-row.is-playing {
+  background: rgba(59, 130, 246, 0.14);
+  box-shadow: inset 3px 0 #3b82f6;
+}
+.queue-chapter-row.is-playing .queue-chapter-title { color: #ffffff; font-weight: 600; }
+.queue-chapter-row.is-playing .queue-chapter-time { color: #cfd3da; }
+.queue-chapter-row.is-playing .queue-chapter-play {
+  border-color: #3b82f6;
+  color: #ffffff;
+  background: rgba(59, 130, 246, 0.22);
+}
+.queue-info-chapters { padding: 0 18px 12px; }
+.queue-info-chapters-list { margin: 0; padding: 0; list-style: none; }
+.queue-info-chapter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 4px 0;
+  border-bottom: 1px solid #1b1f29;
+  font-size: 0.82rem;
+}
+.queue-info-chapter:last-child { border-bottom: 0; }
 .queue-info-subtitle {
   margin: 0;
   padding: 12px 18px 0;

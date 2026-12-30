@@ -67,6 +67,13 @@ const DESC_OK_TTL_MS = 24 * 3600 * 1000;
 const DESC_ERR_TTL_MS = 30 * 60 * 1000;
 const DESC_TIMEOUT_MS = 25000;
 
+// Chapitres d'une compilation : une seule valeur de plafond pour la route,
+// le store de playlist et l'écriture ID3 (CHAP/CTOC).
+const CHAPTERS_MAX = 500;
+const CHAPTERS_OK_TTL_MS = 24 * 3600 * 1000;
+const CHAPTERS_ERR_TTL_MS = 30 * 60 * 1000;
+const CHAPTERS_TIMEOUT_MS = 30000;
+
 // Préchargement des métadonnées (tâche de fond, rate-limitée).
 const PREFETCH_ENABLED = process.env.PREFETCH_ENABLED !== '0';
 const PREFETCH_RPM = Math.min(60, Math.max(1, Math.floor(Number(process.env.PREFETCH_MAX_PER_MIN) || 5)));
@@ -106,6 +113,7 @@ module.exports = {
   YTDLP_COOKIES_BROWSER,
   META_OK_TTL_MS, META_ERR_TTL_MS, META_TIMEOUT_MS,
   DESC_OK_TTL_MS, DESC_ERR_TTL_MS, DESC_TIMEOUT_MS,
+  CHAPTERS_MAX, CHAPTERS_OK_TTL_MS, CHAPTERS_ERR_TTL_MS, CHAPTERS_TIMEOUT_MS,
   PREFETCH_ENABLED, PREFETCH_RPM, PREFETCH_GAP_MS, PREFETCH_MAX_QUEUE,
   limits,
   caps,

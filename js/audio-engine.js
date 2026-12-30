@@ -482,6 +482,29 @@
     chain.muteGain.gain.setTargetAtTime(muted ? 0 : 1, ctx.currentTime, RAMP_TC);
   }
 
+  // Fondu d'une seule voie, hors crossfader : sert au changement de piste
+  // d'une compilation, qui se joue sur la voie qui porte déjà le fichier.
+  // Rampe le gain de muteGain (gain dédié, 1 = audible) sur `seconds` et
+  // résout à la fin du fondu. `to` = 0 coupe, `to` = valeur d'origine remet.
+  function fadeDeck(deckId, to, seconds) {
+    const chain = chains[deckId];
+    const target = Math.max(0, Math.min(1, Number(to)));
+    if (!chain || !ctx) return Promise.resolve(target);
+    const dur = Math.max(0, Number(seconds) || 0);
+    const param = chain.muteGain.gain;
+    const now = ctx.currentTime;
+    try { param.cancelScheduledValues(now); } catch (_) { /* ignore */ }
+    try { param.setValueAtTime(param.value, now); } catch (_) { /* ignore */ }
+    if (!(dur > 0)) {
+      try { param.setValueAtTime(target, now); } catch (_) { /* ignore */ }
+      return Promise.resolve(target);
+    }
+    try { param.linearRampToValueAtTime(target, now + dur); } catch (_) { /* ignore */ }
+    return new Promise(function (resolve) {
+      window.setTimeout(function () { resolve(target); }, dur * 1000);
+    });
+  }
+
   // ===== Pitch / Tempo (phase 7) =====
   //
   // Agit sur audioEl.playbackRate pour le beatmatching. Le pitch est donné
@@ -1471,6 +1494,7 @@ function makeDistortionCurve(amount) {
     setEQ: setEQ,
     setDeckTrim: setDeckTrim,
     setMuted: setMuted,
+    fadeDeck: fadeDeck,
     setDjFilter: setDjFilter,
     setPitch: setPitch,
     getPitch: getPitch,

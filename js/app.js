@@ -573,6 +573,13 @@
   // qu'aucune borne ne reste. `getPlayerState() === 1` = PLAYING.
   var stopAtRafId = null;
 
+  // Durée du fondu d'enchaînement entre deux pistes d'une compilation : la
+  // piste suivante démarre sur l'autre voie ce temps avant la fin.
+  function trackChainLeadSec() {
+    var DP = window.DeckPlayback;
+    return DP && typeof DP.trackFadeSec === 'function' ? Number(DP.trackFadeSec()) || 0 : 0;
+  }
+
   function stopAtTick() {
     stopAtRafId = null;
     ['A', 'B'].forEach(function (deck) {
@@ -581,7 +588,26 @@
       var player = state.players[deck];
       if (!player || typeof player.getCurrentTime !== 'function') return;
       if (typeof player.getPlayerState === 'function' && player.getPlayerState() !== 1) return;
-      if (Number(player.getCurrentTime()) >= at) {
+      var now = Number(player.getCurrentTime());
+      // Piste d'une compilation : on enchaîne la suivante sur l'autre voie
+      // `lead` secondes avant la fin, en fondu (la sortante s'arrête après).
+      var chain = state.trackChain;
+      if (chain) {
+        // Le mix automatique a repris la main : plus d'enchaînement de piste.
+        var mix = window.PlaylistMix;
+        if (mix && typeof mix.status === 'function' && (mix.status() || {}).running) {
+          state.trackChain = null;
+          chain = null;
+        }
+      }
+      if (chain && chain.deck === deck && now >= at - trackChainLeadSec()) {
+        var QP = window.QueuePanel;
+        if (QP && typeof QP.advanceTrackChain === 'function' && QP.advanceTrackChain(deck)) {
+          state.stopAt[deck] = null;
+          return;
+        }
+      }
+      if (now >= at) {
         state.stopAt[deck] = null;
         if (typeof player.pauseVideo === 'function') player.pauseVideo();
       }

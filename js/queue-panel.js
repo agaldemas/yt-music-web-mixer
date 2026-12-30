@@ -61,14 +61,25 @@
     positions: [],
     signature: null,
     listeners: [],
+    // Compilations déployées : position de playlist → true. L'état survit à un
+    // `render()` (le rafraîchissement de 3 s ne referme pas une liste ouverte).
+    expanded: {},
+    // Structure déjà connue côté client, par identifiant de source : évite de
+    // redemander la même vidéo à chaque ouverture de la fiche.
+    chapterCache: {},
+    // Entrées déjà sondées dans cette session : une seule requête par source,
+    // jamais une tempête au chargement d'une playlist de 1 200 lignes.
+    chapterProbed: {},
+    chapterApplied: {},
+    chapterProbing: null,
   };
   var els = { root: null, body: null, totals: null, openBtn: null, openCount: null,
     search: null, searchClear: null, searchCount: null, includeVisible: null,
     next: null, shuffle: null,
     infoModal: null, infoList: null, infoMore: null, infoArtwork: null,
     infoSubtitle: null, infoDescription: null, infoDescriptionBody: null,
-    infoIdentify: null };
-  var infoState = { token: 0, item: null };
+    infoIdentify: null, infoChapters: null, infoChaptersList: null };
+  var infoState = { token: 0, item: null, description: '', chapterCount: 0, chapters: [] };
 
   // Rendu par tranches. 1 500 entrées = 21 000 nœuds et ~440 ms de thread
   // principal sur une machine rapide ; sur un poste modeste c'est la page qui
@@ -419,7 +430,7 @@
         + item.cueAt + ':' + item.cueEndAt + ':' + item.title + ':'
         + (item.included === false ? 0 : 1) + ':' + (item.cueFit === true ? 1 : 0) + ':'
         + (item.path || '') + ':' + (item.uploader || '') + ':' + (item.thumbnailUrl || '') + ':'
-        + (Number(item.duration) || 0));
+        + (Number(item.duration) || 0) + ':' + chaptersSignature(item));
     }
     return parts.join('|');
   }
@@ -434,9 +445,16 @@
     state.count = Math.max(items.length, announced - dropped);
     state.totals = (data && data.totals) || null;
     notify();
+    // Compilations pas encore structurées : une sonde de fond par source, pour
+    // que le déploiement soit là sans ouvrir la fiche.
+    warmChapters();
     // Rien n'a changé : la liste garde ses lignes (et donc les pochettes déjà
     // chargées). Le rafraîchissement de 3 s ne reconstruit plus 1 274 lignes.
-    if (state.open && signatureOf(items) !== state.signature) render();
+    if (!state.open) return;
+    if (signatureOf(items) !== state.signature) render();
+    // La lecture avance sans changer la liste : la piste en cours dans une
+    // compilation suit la position réelle des voies.
+    else applyNowPlaying();
   }
 
   function persistMobileQueue() {
@@ -689,12 +707,88 @@
     return shown;
   }
 
+  // Piste d'une compilation qui contient la position de lecture de la voie :
+  // -1 si la voie ne joue rien de ce fichier, ou hors de toute plage.
+  function chapterAt(item, deck) {
+    var tracks = chaptersOf(item);
+    if (tracks.length < 2) return -1;
+    var players = window.state && window.state.players ? window.state.players : null;
+    var p = players ? players[deck] : null;
+    if (!p || typeof p.getCurrentTime !== 'function') return -1;
+    // 1 = lecture, 2 = pause : une piste en pause reste « la piste en cours ».
+    var playerState = typeof p.getPlayerState === 'function' ? Number(p.getPlayerState()) : -1;
+    if (playerState !== 1 && playerState !== 2) return -1;
+    var t = Number(p.getCurrentTime());
+    if (!isFinite(t)) return -1;
+    for (var i = 0; i < tracks.length; i += 1) {
+      var start = Number(tracks[i].start) || 0;
+      var end = Number(tracks[i].end) || 0;
+      if (t >= start - 0.4 && t < end) return i;
+    }
+    return -1;
+  }
+
+  // Cette voie joue-t-elle bien CE fichier ? L'enchaînement automatique change
+  // de voie sans passer par `setNowPlaying` : la source chargée fait foi.
+  function deckHoldsItem(deckId, item) {
+    var key = itemKey(item);
+    var playing = state.nowPlaying[deckId];
+    if (playing && playing.key === key) return true;
+    var live = window.state && window.state.players ? window.state.players[deckId] : null;
+    if (!live) return false;
+    if (item.src === 'local') {
+      var path = live.lastLocalPath || '';
+      return !!(path && item.path && path === item.path);
+    }
+    return !!(item.id && window.state.videoIds && window.state.videoIds[deckId] === item.id);
+  }
+
+  // Met en avant la ligne de piste réellement en cours dans les compilations
+  // déployées : sans ça seule la compilation parente était teintée.
+  function paintChapterRows() {
+    if (!els.body) return;
+    var rows = els.body.querySelectorAll('.queue-row');
+    for (var i = 0; i < rows.length; i += 1) {
+      var position = Number(rows[i].dataset.position);
+      var item = state.items[position];
+      if (!item) continue;
+      var children = els.body.querySelectorAll('.queue-chapter-row[data-position="' + position + '"]');
+      if (!children.length) continue;
+      // Une voie en lecture prime sur une voie en pause : pendant une bascule,
+      // les deux portent le même fichier.
+      var index = -1;
+      var fallback = -1;
+      for (var d = 0; d < 2; d += 1) {
+        var deckId = d === 0 ? 'A' : 'B';
+        if (!deckHoldsItem(deckId, item)) continue;
+        var found = chapterAt(item, deckId);
+        if (found < 0) continue;
+        var live = window.state.players[deckId];
+        var isPlaying = Number(live.getPlayerState()) === 1;
+        if (isPlaying) { index = found; break; }
+        if (fallback < 0) fallback = found;
+      }
+      if (index < 0) index = fallback;
+      for (var c = 0; c < children.length; c += 1) {
+        var on = Number(children[c].dataset.chapter) === index;
+        children[c].classList.toggle('is-playing', on);
+        if (on) children[c].setAttribute('aria-current', 'true');
+        else children[c].removeAttribute('aria-current');
+      }
+    }
+  }
+
   function applyNowPlaying() {
     if (!els.body) return;
     syncNextButton();
     var M = mix();
     var st = M && typeof M.status === 'function' ? M.status() : null;
-    if (st && st.running) return;
+    if (st && st.running) {
+      // Le mix commande la teinte des lignes ; la piste en cours dans une
+      // compilation reste peinte par la position des voies.
+      paintChapterRows();
+      return;
+    }
     var shown = paintDeckRows();
     if (shown < 0) {
       // La piste en cours peut tomber hors des lignes déjà construites (rendu
@@ -709,6 +803,7 @@
     }
     // Fenêtre reconstruite autour de la ligne : les lignes neuves sont repeintes.
     if (followPlayingRow(shown)) paintDeckRows();
+    paintChapterRows();
   }
 
   // ===== Vignettes des MP3 locaux (js/playlist-covers.js) =====
@@ -803,10 +898,58 @@
   // affichées ; la fiche technique vient de l'en-tête du fichier lu par
   // `js/audio-info.js` — MP3 local, ou MP3 en cache d'un flux distant.
   // Aucune donnée n'est injectée en HTML : textContent uniquement.
-  var infoState = { token: 0, item: null };
+  var infoState = { token: 0, item: null, description: '', chapterCount: 0, chapters: [] };
 
   function tr(key, params) {
     return window.I18n && typeof window.I18n.t === 'function' ? window.I18n.t(key, params) : key;
+  }
+
+  // ===== Chapitres d'une compilation =====
+  // Une entrée porteuse de `chapters` reste UNE entrée de playlist : les pistes
+  // sont rendues en lignes filles (`.queue-chapter-row`, classe distincte de
+  // `.queue-row`) et jouées par `cueAt`/`cueEndAt`, jamais ajoutées à
+  // `state.items`.
+  function chaptersOf(item) {
+    return item && Array.isArray(item.chapters) ? item.chapters : [];
+  }
+
+  function chapterTitle(chapter) {
+    return String((chapter && (chapter.title || chapter.label)) || '');
+  }
+
+  function chapterSourceKey(item) {
+    if (!item) return '';
+    return (item.src || 'yt') + ':' + (item.id || item.path || '');
+  }
+
+  function chapterEnabled(chapter) {
+    return !chapter || chapter.enabled !== false;
+  }
+
+  // Empreinte courte : une structure ajoutée, une piste décochée ou une borne
+  // modifiée doit changer la signature, sinon le rafraîchissement de 3 s
+  // laisserait la liste et ses lignes filles dans l'ancien état.
+  function chaptersSignature(item) {
+    var tracks = chaptersOf(item);
+    if (!tracks.length) return '0';
+    return tracks.length + '.' + tracks.map(function (track) {
+      return (chapterEnabled(track) ? 1 : 0) + '@' + Math.round(Number(track.start) || 0)
+        + '-' + Math.round(Number(track.end) || 0);
+    }).join(',');
+  }
+
+  // « début · durée » — même formateur que le transport (M:SS, H:MM:SS).
+  function chapterTime(chapter) {
+    var start = Number(chapter && chapter.start) || 0;
+    var dur = Number(chapter && chapter.dur);
+    if (!Number.isFinite(dur) || dur <= 0) {
+      dur = (Number(chapter && chapter.end) || 0) - start;
+    }
+    return fmtTime(start) + ' · ' + (dur > 0 ? fmtTime(dur) : '—');
+  }
+
+  function chapterRange(chapter) {
+    return fmtTime(Number(chapter && chapter.start) || 0) + ' → ' + fmtTime(Number(chapter && chapter.end) || 0);
   }
 
   function infoOpen() {
@@ -958,14 +1101,26 @@
       }
       rows.push([tr('identify.audioInfo'), tr(item.src === 'local' ? 'deck.streamInfoUnavailable' : 'deck.streamInfoNotCached')]);
     }
+    var description = String(remote.description || remote.comment || item.description || item.comment || '');
+    // Description absente des métadonnées de l'entrée : celle que la fiche
+    // technique porte (tag `description`) sert de référence à la déduplication.
+    if (!description) {
+      var descLabel = normalizeInfoValue(tr('identify.infoDescription'));
+      rows.forEach(function (pair) {
+        if (!description && normalizeInfoValue(pair[0]) === descLabel) description = String(pair[1] || '');
+      });
+    }
+    infoState.description = description;
+    rows = dedupeInfoRows(rows, description);
+    rows = dropInfoRepeats(rows);
     var split = splitInfoRows(rows);
     paintInfoRows(split[0], els.infoList);
     paintInfoRows(split[1], els.infoMore);
     if (els.infoMore) els.infoMore.hidden = split[1].length === 0;
     paintInfoArtwork(item, remote);
-    var description = String(remote.description || remote.comment || item.description || item.comment || '');
+    paintInfoChapters(item);
     if (els.infoDescriptionBody) els.infoDescriptionBody.textContent = description;
-    if (els.infoDescription) els.infoDescription.hidden = !description;
+    syncInfoDescription();
     if (els.infoIdentify) els.infoIdentify.hidden = false;
   }
 
@@ -990,6 +1145,121 @@
     });
   }
 
+  // Une valeur de métadonnée qui répète la description (ou une autre ligne déjà
+  // affichée) n'est jamais montrée deux fois : synopsis, « Full description »,
+  // commentaire et description disent la même chose sur un fichier exporté du
+  // web. On garde la première occurrence ; les valeurs courtes passent toujours
+  // (deux « 0:00 » légitimes ne sont pas une redondance).
+  // Clé de comparaison : sans espaces (« 2 560 553 » et « 2560553 » disent la
+  // même chose), en minuscules.
+  function normalizeInfoValue(value) {
+    return String(value == null ? '' : value).replace(/[\s\u00a0\u202f]+/g, '').toLowerCase();
+  }
+
+  function dedupeInfoRows(rows, description) {
+    var seen = {};
+    var descKey = normalizeInfoValue(description);
+    if (descKey) seen[descKey] = true;
+    var out = [];
+    (rows || []).forEach(function (pair) {
+      var key = normalizeInfoValue(pair[1]);
+      if (key && key.length >= 24) {
+        if (seen[key]) return;
+        seen[key] = true;
+      }
+      out.push(pair);
+    });
+    return out;
+  }
+
+  // Les métadonnées libres recopient souvent un champ déjà montré à gauche
+  // (artiste, date, ID YouTube, vues) : une valeur déjà affichée à côté n'est
+  // jamais répétée dans le bloc du bas.
+  function dropInfoRepeats(rows) {
+    var seen = {};
+    return (rows || []).filter(function (pair) {
+      var key = normalizeInfoValue(pair[1]);
+      if (key.length < 3) return true;
+      if (seen[key]) return false;
+      seen[key] = true;
+      return true;
+    });
+  }
+
+  // La description brute disparaît quand la structure de la compilation est
+  // affichée : la liste une piste par ligne dit la même chose, en lisible.
+  function syncInfoDescription() {
+    if (!els.infoDescription) return;
+    var description = infoState.description || '';
+    els.infoDescription.hidden = !description || infoState.chapterCount > 1;
+  }
+
+  // Id YouTube d'un fichier local : nos MP3 du cache portent `ytwm.id`, les
+  // fichiers exportés du web portent l'URL d'origine (purl, commentaire).
+  function youtubeIdFromText(text) {
+    var match = /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)([A-Za-z0-9_-]{6,15})/.exec(String(text || ''));
+    return match ? match[1] : '';
+  }
+
+  function youtubeIdFromTags(tags) {
+    if (!tags) return '';
+    if (tags.ytwm && tags.ytwm.id) return String(tags.ytwm.id);
+    var texts = [];
+    (tags.userText || []).forEach(function (frame) { if (frame && frame.text) texts.push(frame.text); });
+    (tags.comments || []).forEach(function (comment) { if (comment && comment.text) texts.push(comment.text); });
+    (tags.extra || []).forEach(function (entry) { if (entry && entry.value) texts.push(entry.value); });
+    for (var i = 0; i < texts.length; i += 1) {
+      var id = youtubeIdFromText(texts[i]);
+      if (id) return id;
+    }
+    return '';
+  }
+
+  // Un MP3 local sans frames CHAP mais avec l'URL YouTube d'origine : la
+  // structure est demandée à cette vidéo et attachée à l'entrée locale.
+  function resolveLocalChapters(item, audio, token) {
+    if (!item || item.src !== 'local' || chaptersOf(item).length > 1) return;
+    var id = youtubeIdFromTags(audio && audio.info && audio.info.tags);
+    if (!id) return;
+    fetchChapters({ src: 'yt', id: id }).then(function (tracks) {
+      if (!tracks || tracks.length < 2) return;
+      var key = chapterSourceKey(item);
+      var at = findPositionByKey(key);
+      if (at >= 0) state.items[at].chapters = tracks;
+      state.chapterCache[key] = tracks;
+      saveChapters(key, tracks).then(function () {
+        if (token !== infoState.token || !infoOpen()) return;
+        paintInfoChapters(at >= 0 ? state.items[at] : item, tracks);
+      });
+    }).catch(function () { /* aucune structure à ajouter */ });
+  }
+
+  // Section « Pistes » de la fiche : lecture seule, titre d'abord puis
+  // `début · durée`. On ne joue pas depuis la fiche — une piste se joue dans la
+  // playlist, sur sa ligne, à côté des autres.
+  function paintInfoChapters(item, tracks) {
+    if (!els.infoChapters || !els.infoChaptersList) return;
+    var list = Array.isArray(tracks) ? tracks : chaptersOf(item);
+    // Une repeinte de la fiche (métadonnées arrivées après les pistes) ne doit
+    // pas effacer la liste déjà affichée quand l'entrée ne la porte pas encore.
+    if (!Array.isArray(tracks) && !list.length && infoState.chapters.length) list = infoState.chapters;
+    infoState.chapters = list.length > 1 ? list : [];
+    var many = list.length > 1;
+    els.infoChaptersList.textContent = '';
+    els.infoChapters.hidden = !many;
+    infoState.chapterCount = many ? list.length : 0;
+    syncInfoDescription();
+    if (!many) return;
+    list.forEach(function (chapter) {
+      var row = document.createElement('li');
+      row.className = 'queue-info-chapter';
+      row.appendChild(el('span', 'queue-chapter-title', chapterTitle(chapter)));
+      row.appendChild(el('span', 'queue-chapter-time', chapterTime(chapter)));
+      row.title = chapterRange(chapter);
+      els.infoChaptersList.appendChild(row);
+    });
+  }
+
   // Ouvre la fiche partagée pour une entrée de playlist OU un morceau de deck.
   function openTrackInfo(item, sourceOverride) {
     if (!item || !els.infoModal) return Promise.resolve(null);
@@ -1006,14 +1276,25 @@
       els.infoMore.hidden = true;
     }
     setInfoArtwork(item.thumbnailUrl || '');
+    infoState.description = '';
+    infoState.chapterCount = 0;
+    infoState.chapters = [];
     if (els.infoDescription) els.infoDescription.hidden = true;
     if (els.infoIdentify) els.infoIdentify.hidden = false;
     els.infoModal.hidden = false;
+    paintInfoChapters(item);
+    if (chaptersOf(item).length < 2) {
+      fetchChapters(item).then(function (tracks) {
+        if (token !== infoState.token || !infoOpen()) return;
+        paintInfoChapters(item, tracks);
+      }).catch(function () { /* fiche sans structure : rien à ajouter */ });
+    }
     var audioTask = item.src === 'local' ? localAudioInfo(item, sourceOverride) : remoteAudioInfo(item);
     var metaTask = item.src === 'yt' ? remoteMetaInfo(item) : Promise.resolve(item);
     return Promise.all([audioTask, metaTask]).then(function (result) {
       if (token !== infoState.token || !infoOpen()) return null;
       renderInfo(item, { audio: result[0], meta: result[1] });
+      resolveLocalChapters(item, result[0], token);
       return result;
     });
   }
@@ -1075,12 +1356,32 @@
     row.appendChild(thumbWrap);
 
     var main = el('span', 'queue-main');
+    // Titre et bouton de déploiement sur la même ligne : les pistes d'une
+    // compilation se déploient là où on les attend, sans nouvelle colonne de
+    // grille et sans toucher à la largeur du titre.
+    var titleRow = el('span', 'queue-title-row');
+    var tracks = chaptersOf(item);
+    if (tracks.length > 1) {
+      var expand = el('button', 'queue-expand');
+      expand.type = 'button';
+      expand.dataset.position = String(position);
+      var opened = isExpanded(position);
+      expand.setAttribute('aria-expanded', opened ? 'true' : 'false');
+      expand.textContent = opened ? '▾' : '▸';
+      if (window.I18n) {
+        window.I18n.bindAttribute(expand, 'title', 'tooltips.playlist.chapters');
+        window.I18n.bindAttribute(expand, 'aria-label', 'tooltips.playlist.chaptersAria',
+          item.title ? { track: item.title } : undefined);
+      }
+      titleRow.appendChild(expand);
+    }
     var title = el('span', 'queue-title', item.title || fileNameOf(item) || 'Titre indisponible');
     if (window.I18n) {
       window.I18n.bindAttribute(title, 'title', 'tooltips.playlist.showInfo',
         item.title ? { track: item.title } : undefined);
     }
-    main.appendChild(title);
+    titleRow.appendChild(title);
+    main.appendChild(titleRow);
     // Un fichier local affiche son nom, jamais son chemin relatif : le chemin
     // complet ne sert qu'à la fiche du morceau (fenêtre information).
     main.appendChild(el('span', 'queue-artist', item.uploader || (item.src === 'local' ? fileNameOf(item) : '—')));
@@ -1128,6 +1429,58 @@
     return row;
   }
 
+  // Lignes filles d'une compilation déployée. Classe `queue-chapter-row` — et
+  // surtout PAS `queue-row` : `visiblePositions`, `syncIncludeVisible` et
+  // `renderMixUi` lisent `querySelectorAll('.queue-row')` et `dataset.position`,
+  // une ligne fille portant `queue-row` casserait l'inclusion globale, le
+  // shuffle et les compteurs.
+  function buildChapterRows(item, position) {
+    var tracks = chaptersOf(item);
+    if (!isExpanded(position) || tracks.length < 2) return [];
+    var nodes = [];
+    for (var i = 0; i < tracks.length; i += 1) {
+      var chapter = tracks[i];
+      var row = el('div', 'queue-chapter-row');
+      row.dataset.position = String(position);
+      row.dataset.chapter = String(i);
+      if (!chapterEnabled(chapter)) row.classList.add('is-excluded');
+      row.title = chapterRange(chapter);
+
+      var include = document.createElement('input');
+      include.type = 'checkbox';
+      include.className = 'queue-chapter-include';
+      include.checked = chapterEnabled(chapter);
+      include.dataset.position = String(position);
+      include.dataset.chapter = String(i);
+      if (window.I18n) {
+        window.I18n.bindAttribute(include, 'aria-label', 'tooltips.playlist.chapterInclude',
+          { track: chapterTitle(chapter) });
+      }
+      row.appendChild(include);
+
+      var play = el('button', 'queue-chapter-play', '▶');
+      play.type = 'button';
+      play.dataset.position = String(position);
+      play.dataset.chapter = String(i);
+      if (window.I18n) {
+        window.I18n.bindAttribute(play, 'title', 'tooltips.playlist.playChapter');
+        window.I18n.bindAttribute(play, 'aria-label', 'tooltips.playlist.playChapterAria',
+          { track: chapterTitle(chapter) });
+      }
+      row.appendChild(play);
+
+      row.appendChild(el('span', 'queue-chapter-title', chapterTitle(chapter)));
+      row.appendChild(el('span', 'queue-chapter-time', chapterTime(chapter)));
+      nodes.push(row);
+    }
+    return nodes;
+  }
+
+  // Une entrée = sa ligne + ses lignes filles quand la compilation est ouverte.
+  function buildEntryNodes(item, position) {
+    return [buildRow(item, position)].concat(buildChapterRows(item, position));
+  }
+
   // Positions (indices d'entrée) qui passent le filtre courant, calculées sur
   // `state.keys` — jamais sur le DOM : une liste de 1 500 entrées ne doit pas
   // être entièrement construite pour savoir ce qui correspond.
@@ -1145,7 +1498,8 @@
   function appendRows(list, positions, from, count) {
     var end = Math.min(positions.length, from + count);
     for (var i = from; i < end; i++) {
-      list.appendChild(buildRow(state.items[positions[i]], positions[i]));
+      var nodes = buildEntryNodes(state.items[positions[i]], positions[i]);
+      for (var n = 0; n < nodes.length; n++) list.appendChild(nodes[n]);
     }
     state.rendered = end;
     syncMoreSentinel(list, positions, end);
@@ -1186,7 +1540,8 @@
     var first = list.firstChild;
     var before = body.scrollHeight;
     for (var i = from; i < state.windowStart; i += 1) {
-      list.insertBefore(buildRow(state.items[state.positions[i]], state.positions[i]), first);
+      var nodes = buildEntryNodes(state.items[state.positions[i]], state.positions[i]);
+      for (var n = 0; n < nodes.length; n += 1) list.insertBefore(nodes[n], first);
     }
     state.windowStart = from;
     body.scrollTop += body.scrollHeight - before;
@@ -1231,6 +1586,7 @@
     appendRows(list, state.positions, 0, ROW_CHUNK);
     applyFilter();
     renderMixUi();
+    paintChapterRows();
   }
 
   // ===== Morceau suivant (bouton « >> ») =====
@@ -1422,6 +1778,9 @@
         return res.json();
       })
       .then(function (data) {
+        // Entrée ajoutée à la main : sa sonde repart de zéro (voir postItems).
+        var addedKey = chapterSourceKey(item);
+        if (addedKey) { delete state.chapterProbed[addedKey]; delete state.chapterApplied[addedKey]; }
         return refresh().then(function () { return data; });
       });
   }
@@ -1489,6 +1848,275 @@
   // Cocher/décocher : état local immédiat, puis enregistrement serveur. Un
   // échec remet la case et la ligne dans leur état précédent — jamais de
   // playlist silencieusement différente de ce qui est affiché.
+  // ===== Compilation : déployer, jouer, exclure =====
+
+  // Une compilation arrive déployée : ses morceaux se lisent dans la playlist
+  // sans avoir à deviner un chevron. Le clic sur `▾` replie ; seul l'état
+  // replié est mémorisé (`expanded[position] === false`), pour la session.
+  function isExpanded(position) {
+    return state.expanded[position] !== false;
+  }
+
+  function toggleExpanded(position) {
+    if (!els.body) return;
+    var row = els.body.querySelector('.queue-row[data-position="' + position + '"]');
+    if (!row) return;
+    var button = row.querySelector('.queue-expand');
+    var siblings = els.body.querySelectorAll('.queue-chapter-row[data-position="' + position + '"]');
+    var i;
+    if (isExpanded(position)) {
+      state.expanded[position] = false;
+      for (i = 0; i < siblings.length; i += 1) {
+        if (siblings[i].parentNode) siblings[i].parentNode.removeChild(siblings[i]);
+      }
+    } else {
+      state.expanded[position] = true;
+      var nodes = buildChapterRows(state.items[position], position);
+      var anchor = row;
+      for (i = 0; i < nodes.length; i += 1) {
+        anchor.parentNode.insertBefore(nodes[i], anchor.nextSibling);
+        anchor = nodes[i];
+      }
+    }
+    if (button) {
+      button.textContent = isExpanded(position) ? '▾' : '▸';
+      button.setAttribute('aria-expanded', isExpanded(position) ? 'true' : 'false');
+    }
+  }
+
+  // Jouer une plage : mêmes bornes que celles qu'écrit le mix (`cueAt`/
+  // `cueEndAt`), donc aucune nouvelle machine à états dans la lecture.
+  // Plage prête à jouer : mêmes bornes que celles qu'écrit le mix (`cueAt`/
+  // `cueEndAt`), plus l'origine de la piste pour l'enchaînement automatique.
+  function rangeForTrack(item, chapter, position, chapterIndex) {
+    var tracks = chaptersOf(item);
+    return Object.assign({}, item, {
+      track: true,
+      cueAt: Number(chapter.start) || 0,
+      cueEndAt: Number(chapter.end) || 0,
+      cueFit: true,
+      trackPosition: Number.isInteger(position) ? position : Number(item.position),
+      trackIndex: Number.isInteger(chapterIndex) ? chapterIndex : -1,
+      trackTotal: tracks.length,
+    });
+  }
+
+  // Fin d'une piste : la suivante démarre sur l'AUTRE voie, en fondu. Rend
+  // false quand il n'y a rien à enchaîner (dernière piste, piste décochée…).
+  function advanceTrackChain(deck) {
+    var chain = window.state && window.state.trackChain;
+    if (!chain || chain.deck !== deck) return false;
+    var position = Number(chain.position);
+    var item = state.items[position];
+    if (!item) { window.state.trackChain = null; return false; }
+    var tracks = chaptersOf(item);
+    var next = Number(chain.index) + 1;
+    // Une piste décochée reste dans la structure : on l'enjambe.
+    while (next < tracks.length && !chapterEnabled(tracks[next])) next += 1;
+    var DP = window.DeckPlayback;
+    if (next >= tracks.length || !DP || typeof DP.chainTrack !== 'function') {
+      window.state.trackChain = null;
+      return false;
+    }
+    var target = deck === 'A' ? 'B' : 'A';
+    var fadeSec = typeof DP.trackFadeSec === 'function' ? DP.trackFadeSec() : 1.2;
+    chain.deck = target;
+    chain.index = next;
+    DP.chainTrack(target, rangeForTrack(item, tracks[next], position, next), deck, fadeSec);
+    return true;
+  }
+
+  function playChapterItem(item, chapter, position, chapterIndex) {
+    if (!item || !chapter || typeof state.onPlayItem !== 'function') return Promise.resolve(false);
+    // `track: true` = piste d'une compilation : la lecture se fait seule, sans
+    // fondu ni reprise du mix automatique (voir DeckPlayback.playQueueItem).
+    var ranged = rangeForTrack(item, chapter, position, chapterIndex);
+    var result;
+    try { result = state.onPlayItem(ranged); } catch (err) { result = Promise.reject(err); }
+    // Mise en avant immédiate : la voie est déjà placée au cue.
+    window.setTimeout(applyNowPlaying, 0);
+    return Promise.resolve(result).catch(function (err) {
+      if (window.console) console.warn('queue-panel: lecture de la piste impossible — ' + (err && err.message ? err.message : err));
+      return false;
+    });
+  }
+
+  function playChapter(position, chapterIndex) {
+    if (!Number.isInteger(position) || position < 0) return Promise.resolve(false);
+    var item = state.items[position];
+    return playChapterItem(item, chaptersOf(item)[chapterIndex], position, chapterIndex);
+  }
+
+  function paintChapterIncluded(position, chapterIndex, value) {
+    if (!els.body) return;
+    var row = els.body.querySelector('.queue-chapter-row[data-position="' + position
+      + '"][data-chapter="' + chapterIndex + '"]');
+    if (row) row.classList.toggle('is-excluded', !value);
+  }
+
+  // Une piste décochée n'est pas retirée : elle reste dans la structure et
+  // seule sa sélection change (export, enchaînement depuis la liste).
+  function setChapterEnabled(position, chapterIndex, value) {
+    var item = state.items[position];
+    var tracks = chaptersOf(item);
+    var chapter = tracks[chapterIndex];
+    if (!chapter) return Promise.resolve(false);
+    var previous = chapterEnabled(chapter);
+    chapter.enabled = !!value;
+    paintChapterIncluded(position, chapterIndex, chapter.enabled);
+    if (state.ephemeral || !available()) {
+      if (state.ephemeral) persistMobileQueue();
+      return Promise.resolve(true);
+    }
+    return api().fetch('/api/queue/' + encodeURIComponent(Number(item.index)) + '/chapters', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chapters: tracks }),
+    })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return true;
+      })
+      .catch(function (err) {
+        chapter.enabled = previous;
+        paintChapterIncluded(position, chapterIndex, previous);
+        if (window.console) console.warn('queue-panel: sélection de piste non enregistrée — ' + (err && err.message ? err.message : err));
+        return false;
+      });
+  }
+
+  // Structure d'une compilation : cache client par source, jamais deux
+  // requêtes pour la même source. Un MP3 local porte sa structure dans ses
+  // frames CHAP ; une vidéo la porte dans ses chapitres YouTube (ou dans le MP3
+  // du cache, côté serveur).
+  function fetchChapters(item) {
+    if (!item) return Promise.resolve([]);
+    var key = chapterSourceKey(item);
+    if (state.chapterCache[key]) return Promise.resolve(state.chapterCache[key]);
+    if (state.ephemeral || !available()) return Promise.resolve([]);
+    var url;
+    if (item.src === 'local') {
+      if (!item.path) return Promise.resolve([]);
+      url = '/api/library/chapters?path=' + encodeURIComponent(item.path);
+    } else {
+      if (!item.id) return Promise.resolve([]);
+      url = '/api/chapters/' + encodeURIComponent(item.id) + '?src=' + (item.src === 'sc' ? 'sc' : 'yt');
+    }
+    return api().fetch(url, { cache: 'no-store' })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (body) {
+        var tracks = body && Array.isArray(body.tracks)
+          ? body.tracks.filter(function (track) {
+            return track && Number(track.end) > Number(track.start);
+          })
+          : [];
+        // Un résultat vide n'est pas mémorisé : le serveur peut être en train
+        // d'analyser, ou la réponse arriver avant le fichier. Sans cela, une
+        // seule réponse vide condamnait la fiche pour toute la session.
+        if (tracks.length) state.chapterCache[key] = tracks;
+        return tracks;
+      })
+      .catch(function () { return []; });
+  }
+
+  function findPositionByKey(key) {
+    for (var i = 0; i < state.items.length; i += 1) {
+      if (chapterSourceKey(state.items[i]) === key) return i;
+    }
+    return -1;
+  }
+
+  // Enregistre la structure sur l'entrée de playlist (elle reste UNE entrée :
+  // l'index ne bouge pas). Le déploiement devient disponible au rendu suivant.
+  function saveChapters(key, tracks) {
+    var position = findPositionByKey(key);
+    if (position < 0 || !tracks || tracks.length < 2) return Promise.resolve(false);
+    var item = state.items[position];
+    item.chapters = tracks;
+    if (state.ephemeral) {
+      persistMobileQueue();
+      if (state.open) render();
+      return Promise.resolve(true);
+    }
+    if (!available()) return Promise.resolve(false);
+    return api().fetch('/api/queue/' + encodeURIComponent(Number(item.index)) + '/chapters', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chapters: tracks }),
+    })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        // Un rafraîchissement de 3 s déjà en vol peut avoir remplacé
+        // `state.items` pendant la requête : la structure est réappliquée sur
+        // l'entrée courante avant de repeindre, sinon le déploiement
+        // n'apparaîtrait qu'au sondage suivant.
+        var at = findPositionByKey(key);
+        if (at >= 0) state.items[at].chapters = tracks;
+        if (state.open) render();
+        return true;
+      })
+      .catch(function (err) {
+        if (window.console) console.warn('queue-panel: structure de compilation non enregistrée — ' + (err && err.message ? err.message : err));
+        return false;
+      });
+  }
+
+  // Chauffe en tâche de fond : une compilation montre son déploiement sans
+  // qu'on ouvre sa fiche. Une requête par source et par session, sérialisée.
+  var CHAPTER_PROBE_MIN_SEC = 900;
+  // Sonde en échec ou vide : nouvel essai après ce délai, au plus trois fois
+  // par source et par session (un refus anti-bot ne doit pas bloquer la
+  // playlist, une analyse encore en cours doit pouvoir aboutir).
+  var CHAPTER_PROBE_RETRY_MS = 45000;
+  var CHAPTER_PROBE_TRIES = 3;
+  // Réapplication d'une structure déjà connue : inutile de réécrire à chaque
+  // sondage de 3 s tant que le serveur n'a pas encore répondu.
+  var CHAPTER_APPLY_RETRY_MS = 5000;
+
+  function worthProbing(item) {
+    if (!item) return false;
+    // Un MP3 local se lit dans le fichier : bon marché, hors réseau, toujours
+    // tenté. Une vidéo coûte un appel : seulement si elle est longue, ou si sa
+    // durée est inconnue — elle peut alors très bien être une compilation.
+    if (item.src === 'local') return !!item.path;
+    if (item.src !== 'yt' || !item.id) return false;
+    return Number(item.duration) >= CHAPTER_PROBE_MIN_SEC || !Number(item.duration);
+  }
+
+  function warmChapters() {
+    if (state.ephemeral || !available() || state.chapterProbing) return;
+    for (var i = 0; i < state.items.length; i += 1) {
+      var item = state.items[i];
+      if (!worthProbing(item) || chaptersOf(item).length > 1) continue;
+      var key = chapterSourceKey(item);
+      if (state.chapterCache[key]) {
+        // Structure déjà connue dans cette session : elle est réappliquée sur
+        // l'entrée. Sans cela, vider la playlist puis remettre la même
+        // compilation laissait une entrée sans pistes — le cache bloquait la
+        // sonde et rien n'écrivait la structure sur la nouvelle entrée.
+        var applied = Number(state.chapterApplied[key]) || 0;
+        if (!applied || Date.now() - applied > CHAPTER_APPLY_RETRY_MS) {
+          state.chapterApplied[key] = Date.now();
+          saveChapters(key, state.chapterCache[key]);
+        }
+        continue;
+      }
+      var probe = state.chapterProbed[key];
+      if (probe && (probe.tries >= CHAPTER_PROBE_TRIES || Date.now() - probe.at < CHAPTER_PROBE_RETRY_MS)) continue;
+      state.chapterProbed[key] = { at: Date.now(), tries: (probe ? probe.tries : 0) + 1 };
+      state.chapterProbing = fetchChapters(item).then(function (tracks) {
+        state.chapterProbing = null;
+        return tracks.length > 1 ? saveChapters(key, tracks) : null;
+      }).catch(function () {
+        state.chapterProbing = null;
+        // Un échec ne condamne pas l'entrée pour la session : le prochain
+        // rafraîchissement peut réessayer.
+        delete state.chapterProbed[key];
+      });
+      return;
+    }
+  }
+
   function setIncludedAt(position, value) {
     var item = state.items[position];
     if (!item) return Promise.resolve(false);
@@ -1623,7 +2251,19 @@
 
   function onBodyChange(event) {
     var target = event.target;
-    if (!target || !target.classList || !target.classList.contains('queue-include')) return;
+    if (!target || !target.classList) return;
+    // Inclusion d'une piste : elle reste dans la structure, seule la sélection
+    // change (export, enchaînement depuis la liste).
+    if (target.classList.contains('queue-chapter-include')) {
+      var chapterPosition = Number(target.dataset.position);
+      var chapterIndex = Number(target.dataset.chapter);
+      if (Number.isInteger(chapterPosition) && chapterPosition >= 0
+        && Number.isInteger(chapterIndex) && chapterIndex >= 0) {
+        setChapterEnabled(chapterPosition, chapterIndex, target.checked);
+      }
+      return;
+    }
+    if (!target.classList.contains('queue-include')) return;
     var position = Number(target.dataset.position);
     if (!Number.isInteger(position) || position < 0) return;
     setIncludedAt(position, target.checked);
@@ -1655,6 +2295,19 @@
       // setlist, sinon une autre machine les prendrait pour des bornes saisies.
       cueFit: item.cueFit === true,
       included: item.included !== false,
+      // La structure d'une compilation voyage avec la setlist : un import sur
+      // une autre machine n'a pas à redemander 20 pistes au réseau, et la
+      // sélection (`enabled`) suit.
+      chapters: chaptersOf(item).map(function (track) {
+        return {
+          index: Number(track.index) || 0,
+          start: Number(track.start) || 0,
+          end: Number(track.end) || 0,
+          title: chapterTitle(track),
+          artist: String(track.artist || ''),
+          enabled: chapterEnabled(track),
+        };
+      }),
     };
   }
 
@@ -1825,6 +2478,13 @@
         return res.json();
       })
       .then(function (data) {
+        // Entrées (re)ajoutées : leur sonde repart de zéro. Une compilation
+        // vidée puis remise doit pouvoir redemander ses pistes, même après
+        // trois tentatives infructueuses plus tôt dans la session.
+        (items || []).forEach(function (entry) {
+          var key = chapterSourceKey(entry);
+          if (key) { delete state.chapterProbed[key]; delete state.chapterApplied[key]; }
+        });
         return skipRefresh ? data : refresh().then(function () { return data; });
       })
       .catch(function (err) {
@@ -2042,6 +2702,19 @@
   function onBodyClick(event) {
     var target = event.target;
     if (!target || !target.closest) return;
+    // Déployer / replier les pistes d'une compilation.
+    var expand = target.closest('.queue-expand');
+    if (expand && els.body.contains(expand)) {
+      var expandPosition = Number(expand.dataset.position);
+      if (Number.isInteger(expandPosition) && expandPosition >= 0) toggleExpanded(expandPosition);
+      return;
+    }
+    // Jouer une piste : bornes du chapitre, même chemin que ▶ sur la ligne.
+    var chapterPlay = target.closest('.queue-chapter-play');
+    if (chapterPlay && els.body.contains(chapterPlay)) {
+      playChapter(Number(chapterPlay.dataset.position), Number(chapterPlay.dataset.chapter));
+      return;
+    }
     // Vignette ou titre : fiche du fichier de l'entrée.
     var infoTarget = target.closest('.queue-thumb-wrap, .queue-title');
     if (infoTarget && els.body.contains(infoTarget)) {
@@ -2094,6 +2767,11 @@
     if (!els.root) return;
     state.open = true;
     els.root.hidden = false;
+    // Chaque ouverture repart dépliée : les morceaux d'une compilation sont
+    // toujours là quand on rouvre la playlist. Le repli ne vaut que pour la
+    // visite en cours (sinon un `▾` cliqué une fois les faisait disparaître
+    // pour de bon, y compris après réouverture).
+    state.expanded = {};
     // Le filtre de la dernière visite est réappliqué tel quel.
     setQuery(state.query, { persist: false });
     render();
@@ -2169,6 +2847,8 @@
     els.infoDescription = document.getElementById('queue-info-description');
     els.infoDescriptionBody = document.getElementById('queue-info-description-body');
     els.infoIdentify = document.getElementById('queue-info-identify');
+    els.infoChapters = document.getElementById('queue-info-chapters');
+    els.infoChaptersList = document.getElementById('queue-info-chapters-list');
     state.listeners = [].concat((options && options.onCountChange) || []);
     state.onPlayItem = options && typeof options.onPlayItem === 'function' ? options.onPlayItem : null;
     if (window.ReactNativeWebView) {
@@ -2320,6 +3000,7 @@
     openTrackInfo: openTrackInfo,
     showFolderAssociation: showFolderAssociation,
     setNowPlaying: setNowPlaying,
+    advanceTrackChain: advanceTrackChain,
     upcoming: upcoming,
     setCues: setCues,
     setQuery: setQuery,

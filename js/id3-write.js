@@ -21,6 +21,8 @@
   var TEXT_TAG_FRAMES = { title: 'TIT2', artist: 'TPE1', album: 'TALB', date: 'TDRC', genre: 'TCON', track: 'TRCK' };
   var MAX_FRAME_BYTES = 4096;
   var MAX_TOTAL_BYTES = 65536;
+  // Plafond identique au serveur (`CHAPTERS_MAX`, server/config.js).
+  var MAX_CHAPTERS = 500;
   // Plafond identique au serveur (`MAX_ARTWORK_BYTES`, server/media.js).
   var MAX_ARTWORK_BYTES = 16 * 1024 * 1024;
   var COMMENT_KEY = 'YTWM';
@@ -319,7 +321,170 @@
     return assemble(b, state, kept, [frameBytes('COMM', frameBody, state.version)]);
   }
 
-  var Id3Write = { stamp: stamp, comment: comment };
+  // ===== Chapitres : frames CHAP + CTOC (ID3v2.3/v2.4) =====
+  // Format normalisé pour « un MP3 = plusieurs pistes ». Un CTOC racine
+  // ordonné liste N frames CHAP ; les offsets de sous-fichiers restent
+  // 0xFFFFFFFF (inconnus), les bornes de temps sont exactes au millième.
+
+  function uint32(value) {
+    return new Uint8Array([
+      (value >>> 24) & 0xff, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff,
+    ]);
+  }
+
+  function readUint32(b, offset) {
+    return (b[offset] * 0x1000000) + (b[offset + 1] << 16) + (b[offset + 2] << 8) + b[offset + 3];
+  }
+
+  function elementId(id) {
+    return latin1(String(id) + '\u0000');
+  }
+
+  function milliseconds(seconds) {
+    var ms = Math.round(Number(seconds) * 1000);
+    if (!isFinite(ms) || ms < 0 || ms > 0xfffffffe) throw failure('Borne de chapitre invalide.', 'invalid-chapters');
+    return ms;
+  }
+
+  // CHAP : [element id \0][start 4][end 4][offset début 4][offset fin 4][sous-frames]
+  function chapFrame(track, id, version) {
+    var title = String(track.title || track.label || '').trim();
+    var head = elementId(id);
+    var titleFrame = title ? textFrame('TIT2', title.slice(0, 200), version) : new Uint8Array(0);
+    var body = new Uint8Array(head.length + 16 + titleFrame.length);
+    var at = 0;
+    body.set(head, at); at += head.length;
+    body.set(uint32(milliseconds(track.start)), at); at += 4;
+    body.set(uint32(milliseconds(track.end)), at); at += 4;
+    body.set(uint32(0xffffffff), at); at += 4;
+    body.set(uint32(0xffffffff), at); at += 4;
+    if (titleFrame.length) body.set(titleFrame, at);
+    return frameBytes('CHAP', body, version);
+  }
+
+  // CTOC : [element id \0][flags = 0x03 top-level + ordonné][nb][ids…][sous-frames]
+  function ctocFrame(ids, version, topLevelTitle) {
+    var head = elementId('toc');
+    var children = ids.map(elementId);
+    var childBytes = children.reduce(function (sum, item) { return sum + item.length; }, 0);
+    var title = String(topLevelTitle || '').trim();
+    var titleFrame = title ? textFrame('TIT2', title.slice(0, 200), version) : new Uint8Array(0);
+    var body = new Uint8Array(head.length + 2 + childBytes + titleFrame.length);
+    var at = 0;
+    body.set(head, at); at += head.length;
+    body[at++] = 0x03;
+    body[at++] = ids.length & 0xff;
+    children.forEach(function (item) { body.set(item, at); at += item.length; });
+    if (titleFrame.length) body.set(titleFrame, at);
+    return frameBytes('CTOC', body, version);
+  }
+
+  function normalizeChapterList(tracks) {
+    if (!Array.isArray(tracks)) throw failure('Liste de pistes invalide.', 'invalid-chapters');
+    var out = [];
+    var previous = -1;
+    for (var i = 0; i < tracks.length && out.length < MAX_CHAPTERS; i += 1) {
+      var raw = tracks[i] || {};
+      var start = Number(raw.start);
+      var end = Number(raw.end);
+      if (!isFinite(start) || !isFinite(end) || start < 0 || end <= start) continue;
+      if (start <= previous) continue;
+      previous = start;
+      out.push({ start: start, end: end, title: String(raw.title || raw.label || '').trim() });
+    }
+    if (!out.length) throw failure('Aucune piste valide à écrire.', 'invalid-chapters');
+    return out;
+  }
+
+  /**
+   * Écrit la structure d'une compilation en CHAP + CTOC, en conservant les
+   * autres frames et les octets MPEG. Les anciens CHAP/CTOC sont remplacés.
+   *
+   * @param {Uint8Array|ArrayBuffer} input MP3
+   * @param {Array} tracks                 [{start, end, title}] en secondes
+   * @param {{topLevelTitle?: string}} [options]
+   * @returns {Uint8Array}
+   */
+  function chapters(input, tracks, options) {
+    var b = bytesOf(input);
+    var list = normalizeChapterList(tracks);
+    var opts = options || {};
+    var state = inspect(b);
+    var ids = list.map(function (_, index) { return 'ch' + (index + 1); });
+    var added = [ctocFrame(ids, state.version, opts.topLevelTitle)];
+    list.forEach(function (track, index) {
+      added.push(chapFrame(track, ids[index], state.version));
+    });
+    var kept = state.frames.filter(function (frame) { return frame.id !== 'CHAP' && frame.id !== 'CTOC'; });
+    return assemble(b, state, kept, added);
+  }
+
+  function decodeText(body) {
+    if (!body || !body.length) return '';
+    var encoding = body[0];
+    var data = body.subarray(1);
+    var text = '';
+    var i;
+    if (encoding === 1 || encoding === 2) {
+      var start = 0;
+      var bigEndian = encoding === 2;
+      if (encoding === 1 && data.length >= 2) {
+        if (data[0] === 0xff && data[1] === 0xfe) { start = 2; bigEndian = false; }
+        else if (data[0] === 0xfe && data[1] === 0xff) { start = 2; bigEndian = true; }
+      }
+      for (i = start; i + 1 < data.length; i += 2) {
+        var code = bigEndian ? (data[i] << 8) | data[i + 1] : data[i] | (data[i + 1] << 8);
+        if (!code) break;
+        text += String.fromCharCode(code);
+      }
+      return text;
+    }
+    if (encoding === 3) {
+      if (typeof TextDecoder === 'function') return new TextDecoder('utf-8').decode(data).replace(/\u0000.*$/, '');
+      for (i = 0; i < data.length; i += 1) text += String.fromCharCode(data[i]);
+      return text.replace(/\u0000.*$/, '');
+    }
+    for (i = 0; i < data.length; i += 1) {
+      if (!data[i]) break;
+      text += String.fromCharCode(data[i]);
+    }
+    return text;
+  }
+
+  // Lecture inverse (fichier local, vérification, tests) : les CHAP d'un MP3.
+  function readChapters(input) {
+    var b = bytesOf(input);
+    var parsed = parseTag(b);
+    if (!parsed) return [];
+    var out = [];
+    parsed.frames.forEach(function (frame) {
+      if (frame.id !== 'CHAP') return;
+      var body = frame.body;
+      var at = 0;
+      while (at < body.length && body[at] !== 0) at += 1;
+      at += 1;
+      if (at + 16 > body.length) return;
+      var start = readUint32(body, at);
+      var end = readUint32(body, at + 4);
+      var title = '';
+      var sub = at + 16;
+      while (sub + 10 <= body.length) {
+        var id = '';
+        for (var k = 0; k < 4; k += 1) id += String.fromCharCode(body[sub + k]);
+        if (!/^[A-Z0-9]{4}$/.test(id)) break;
+        var size = parsed.version >= 4 ? readSyncsafe(body, sub + 4) : readUint32(body, sub + 4);
+        var bodyStart = sub + 10;
+        if (bodyStart + size > body.length) break;
+        if (id === 'TIT2') title = decodeText(body.subarray(bodyStart, bodyStart + size));
+        sub = bodyStart + size;
+      }
+      out.push({ start: start / 1000, end: end / 1000, title: title });
+    });
+    out.sort(function (a, c) { return a.start - c.start; });
+    return out;
+  }
+
+  var Id3Write = { stamp: stamp, comment: comment, chapters: chapters, readChapters: readChapters };
 
   if (typeof module === 'object' && module.exports) module.exports = Id3Write;
   else window.Id3Write = Id3Write;

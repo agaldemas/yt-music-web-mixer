@@ -28,6 +28,36 @@ const MAX_ENTRIES = 5000; // garde-fou mémoire, pas une limite d'usage
 // Sources acceptées dans une playlist : YouTube, SoundCloud, fichier local.
 // Un `src` inconnu fait rejeter la ligne (et non vider toute la liste).
 const SRC_KINDS = ['yt', 'sc', 'local'];
+// Plafond partagé avec la route chapitres et l'écriture ID3 (`server/config.js`).
+const { CHAPTERS_MAX } = require('./config');
+
+// Structure d'une compilation attachée à une entrée de playlist. Ce ne sont
+// PAS des entrées : la vidéo parente garde une seule ligne et son index de
+// playlist. `enabled` existe pour l'export et l'enchaînement des pistes.
+function normalizeChapters(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const row of list.slice(0, CHAPTERS_MAX)) {
+    if (!row || typeof row !== 'object') continue;
+    const start = Number(row.start);
+    const end = Number(row.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) continue;
+    const title = typeof row.title === 'string' ? row.title.slice(0, 200) : '';
+    const label = typeof row.label === 'string' ? row.label.slice(0, 200) : '';
+    const artist = typeof row.artist === 'string' ? row.artist.slice(0, 200) : '';
+    out.push({
+      index: Number(row.index) > 0 ? Math.floor(Number(row.index)) : out.length + 1,
+      start,
+      end,
+      dur: Math.round((end - start) * 1000) / 1000,
+      title: title || label,
+      label: label || title,
+      artist,
+      enabled: row.enabled !== false,
+    });
+  }
+  return out;
+}
 
 // Chemin relatif au dossier de la playlist : jamais absolu, jamais remontant.
 // Règles partagées avec la bibliothèque (`server/paths.js`) ; '' = rejeté,
@@ -80,6 +110,9 @@ function pickFields(row) {
     // Inclusion dans la lecture de la playlist : cochée par défaut, y compris
     // pour les fichiers écrits avant ce champ.
     included: row.included !== false,
+    // Pistes d'une compilation : absentes des fichiers plus anciens et des
+    // morceaux simples, jamais une ligne cassée.
+    chapters: normalizeChapters(row.chapters),
   };
 }
 
@@ -272,6 +305,27 @@ function createQueueStore(options) {
     return { index, cueAt, cueEndAt, cueFit, count: entries.length };
   }
 
+  // Attache (ou remplace) la structure d'une compilation à une entrée. Les
+  // pistes ne sont pas des entrées : l'index de playlist ne bouge pas.
+  function setChapters(index, list) {
+    load();
+    if (!Number.isInteger(index) || index < 0 || index >= entries.length) {
+      const err = new Error('Index hors de la file.');
+      err.status = 404;
+      err.code = 'no-such-index';
+      throw err;
+    }
+    if (!Array.isArray(list)) {
+      const err = new Error('Liste de pistes attendue.');
+      err.status = 400;
+      err.code = 'invalid-chapters';
+      throw err;
+    }
+    entries[index].chapters = normalizeChapters(list);
+    void persist();
+    return { index, chapters: entries[index].chapters, count: entries.length };
+  }
+
   function removeAt(index) {
     load();
     if (!Number.isInteger(index) || index < 0 || index >= entries.length) {
@@ -313,8 +367,8 @@ function createQueueStore(options) {
     return { removed: count, count: 0 };
   }
 
-  const store = { list, add, removeAt, setIncluded, setIncludedMany, setCues, renameLocalPath, clear, find, flush, flushSync, path: file };
+  const store = { list, add, removeAt, setIncluded, setIncludedMany, setCues, setChapters, renameLocalPath, clear, find, flush, flushSync, path: file };
   return store;
 }
 
-module.exports = { createQueueStore, MAX_ENTRIES };
+module.exports = { createQueueStore, normalizeChapters, MAX_ENTRIES };

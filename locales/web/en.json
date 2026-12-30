@@ -64,6 +64,11 @@
       "includeEntryAria": "Include “{{track}}” in playlist playback",
       "showInfo": "Show the file metadata",
       "showInfoAria": "Show the metadata of “{{track}}”",
+      "chapters": "Expand the compilation tracks",
+      "chaptersAria": "Expand the tracks of “{{track}}”",
+      "chapterInclude": "Keep the track “{{track}}” (export, chaining)",
+      "playChapter": "Play this track",
+      "playChapterAria": "Play the track “{{track}}”",
       "includeVisible": "Check or uncheck displayed tracks",
       "includeVisibleAria": "Check or uncheck displayed playlist tracks",
       "mixStop": "Stop automatic playlist playback",
@@ -296,7 +301,8 @@
     "identifyTrack": "🔎 Identify",
     "infoSource": "Source",
     "infoVideoId": "YouTube ID",
-    "infoUrl": "URL"
+    "infoUrl": "URL",
+    "chaptersTitle": "Compilation tracks"
   },
   "identify": {
     "title": "Identification process",

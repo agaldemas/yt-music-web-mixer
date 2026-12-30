@@ -12,9 +12,14 @@ const express = require('express');
 const { RE_VIDEOID, caps } = require('../config');
 const { fetchMeta, readMetaCache, fetchMetaEnriched } = require('../youtube-meta');
 const { fetchVideoDescription } = require('../youtube-description');
+const { analyzeChapters, readFileChapters, embedFileChapters } = require('../youtube-chapters');
+const { hasCached, cachePathFor } = require('../extract');
 const { schedulePrefetch } = require('../prefetch');
 
-module.exports = function register(app) {
+module.exports = function register(app, ctx) {
+  // Couture de test : la route chapitres passe par le module réel sauf si
+  // l'application en fournit un autre (`createApp` n'en fournit pas).
+  const analyze = (ctx && typeof ctx.analyzeChapters === 'function') ? ctx.analyzeChapters : analyzeChapters;
   // --- GET /api/streams/:id ---
   // Métadonnées via oEmbed (PAS de yt-dlp). ~0,15 s, ne bloque pas l'app.
   // Renvoie un JSON compatible Piped : audioStreams[].url = /api/audio/:id.
@@ -69,6 +74,56 @@ module.exports = function register(app) {
       const code = err.code === 'antibot' ? 451 : 502;
       if (!res.headersSent) {
         res.status(code).json({ error: err.message || 'Description indisponible.', isAntiBot: err.code === 'antibot', code: err.code || 'extract' });
+      }
+    }
+  });
+
+  // --- GET /api/chapters/:id ---
+  // Structure d'une compilation, dans l'ordre de vérité :
+  //   1. les frames CHAP du MP3 en cache (source 'file') — instantané, hors ligne,
+  //      et c'est ce que le fichier contient réellement ;
+  //   2. les chapitres YouTube (`yt-dlp -J`) ;
+  //   3. les horodatages de la description.
+  // Quand la structure vient du réseau et que le MP3 est déjà en cache, elle y
+  // est écrite au passage (idempotent) : le découpage est sauvegardé dans le
+  // fichier, pas seulement dans la playlist.
+  app.get('/api/chapters/:id', async (req, res) => {
+    const id = req.params.id;
+    if (!RE_VIDEOID.test(id)) return res.status(400).json({ error: 'videoId invalide.' });
+    const src = req.query.src === 'sc' ? 'sc' : 'yt';
+    if (src !== 'yt') {
+      // SoundCloud ne publie pas de chapitres : liste vide, pas un refus.
+      return res.json({ ok: true, id, src, durationSec: 0, source: 'none', tracks: [], warnings: ['unsupported-source'] });
+    }
+
+    const cached = hasCached(id);
+    if (cached) {
+      const fromFile = readFileChapters(cachePathFor(id));
+      if (fromFile.length > 1) {
+        res.setHeader('Cache-Control', 'no-store');
+        return res.json({
+          ok: true, id, src: 'yt', source: 'file',
+          durationSec: fromFile[fromFile.length - 1].end, tracks: fromFile, warnings: [],
+        });
+      }
+    }
+
+    try {
+      const data = await analyze(id);
+      if (cached && data.tracks.length > 1) {
+        try {
+          embedFileChapters(cachePathFor(id), data.tracks);
+        } catch (_) {
+          // Écriture impossible (fichier verrouillé, disque plein) : la
+          // structure reste utilisable depuis la playlist, on ne casse rien.
+        }
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(Object.assign({ ok: true, src: 'yt' }, data));
+    } catch (err) {
+      const code = err.code === 'antibot' ? 451 : 502;
+      if (!res.headersSent) {
+        res.status(code).json({ error: err.message || 'Chapitres indisponibles.', isAntiBot: err.code === 'antibot', code: err.code || 'extract' });
       }
     }
   });

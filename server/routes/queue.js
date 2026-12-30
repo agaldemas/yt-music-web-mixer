@@ -48,6 +48,9 @@ function normalizeItem(raw) {
     cueEndAt: Number.isFinite(Number(raw.cueEndAt)) && Number(raw.cueEndAt) > 0 ? Number(raw.cueEndAt) : 0,
     // Inclusion dans la lecture de la playlist (case à cocher) : cochée par défaut.
     included: raw.included !== false,
+    // Pistes d'une compilation importée avec la playlist (normalisées par le
+    // store, jamais des entrées supplémentaires).
+    chapters: Array.isArray(raw.chapters) ? raw.chapters : undefined,
     // Bornes calculées par la mesure du mix automatique (silence de tête, fin
     // réelle) : une entrée ajustée se rejoue telle quelle.
     cueFit: raw.cueFit === true,
@@ -105,6 +108,9 @@ function describe(entry) {
     included: entry.included !== false,
     // Bornes issues de la mesure du mix (vrai) ou saisies / jamais mesurées.
     cueFit: entry.cueFit === true,
+    // Structure de la compilation : de quoi déployer les pistes dans la popup
+    // sans recharger l'entrée ni changer son index.
+    chapters: Array.isArray(entry.chapters) ? entry.chapters : [],
     thumbnailUrl: meta.thumbnailUrl || entry.thumbnailUrl
       || (entry.src === 'yt' ? 'https://i.ytimg.com/vi/' + entry.id + '/hqdefault.jpg' : ''),
     views: Number(meta.views) || 0,
@@ -202,6 +208,25 @@ module.exports = function register(app, ctx) {
     }
     try {
       res.json(Object.assign({ ok: true }, store.setIncludedMany(body.indices, body.included)));
+    } catch (err) {
+      res.status(err.status || 400).json({ ok: false, error: err.message, code: err.code || 'invalid' });
+    }
+  });
+
+  // --- PATCH /api/queue/:index/chapters ---
+  // Attache la structure d'une compilation à une entrée existante. Les pistes
+  // ne sont pas des lignes de playlist : l'index affiché ne bouge pas.
+  app.patch('/api/queue/:index/chapters', express.json({ limit: '256kb' }), (req, res) => {
+    const index = Number(req.params.index);
+    if (!Number.isInteger(index) || index < 0) {
+      return res.status(400).json({ ok: false, error: 'Index invalide : entier positif attendu.' });
+    }
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    if (!Array.isArray(body.chapters)) {
+      return res.status(400).json({ ok: false, error: 'Champ « chapters » (tableau) attendu.' });
+    }
+    try {
+      res.json(Object.assign({ ok: true }, store.setChapters(index, body.chapters)));
     } catch (err) {
       res.status(err.status || 400).json({ ok: false, error: err.message, code: err.code || 'invalid' });
     }

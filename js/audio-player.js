@@ -151,6 +151,11 @@
       lastKnownTime: 0,
       // Vrai si playVideo() a été demandé pendant loading (à appliquer au ready)
       pendingPlay: false,
+      // Position demandée avant que la source soit prête (seekTo pendant le
+      // chargement, ex. début d'une piste de compilation) : appliquée au
+      // canplay, avant la lecture. Sinon le seek est perdu et la lecture part
+      // du début.
+      pendingSeek: null,
       // Vrai si on a déclenché une lecture avant que l'AudioEngine soit prêt
       wasPlayingBeforeError: false,
       // Compteur de refresh (anti-boucle en cas d'URL toujours invalide)
@@ -289,6 +294,8 @@
       state.lastKnownTime = 0;
       state.refreshCount = 0;
       state.pendingPlay = !!pendingPlay;
+      // Nouvelle source : un seek demandé pour la précédente n'a plus de sens.
+      state.pendingSeek = null;
       state.wasPlayingBeforeError = !!pendingPlay;
       if (window.state) {
         if (window.state.sourceKind) window.state.sourceKind[deckId] = sourceKind;
@@ -752,6 +759,11 @@
         // 1er ready de la session — on notifie le caller pour débloquer l'init
         try { onReady({ target: audio }); } catch (e) { /* ignore */ }
       }
+      if (state.pendingSeek !== null) {
+        var pendingTarget = state.pendingSeek;
+        state.pendingSeek = null;
+        try { audio.currentTime = pendingTarget; } catch (e) { /* ignore */ }
+      }
       if (state.pendingPlay) {
         state.pendingPlay = false;
         AudioEngine.resume().then(function () {
@@ -871,7 +883,14 @@
       pauseVideo: function () { audio.pause(); },
 
       seekTo: function (sec) {
-        try { audio.currentTime = Math.max(0, Number(sec) || 0); } catch (e) { /* ignore */ }
+        var target = Math.max(0, Number(sec) || 0);
+        // Source pas encore là (pas de durée connue) : le navigateur ignore
+        // currentTime, on garde la demande pour le canplay.
+        if (!(Number(audio.readyState) >= 1 && isFinite(audio.duration) && audio.duration > 0)) {
+          state.pendingSeek = target;
+          return;
+        }
+        try { audio.currentTime = target; } catch (e) { /* ignore */ }
       },
 
       // setVolume : en mode Piped, le volume est géré par le GainNode du

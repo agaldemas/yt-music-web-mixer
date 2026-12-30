@@ -149,6 +149,13 @@
           <h3 data-i18n="playlist.infoDescription"></h3>
           <div id="queue-info-description-body"></div>
         </section>
+        <!-- Pistes d'une compilation : titre seul, début · durée. Un clic joue
+             la plage sur la voie libre ; le bouton d'écriture pose les frames
+             CHAP/CTOC du MP3 en cache (optionnel, la fiche vit sans). -->
+        <section id="queue-info-chapters" class="queue-info-chapters" hidden>
+          <h3 data-i18n="playlist.chaptersTitle"></h3>
+          <ol id="queue-info-chapters-list" class="queue-info-chapters-list"></ol>
+        </section>
       </div>
       <div class="queue-info-actions">
         <button id="queue-info-identify" class="queue-info-identify" type="button" data-i18n="playlist.identifyTrack">🔎 Identifier</button>

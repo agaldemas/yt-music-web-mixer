@@ -1327,6 +1327,7 @@ Fonctionnalité d'animation radio/DJ : capturer le micro de l'utilisateur et le 
 | 72 | 42.4 | Écritures de `cache/queue.json` regroupées (50 ms) : une rafale de mutations produit une seule écriture atomique | 🟡 Back-end (persistance) | ✅ |
 | 73 | 43.1 | Popup Playlist : la tête du mix est mise en évidence (barre bleue `is-mixing`) même hors des 120 lignes construites, et l'ouverture de la popup aligne le morceau en cours en tête de liste | 🟢 Interface (rendu par tranches) | ✅ |
 | 74 | 43.2 | Champ de recherche verrouillé pendant le mix (champ et ✕ désactivés, infobulle, `setQuery` refuse) : `>>` et les bandeaux Playlist ne peuvent plus annoncer une suite hors du périmètre figé | 🟢 Interface + i18n | ✅ |
+| 75 | 45 | Pistes de compilation dans la playlist : structure sur l'entrée (`CHAP`/`CTOC`, YouTube, description), lignes déployées, lecture au cue sans rechargement, piste en cours mise en avant, enchaînement automatique sur l'autre voie en fondu | 🟡 Lecteur (bornes, fondu, chaîne) + une entrée existante | ✅ |
 
 ---
 
@@ -3462,6 +3463,101 @@ pas à un rechargement (`js/folder-library.js`), et le serveur refusait de servi
       (`adb uninstall -k com.ytmusicmixer.app`).
 
 ---
+
+## 45. Pistes d'une compilation dans la playlist (2026-12-30)
+
+**Demande.** « Une compilation est une seule entrée de playlist, mais on veut voir ses morceaux dans la
+fenêtre playlist, pouvoir en jouer un à partir de son début, et qu'ils s'enchaînent. »
+
+**Comportement livré.** Une compilation (vidéo longue ou MP3 local) reste **une entrée**. Sa structure est
+portée par l'entrée (`chapters`), jamais par des lignes de playlist supplémentaires : les compteurs,
+l'inclusion, le mélange et le mix continuent de compter des entrées. Les pistes s'affichent **déployées**
+sous l'entrée, se replient, se jouent au cue, et s'enchaînent d'elles-mêmes sur l'autre voie en fondu.
+
+### 45.1 Structure de la compilation (`server/youtube-chapters.js`, `server/routes/*`)
+
+- [x] Trois sources, dans l'ordre de vérité : frames `CHAP` du MP3 en cache (ou du fichier local), puis
+      `chapters` de `yt-dlp -J`, puis les horodatages de la description (`[00:00-05:10] Artiste - Titre`
+      comme `mm:ss Titre`, plusieurs par ligne).
+- [x] `GET /api/chapters/:id` sert la structure du fichier quand elle y est déjà (source `file`, sans
+      réseau), sinon l'analyse et l'écrit dans le MP3 du cache au passage (`CHAP` + `CTOC`, idempotent).
+      `GET /api/library/chapters?path=` fait de même pour un MP3 du dossier musique, en lisant l'id
+      YouTube dans les tags du fichier quand les frames manquent. 200 avec `tracks: []` s'il n'y a rien.
+- [x] `PATCH /api/queue/:index/chapters` range la structure sur l'entrée ; `server/queue-store.js` valide
+      (500 pistes max, bornes finies croissantes) et persiste dans `cache/queue.json`.
+- [x] Un seul writer ID3 : `js/id3-write.js` (`chapters`/`readChapters`), testé octet par octet.
+
+### 45.2 Affichage (`js/queue-panel.js`, `css/styles.css`)
+
+- [x] Lignes `.queue-chapter-row` (jamais `.queue-row`) : titre seul, puis `début · durée`, sans numéro de
+      piste et sans artiste inventé ; le titre garde la priorité de largeur (retour à la ligne, pas
+      d'ellipse).
+- [x] Déployées **par défaut**, repli par `▾` valable pour la visite en cours seulement (`open()` remet
+      `state.expanded = {}`) : rouvrir la popup les remontre toujours.
+- [x] La structure arrive par une sonde de fond (`warmChapters`, 3 tentatives espacées de 45 s, MP3 de
+      plus de 15 min) et le cache de session la **réapplique** sur une entrée nouvelle : vider la playlist
+      puis remettre la compilation redonne les pistes (une écriture au plus toutes les 5 s).
+- [x] La fiche d'information liste les pistes en **lecture seule** (titre + horaires, aucun bouton) : la
+      lecture appartient à la playlist.
+- [x] **Piste en cours mise en avant** : `paintChapterRows()` lit la position réelle de chaque voie
+      (`getCurrentTime`, lecture ou pause), trouve la plage qui la contient et pose `.is-playing` +
+      `aria-current` sur la ligne fille. Repeint au rendu, à chaque changement de morceau et à chaque
+      sondage de 3 s, donc la mise en avant suit une compilation qui défile. Une voie en lecture prime sur
+      une voie en pause (pendant une bascule, les deux portent le même fichier).
+
+### 45.3 Lecture d'une piste (`js/deck-playback.js`, `js/audio-player.js`)
+
+- [x] `▶` d'une ligne pose `track: true`, `cueAt`/`cueEndAt` et l'origine (`trackPosition`,
+      `trackIndex`, `trackTotal`), puis `playQueueItem` la joue **seule** : `PlaylistMix.stop({keepPlaying})`,
+      aucun `adopt()`, aucun fondu de mix, `stopAt` = fin de la piste.
+- [x] **Aucun rechargement** : `deckHoldingItem()` reconnaît la voie qui porte déjà la source
+      (`state.videoIds` pour YouTube, `lastLocalPath` pour un MP3) et s'y replace au cue. Recharger
+      repartait de 0 (et pouvait échouer), d'où « ça remet au début et le son est coupé ».
+- [x] `js/audio-player.js` retient un `seekTo` demandé avant que la source soit prête (`pendingSeek`) et
+      l'applique au `canplay` : la lecture démarre au cue, jamais à 0.
+- [x] Fondu de bascule (1,2 s) : `AudioEngine.fadeDeck(deck, 0, s)` avant le placement au cue,
+      `fadeDeck(deck, 1, s)` après la lecture ; l'autre voie s'efface au lieu d'être coupée net.
+
+### 45.4 Enchaînement automatique (`js/app.js` `stopAtTick`, `js/deck-playback.js`)
+
+- [x] Jouer une piste pose `state.trackChain = { position, index, total, deck }`.
+- [x] `stopAtTick` déclenche `QueuePanel.advanceTrackChain(deck)` **1,2 s avant** la fin ; la piste
+      suivante est chargée sur l'**autre** voie par `DeckPlayback.chainTrack(target, plage, voie sortante,
+      1,2 s)` : placement à son `cueAt`, `stopAt` = sa fin, lecture, puis `fadeCrossfaderToDeck` bascule le
+      crossfader et la voie sortante est mise en pause.
+- [x] Une piste décochée est enjambée ; après la dernière, la chaîne se ferme et la lecture s'arrête
+      normalement ; si le mix automatique reprend la main, la chaîne est abandonnée.
+
+### 45.5 Validation
+
+- [x] `tests/test_chapters_parse.js`, `test_chapters_route.js`, `test_id3_chapters.js`,
+      `test_queue_chapters.js`, `test_queue_chapters_panel.js`, `test_chapter_play_seek.js`
+      (enregistrés dans `tests/run-all.js`) : parsing des trois formats, route fichier/réseau, écriture
+      `CHAP`/`CTOC`, lignes déployées, repli/réouverture, compilation remise dans une playlist vidée,
+      lecture sans rechargement, fondu `deck:0` → `deck:1`, enchaînement sur l'autre voie avec les bonnes
+      bornes, dernière piste → rien.
+- [x] `npm test` **71/71 fichiers**, `npm run check:syntax` **163/163**.
+- [x] Navigateur (serveur de test, MP3 local à 2 pistes, états de voie forcés) : position 75 s → seule la
+      2ᵉ piste est marquée, 10 s → la 1ʳᵉ ; `▶` de la piste 2 → `fade A 0`, `seek A 60`, `play A`,
+      `fade A 1`, `stopA = 120` ; fin de piste → `seek B 60`, `play B`, `ramp 1.00`, `pause A`,
+      `stopAt` `{A:60}` → `{B:120}`, `trackChain` `{index:0,deck:'A'}` → `{index:1,deck:'B'}` → `null`.
+- [x] Documentation : `docs/project/product.{fr,en}.md` et `engineering.{fr,en}.md` (rôle de
+      `server/youtube-chapters.js`), plan détaillé et historique des retours dans
+      `slice-compilation-to-tracks-playlist.md`.
+
+### 45.6 Écueils
+
+- ⚠️ **Aucune ligne de piste dans `.queue-row`** : `visiblePositions`, `syncIncludeVisible` et
+      `renderMixUi` compteraient les morceaux comme des entrées et l'inclusion globale cocherait des
+      pistes.
+- ⚠️ **Ne jamais recharger la source pour jouer une piste** : le fichier est déjà sur une voie, un
+      second chargement repart de 0, coûte plusieurs secondes et peut échouer silencieusement.
+- ⚠️ **Le mix ne doit pas reprendre la main** sur une piste de compilation : `adopt()` recharge l'entrée
+      au cue 0 et efface `stopAt` — c'est exactement le « retour au début, son en pause » signalé.
+- ⚠️ **Le cache de chapitres ne remplace pas l'écriture** : une entrée nouvelle (playlist vidée puis
+      rechargée) doit recevoir la structure, pas seulement la première fois.
+- ⚠️ **`stopAtTick` n'avance pas dans un onglet caché** (`requestAnimationFrame` suspendu) : le fondu et
+      l'enchaînement se vérifient onglet visible.
 
 ## Notes
 

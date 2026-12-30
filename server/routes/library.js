@@ -3,6 +3,8 @@
  *
  *   GET /api/library            → { configured, name, audio: true }
  *   GET /api/library/file?path= → flux du MP3 (Range supporté)
+ *   GET /api/library/chapters?path= → pistes lues dans les frames CHAP du MP3
+ *                                     (structure d'une compilation locale)
  *
  * Pas de jeton d'en-tête pour le fichier : un élément `<audio>` ne peut pas
  * porter d'en-tête personnalisé. Cette route accepte `?t=<jeton>` (même
@@ -15,8 +17,12 @@
 const path = require('path');
 const { LOCAL_TOKEN, limits } = require('../config');
 const { detectRoot, resolveFile, mimeFor } = require('../library');
+const {
+  readFileChapters, readFileYouTubeId, embedFileChapters, analyzeChapters,
+} = require('../youtube-chapters');
 
-module.exports = function register(app) {
+module.exports = function register(app, ctx) {
+  const analyze = (ctx && typeof ctx.analyzeChapters === 'function') ? ctx.analyzeChapters : analyzeChapters;
   app.get('/api/library', (req, res) => {
     const root = detectRoot(limits.musicRoot);
     res.setHeader('Cache-Control', 'no-store');
@@ -24,6 +30,48 @@ module.exports = function register(app) {
       configured: !!root,
       name: root ? path.basename(root) : '',
       audio: true,
+    });
+  });
+
+  // Structure d'une compilation chargée depuis le dossier musique : les frames
+  // CHAP du fichier d'abord. Sans frames, l'id YouTube porté par ses tags
+  // (commentaire YTWM, `purl`, URL d'origine) donne la structure de la vidéo —
+  // écrite dans le fichier pour ne plus la redemander. Un MP3 sans rien de tout
+  // cela répond 200 avec une liste vide, le client n'affiche rien.
+  app.get('/api/library/chapters', async (req, res) => {
+    const root = detectRoot(limits.musicRoot);
+    res.setHeader('Cache-Control', 'no-store');
+    if (!root) return res.status(404).json({ ok: false, error: 'Aucun dossier musique configuré.', code: 'library-missing' });
+    const file = resolveFile(root, req.query.path);
+    if (!file) return res.status(404).json({ ok: false, error: 'Fichier introuvable.', code: 'library-no-file' });
+    let tracks = readFileChapters(file);
+    let source = tracks.length > 1 ? 'file' : 'none';
+    let warnings = [];
+    if (tracks.length < 2) {
+      const id = readFileYouTubeId(file);
+      if (id) {
+        try {
+          const found = await analyze(id);
+          if (found && Array.isArray(found.tracks) && found.tracks.length > 1) {
+            tracks = found.tracks;
+            source = found.source || 'yt-chapters';
+            warnings = Array.isArray(found.warnings) ? found.warnings : [];
+            try {
+              embedFileChapters(file, tracks);
+            } catch (_) {
+              // Fichier verrouillé ou en lecture seule : la structure reste
+              // servie, elle sera simplement redemandée la prochaine fois.
+            }
+          }
+        } catch (_) { /* analyse impossible : la réponse reste sans structure */ }
+      }
+    }
+    res.json({
+      ok: true,
+      source: tracks.length > 1 ? source : 'none',
+      durationSec: tracks.length ? tracks[tracks.length - 1].end : 0,
+      tracks,
+      warnings,
     });
   });
 
