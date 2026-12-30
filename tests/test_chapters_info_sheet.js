@@ -103,6 +103,7 @@ function makeDom() {
   // Le vrai module fournit `renderRows` (rendu des lignes) ; seuls `inspect` et
   // `format` sont simulés pour fixer les tags du fichier.
   win.eval(fs.readFileSync(path.join(ROOT, 'js', 'audio-info.js'), 'utf8'));
+  win.eval(fs.readFileSync(path.join(ROOT, 'js', 'deck-runtime.js'), 'utf8'));
   win.eval(fs.readFileSync(path.join(ROOT, 'js', 'queue-panel.js'), 'utf8'));
   return win;
 }

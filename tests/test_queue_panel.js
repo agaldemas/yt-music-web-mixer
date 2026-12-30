@@ -112,6 +112,7 @@ function makeDom() {
     runScripts: 'outside-only',
   });
   const win = dom.window;
+  win.eval(fs.readFileSync(path.join(ROOT, 'js/deck-runtime.js'), 'utf8'));
   win.eval(fs.readFileSync(path.join(ROOT, 'js/queue-panel.js'), 'utf8'));
   return { dom, win };
 }
@@ -362,13 +363,13 @@ async function waitFor(predicate, label) {
   }
 
   // --- Morceau chargé sur une voie : ligne surlignée --------------------
-  win.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'vid00000000' });
+  win.DeckRuntime.set('A', { key: win.DeckRuntime.keyOf({ src: 'yt', id: 'vid00000000' }) });
   ok(first.classList.contains('is-mixing'), 'la ligne chargée sur une voie est surlignée');
-  win.QueuePanel.setNowPlaying('B', { src: 'sc', id: 'vid00000002' });
+  win.DeckRuntime.set('B', { key: win.DeckRuntime.keyOf({ src: 'sc', id: 'vid00000002' }) });
   ok(rows[2].classList.contains('is-mixing') && rows[1].classList.contains('is-mixing') === false,
     'chaque voie surligne sa propre ligne');
-  win.QueuePanel.setNowPlaying('A', null);
-  win.QueuePanel.setNowPlaying('B', null);
+  win.DeckRuntime.set('A', { key: '' });
+  win.DeckRuntime.set('B', { key: '' });
   ok(!first.classList.contains('is-mixing') && !rows[2].classList.contains('is-mixing'),
     'surlignage retiré quand la voie est vidée');
 
@@ -388,7 +389,7 @@ async function waitFor(predicate, label) {
     ok(playedItems[playedItems.length - 1].title === 'Alpha', '« >> » sans lecture : première entrée');
 
     // La voie A porte Alpha : le suivant est Beta.
-    win.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'vid00000000' });
+    win.DeckRuntime.set('A', { key: win.DeckRuntime.keyOf({ src: 'yt', id: 'vid00000000' }) });
     nextBtn.click();
     await waitFor(() => playedItems.length === before + 2, 'le suivant suit la piste chargée');
     ok(playedItems[playedItems.length - 1].title === 'Beta', '« >> » joue l’entrée suivante');
@@ -406,35 +407,35 @@ async function waitFor(predicate, label) {
     ok(nextBtn.disabled === true, '« >> » inactif sur la dernière entrée');
     currentMixStatus = { running: false };
     onMixChange();
-    win.QueuePanel.setNowPlaying('A', null);
-    win.QueuePanel.setNowPlaying('B', null);
+    win.DeckRuntime.set('A', { key: '' });
+    win.DeckRuntime.set('B', { key: '' });
 
     // Entrée à venir : celle que le bandeau Playlist des decks annonce.
     ok(win.QueuePanel.upcoming() && win.QueuePanel.upcoming().title === 'Alpha',
       'upcoming() : première entrée cochée quand rien ne joue');
-    win.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'vid00000000' });
+    win.DeckRuntime.set('A', { key: win.DeckRuntime.keyOf({ src: 'yt', id: 'vid00000000' }) });
     ok(win.QueuePanel.upcoming() && win.QueuePanel.upcoming().title === 'Beta',
       'upcoming() : la piste qui suit celle chargée sur la voie A');
     const noticesBefore = countNotices;
-    win.QueuePanel.setNowPlaying('A', { src: 'sc', id: 'vid00000002' });
+    win.DeckRuntime.set('A', { key: win.DeckRuntime.keyOf({ src: 'sc', id: 'vid00000002' }) });
     ok(countNotices > noticesBefore, 'un changement de morceau notifie le bandeau des decks');
     ok(win.QueuePanel.upcoming() === null, 'upcoming() : plus rien après la dernière entrée');
-    win.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'horsPlaylist' });
+    win.DeckRuntime.set('A', { key: win.DeckRuntime.keyOf({ src: 'yt', id: 'horsPlaylist' }) });
     ok(win.QueuePanel.upcoming() && win.QueuePanel.upcoming().title === 'Alpha',
       'upcoming() : piste étrangère à la liste → première entrée cochée');
 
     // La fenêtre playlist suit le morceau en cours : sa ligne est amenée à l'écran.
     const scrolled = [];
     win.Element.prototype.scrollIntoView = function () { scrolled.push(this.dataset.position); };
-    win.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'vid00000001' });
+    win.DeckRuntime.set('A', { key: win.DeckRuntime.keyOf({ src: 'yt', id: 'vid00000001' }) });
     ok(scrolled.length === 1 && scrolled[0] === '1', 'la ligne du morceau en cours est amenée à l’écran');
-    win.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'vid00000001' });
+    win.DeckRuntime.set('A', { key: win.DeckRuntime.keyOf({ src: 'yt', id: 'vid00000001' }) });
     ok(scrolled.length === 1, 'même morceau : la liste n’est pas replacée');
-    win.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'vid00000000' });
+    win.DeckRuntime.set('A', { key: win.DeckRuntime.keyOf({ src: 'yt', id: 'vid00000000' }) });
     ok(scrolled.length === 2 && scrolled[1] === '0', 'nouveau morceau : la liste le rejoint');
     delete win.Element.prototype.scrollIntoView;
-    win.QueuePanel.setNowPlaying('A', null);
-    win.QueuePanel.setNowPlaying('B', null);
+    win.DeckRuntime.set('A', { key: '' });
+    win.DeckRuntime.set('B', { key: '' });
   }
 
   // --- Retrait de la 2e ligne (index 1) --------------------------------
@@ -1434,7 +1435,7 @@ async function waitFor(predicate, label) {
       'rendu de la playlist mobile (première tranche)');
     const mobileScrolled = [];
     rWin.Element.prototype.scrollIntoView = function () { mobileScrolled.push(this.dataset.position); };
-    rWin.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'Q0000001585' });
+    rWin.DeckRuntime.set('A', { key: rWin.DeckRuntime.keyOf({ src: 'yt', id: 'Q0000001585' }) });
     // La dernière entrée n'était pas construite : la fenêtre s'ouvre autour
     // d'elle, sans construire les 1 587 lignes qui la précèdent.
     ok(rWin.document.querySelectorAll('.queue-row').length <= 130
@@ -1445,7 +1446,7 @@ async function waitFor(predicate, label) {
     ok(mobileScrolled.length === 1 && mobileScrolled[0] === '1586',
       'mobile : la fenêtre playlist rejoint le morceau en cours');
     ok(rWin.QueuePanel.upcoming() === null, 'mobile : plus rien à venir après la dernière entrée');
-    rWin.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'Q0000000000' });
+    rWin.DeckRuntime.set('A', { key: rWin.DeckRuntime.keyOf({ src: 'yt', id: 'Q0000000000' }) });
     ok(rWin.QueuePanel.upcoming() && rWin.QueuePanel.upcoming().id === 'Q0000000001',
       'mobile : le bandeau des decks annonce l’entrée suivante');
     delete rWin.Element.prototype.scrollIntoView;
@@ -1453,7 +1454,7 @@ async function waitFor(predicate, label) {
     await rWin.QueuePanel.invalidate();
     await waitFor(() => rWin.document.querySelectorAll('.queue-row')[0] !== mobileStale,
       'mobile : invalidate() reconstruit les lignes sans serveur');
-    rWin.QueuePanel.setNowPlaying('A', null);
+    rWin.DeckRuntime.set('A', { key: '' });
     await rWin.QueuePanel.clearAll();
     ok(rWin.localStorage.getItem(mobileQueueKey) === null, 'Vider supprime aussi la playlist persistée');
     restarted.dom.window.close();
@@ -1563,11 +1564,11 @@ async function waitFor(predicate, label) {
       let guard = 0;
       while (head && guard < 50) {
         seen.push(head.title);
-        sWin.QueuePanel.setNowPlaying('A', { src: head.src || 'yt', id: head.id });
+        sWin.DeckRuntime.set('A', { key: sWin.DeckRuntime.keyOf({ src: head.src || 'yt', id: head.id }) });
         head = sWin.QueuePanel.upcoming();
         guard += 1;
       }
-      sWin.QueuePanel.setNowPlaying('A', null);
+      sWin.DeckRuntime.set('A', { key: '' });
       return seen;
     }
 
@@ -1644,11 +1645,11 @@ async function waitFor(predicate, label) {
       let guard = 0;
       while (head && guard < 50) {
         seen.push(head.title);
-        rWin.QueuePanel.setNowPlaying('A', { src: head.src || 'yt', id: head.id });
+        rWin.DeckRuntime.set('A', { key: rWin.DeckRuntime.keyOf({ src: head.src || 'yt', id: head.id }) });
         head = rWin.QueuePanel.upcoming();
         guard += 1;
       }
-      rWin.QueuePanel.setNowPlaying('A', null);
+      rWin.DeckRuntime.set('A', { key: '' });
       return seen;
     })();
     ok(restoredWalk.length === titles.length && new Set(restoredWalk).size === titles.length,
@@ -1659,11 +1660,11 @@ async function waitFor(predicate, label) {
       let guard = 0;
       while (head && guard < 50) {
         seen.push(head.title);
-        rWin.QueuePanel.setNowPlaying('A', { src: head.src || 'yt', id: head.id });
+        rWin.DeckRuntime.set('A', { key: rWin.DeckRuntime.keyOf({ src: head.src || 'yt', id: head.id }) });
         head = rWin.QueuePanel.upcoming();
         guard += 1;
       }
-      rWin.QueuePanel.setNowPlaying('A', null);
+      rWin.DeckRuntime.set('A', { key: '' });
       return seen;
     })();
     if (restoredSecond.join('|') !== restoredWalk.join('|')) restoredSecond = [];
@@ -1740,7 +1741,7 @@ async function waitFor(predicate, label) {
     longStatus = { running: false };
     onLongMix();
     scrolls.length = 0;
-    w.QueuePanel.setNowPlaying('B', { src: 'yt', id: 'long00250' });
+    w.DeckRuntime.set('B', { key: w.DeckRuntime.keyOf({ src: 'yt', id: 'long00250' }) });
     await waitFor(() => w.document.querySelector('.queue-row[data-position="250"]') !== null,
       'voie : la ligne chargée hors fenêtre est construite');
     const deckRow = w.document.querySelector('.queue-row[data-position="250"]');

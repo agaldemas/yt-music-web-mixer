@@ -283,13 +283,16 @@ async function invariantPlayRange() {
     var started = await s.until(function () { return s.owners().length > 0; }, 10000);
     if (!started) return { ok: false, detail: { reason: 'aucune voie ne démarre' } };
     var deck = s.owners()[0];
+    // La borne d'arrêt est posée avant que le média n'ait appliqué son seek :
+    // on attend d'être réellement au cue avant de mesurer (sinon on lit 0).
+    var atCue = await s.until(function () { return s.cur(deck) >= 59; }, 5000);
     var first = s.cur(deck);
     await s.sleep(1200);
     var second = s.cur(deck);
     var end = s.stopAt()[deck];
     var paused = !(second > first);
     return {
-      ok: first >= 59 && first <= 64 && !paused && Math.abs(Number(end) - 120) < 0.01,
+      ok: atCue && first >= 59 && first <= 64 && !paused && Math.abs(Number(end) - 120) < 0.01,
       detail: { deck: deck, cueReached: first, after: second, stopAt: end, advancing: !paused },
     };
   })()`);

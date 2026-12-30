@@ -81,6 +81,7 @@ function makeDom() {
     runScripts: 'outside-only',
   });
   const win = dom.window;
+  win.eval(fs.readFileSync(path.join(ROOT, 'js/deck-runtime.js'), 'utf8'));
   win.eval(fs.readFileSync(path.join(ROOT, 'js/queue-panel.js'), 'utf8'));
   return { dom, win };
 }
@@ -159,7 +160,7 @@ async function waitFor(predicate, label) {
   // Saut vers une piste éloignée : la fenêtre s'ouvre autour d'elle.
   win.QueuePanel.setQuery('');
   await waitFor(() => rows().length === 120, 'liste complète avant le saut');
-  win.QueuePanel.setNowPlaying('A', { src: 'local', path: 'track-' + (TOTAL - 1) + '.mp3' });
+  win.DeckRuntime.set('A', { key: win.DeckRuntime.keyOf({ src: 'local', path: 'track-' + (TOTAL - 1) + '.mp3' }) });
   await waitFor(() => !!doc.querySelector('.queue-row[data-position="' + (TOTAL - 1) + '"]'),
     'la piste en cours est atteinte');
   ok(rows().length <= 130, 'saut : la fenêtre reste bornée (' + rows().length + ' lignes)');
@@ -169,7 +170,7 @@ async function waitFor(predicate, label) {
   win.QueuePanel.setQuery('salif');
   await waitFor(() => rows().length === 1, 'filtre appliqué après le saut');
   // Plus aucune piste en cours : le rendu repart du haut de la liste.
-  win.QueuePanel.setNowPlaying('A', null);
+  win.DeckRuntime.set('A', { key: '' });
   win.QueuePanel.setQuery('morceau 1');
   await waitFor(() => rows().length === 120, 'filtre large : une tranche suffit');
   ok(rows().length === 120, 'filtre large : 120 lignes, pas les 1 500 correspondances');

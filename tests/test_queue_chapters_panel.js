@@ -136,6 +136,7 @@ async function waitFor(predicate, label) {
     runScripts: 'outside-only',
   });
   const win = dom.window;
+  win.eval(fs.readFileSync(path.join(ROOT, 'js', 'deck-runtime.js'), 'utf8'));
   win.eval(fs.readFileSync(path.join(ROOT, 'js', 'queue-panel.js'), 'utf8'));
 
   win.fetch = function (url, options) {
@@ -357,7 +358,7 @@ async function waitFor(predicate, label) {
     A: { getCurrentTime: function () { return 300; }, getPlayerState: function () { return 1; } },
     B: { getCurrentTime: function () { return 0; }, getPlayerState: function () { return 0; } },
   };
-  win.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'compil00000' });
+  win.DeckRuntime.set('A', { key: win.DeckRuntime.keyOf({ src: 'yt', id: 'compil00000' }) });
   const marked = win.document.querySelectorAll('.queue-chapter-row.is-playing');
   ok(marked.length === 1, 'une seule piste marquée en cours (' + marked.length + ')');
   ok(marked[0] && marked[0].dataset.chapter === '1',
@@ -369,7 +370,7 @@ async function waitFor(predicate, label) {
     'les autres pistes ne sont pas marquées');
   // Position hors des plages : plus rien de marqué.
   win.state.players.A.getCurrentTime = function () { return 2000; };
-  win.QueuePanel.setNowPlaying('A', { src: 'yt', id: 'compil00000' });
+  win.DeckRuntime.set('A', { key: win.DeckRuntime.keyOf({ src: 'yt', id: 'compil00000' }) });
   ok(win.document.querySelectorAll('.queue-chapter-row.is-playing').length === 0,
     'une position hors compilation ne marque aucune piste');
 

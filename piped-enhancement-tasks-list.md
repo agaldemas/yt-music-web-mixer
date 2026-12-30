@@ -3658,6 +3658,29 @@ est deviné par chaque module, la coordination lecture/mix est un protocole impl
 
 ---
 
+### 46.6 Phase 4 — une seule vérité « qui joue quoi », un seul chemin de lecture
+
+- [x] `js/deck-runtime.js` (nouveau) : un enregistrement par voie (`key`, `span`, `owner`), `keyOf`
+      comme unique identité, `find(key)`, une seule souscription. Écrit seulement par
+      `updateNowPlaying` (app.js) et par la lecture ; les trois stockages bas (`videoIds`,
+      `localQueuePaths`, `lastLocalPath`) restent la vérité matérielle, traduite en clé à un seul
+      endroit.
+- [x] `DeckPlayback.play(intent)` remplace la paire `playQueueItem`/`chainTrack` : un chargement, un
+      `seekTo`, un `stopAt`, un classement d'erreur, un fondu. `playQueueItem` décide seulement de la
+      voie et de la suite de liste ; `chainTrack` n'ajoute que le nettoyage de la voie sortante.
+- [x] Suppressions : `deckHoldingItem`, `QueuePanel.state.nowPlaying`, `QueuePanel.setNowPlaying`
+      (25 appels de test convertis en `DeckRuntime.set`), et `deckHoldsItem` ne compare plus des champs
+      parallèles mais deux clés.
+- [x] `tests/test_chapter_play_seek.js` charge `deck-runtime.js`, vérifie clé/plage/propriétaire et
+      `find`, et couvre `play()` en appel direct (le chemin de l'enchaînement).
+- ⚠️ `playVideo()` peut rendre `undefined` : un test `if (!played)` prenait un succès pour un échec et
+      sautait l'adoption du mix. Seul `played === false` est un échec.
+- ⚠️ Le scénario navigateur lisait la position dès que la borne d'arrêt apparaissait, donc **avant**
+      l'application du seek par le média : il mesurait 0 sur un comportement correct. Il attend
+      maintenant d'être au cue.
+
+---
+
 ## Notes
 
 - **Nettoyage CSS (2026-08-24)** : `css/styles.css` allégé de ~2 100 caractères — suppression des blocs **entièrement dupliqués** (`.piped-fallback-alert` + `.pfa-*`, `.search-result-uploader`, `.dj-bpm`/`.dj-bpm-value`, `.mixer-sync-status` + `.mixer-btn.is-error/.is-pulsing` + `@keyframes btn-pulse`) et des **classes mortes** (`.deck-results-clear-legacy`, `.search-result-popup.np-tooltip`). Aucune classe utilisée n'a été perdue (vérification par scan croisé CSS ↔ JS/HTML, accolades équilibrées 300/300). Backup : `/tmp/styles.css.bak`.

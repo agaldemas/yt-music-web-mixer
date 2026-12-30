@@ -2,10 +2,14 @@
 /* js/deck-playback.js — Lecture : ligne de playlist, fichiers locaux, cue
  *
  * Surface extraite de `app.js` (étape 5 de `improve-app.js.md`) :
- *   - `playQueueItem` : ▶ d'une ligne de playlist. Choisit la voie libre, charge
- *     en pause au cue, joue, puis ramène le crossfader par un fondu (rendu à
- *     l'AudioEngine en DJ, par pas de 25 Hz en IFrame). Le mix automatique n'est
- *     jamais désarmé : `adopt()` fait suivre la tête de liste (`keepMix`).
+ *   - `play(intent)` : LE chemin de lecture. Charge si besoin, se place au début
+ *     de la plage, borne la fin, joue, puis fond. Un seul classement d'erreur,
+ *     un seul fondu.
+ *   - `playQueueItem` : ▶ d'une ligne de playlist. Choisit la voie, décide de la
+ *     bascule, puis passe par `play`. Le mix automatique n'est jamais désarmé :
+ *     `adopt()` fait suivre la tête de liste (`keepMix`).
+ *   - `chainTrack` : enchaînement d'une piste de compilation sur l'autre voie,
+ *     par le même `play`.
  *   - `loadQueueItemOnDeck` : résolution d'une entrée `local` (dossier navigateur
  *     puis bibliothèque servie par le backend, avec sonde HTTP HEAD).
  *   - `loadLocalFile`, `loadLocalUrl`, `loadQueuedLocalFile` : chargement d'un
@@ -21,8 +25,9 @@
  * `updateNowPlaying`. Globals relus par `bind()` : YT_CONFIG, STATE, Mixer,
  * AudioEngine, DeckTransport, BPMDetector.
  *
- * Contrat : `window.DeckPlayback = { init, playQueueItem, loadQueueItemOnDeck,
- * cueTrack, loadLocalFile, loadLocalUrl, loadQueuedLocalFile }`.
+ * Contrat : `window.DeckPlayback = { init, play, playQueueItem, chainTrack,
+ * loadQueueItemOnDeck, cueTrack, loadLocalFile, loadLocalUrl,
+ * loadQueuedLocalFile }`.
  */
 
 'use strict';
@@ -190,103 +195,162 @@
     });
   }
 
-  // Voie qui a DÉJÀ cette source chargée : elle se replace au cue sans
-  // recharger. Recharger repart toujours de 0 et peut échouer (flux expiré),
-  // d'où l'impression que « ça repart au début et que le son est coupé ».
-  function deckHoldingItem(item) {
-    var st = S();
-    if (!st || !st.players) return '';
-    var decks = ['A', 'B'];
-    for (var i = 0; i < decks.length; i += 1) {
-      var d = decks[i];
-      var p = st.players[d];
-      if (!p) continue;
-      if (item.src === 'local') {
-        var path = (p.lastLocalPath || (st.localQueuePaths && st.localQueuePaths[d]) || '');
-        if (path && item.path && path === item.path) return d;
-      } else if (item.id && st.videoIds && st.videoIds[d] === item.id
-        && (st.sourceKind[d] === 'youtube' || st.sourceKind[d] === 'soundcloud')) {
-        return d;
-      }
-    }
-    return '';
+  // ===== Un seul chemin pour lancer une source sur une voie ================
+
+  function spanOf(entry) {
+    var from = Math.max(0, Number(entry && entry.cueAt) || 0);
+    var to = Math.max(0, Number(entry && entry.cueEndAt) || 0);
+    return { from: from, to: to > from ? to : null };
   }
 
-  // Enchaînement automatique d'une piste de compilation : la piste suivante
-  // démarre sur l'AUTRE voie et le crossfader bascule en `fadeSec`, puis la
-  // voie sortante s'arrête. Aucun mix, aucune reprise de liste.
-  function chainTrack(deck, item, from, fadeSec) {
-    if (!item) return Promise.resolve(false);
+  function entryKey(entry) {
+    var runtime = window.DeckRuntime;
+    return runtime && typeof runtime.keyOf === 'function' ? runtime.keyOf(entry) : '';
+  }
+
+  function deckHolding(key) {
+    var runtime = window.DeckRuntime;
+    return runtime && key ? (runtime.find(key) || '') : '';
+  }
+
+  // Lance une source sur une voie : charge si nécessaire, se place au début de
+  // la plage, borne la fin, joue, puis fond. C'est le SEUL endroit qui charge,
+  // qui cherche une position, qui pose une borne et qui classe une erreur — la
+  // lecture manuelle et l'enchaînement d'une compilation passent par ici.
+  //
+  //   intent = { entry, deck, span, from, seconds, owner, reuse }
+  //     span    { from, to } ; par défaut le cue de l'entrée
+  //     from    voie sortante (null : aucun fondu de crossfader)
+  //     seconds durée du fondu (0 : coupe nette)
+  //     owner   'manual' | 'chain' — enregistré par `DeckRuntime`
+  //     reuse   réutiliser la source si la voie porte DÉJÀ ce fichier
+  function play(intent) {
+    var entry = intent && intent.entry;
+    var deck = intent && intent.deck;
+    if (!entry || (deck !== 'A' && deck !== 'B')) return Promise.resolve(false);
+    var span = intent.span || spanOf(entry);
+    var from = intent.from === 'A' || intent.from === 'B' ? intent.from : null;
+    var seconds = Math.max(0, Number(intent.seconds) || 0);
+    var owner = intent.owner || 'manual';
+    var runtime = window.DeckRuntime;
     var generation = ++playGeneration;
-    var cueStart = Number(item.cueAt) || 0;
-    var cueEnd = Number(item.cueEndAt) || 0;
-    var seconds = Math.max(0, Number(fadeSec) || 0);
+    var key = entryKey(entry);
+    // La source est déjà sur CETTE voie : on ne recharge pas (un rechargement
+    // repart de 0 et peut échouer sur un flux expiré), on se replace au cue.
+    var reuse = intent.reuse === true && !!key && deckHolding(key) === deck;
+
     S().stopAt[deck] = null;
     S().playbackErrors[deck] = null;
-    return loadQueueItemOnDeck(deck, item)
+    if (from) S().stopAt[from] = null;
+    // Sans voie sortante, le crossfader se cale sur la voie qui joue : sinon il
+    // resterait sur une voie muette et le morceau serait inaudible.
+    if (!from && Mixer && typeof Mixer.setCrossfade === 'function') {
+      Mixer.setCrossfade(deck === 'B' ? 100 : 0);
+    }
+
+    var fadeOut = false;
+    if (reuse && seconds > 0 && AudioEngine && typeof AudioEngine.fadeDeck === 'function') {
+      var held = S().players[deck];
+      fadeOut = !!(held && Number(held.getPlayerState()) === STATE.PLAYING);
+    }
+
+    // Déverrouillage du DSP dans la pile du clic, avant tout await réseau.
+    var unlock = S().resolvedMode === 'piped' || entry.src === 'local'
+      ? (AudioEngine && typeof AudioEngine.resume === 'function' ? AudioEngine.resume() : Promise.resolve())
+      : Promise.resolve();
+
+    return Promise.resolve(unlock)
+      .then(function () { return fadeOut ? AudioEngine.fadeDeck(deck, 0, seconds) : null; })
+      .then(function () { return reuse ? true : loadQueueItemOnDeck(deck, entry); })
       .then(function (loaded) {
-        if (!loaded) throw new Error('La piste suivante n’a pas pu être chargée.');
+        if (!loaded) throw new Error('La piste n’a pas pu être chargée.');
         var player = S().players[deck];
         if (!player || typeof player.playVideo !== 'function') throw new Error('Lecteur indisponible.');
-        if (cueStart > 0 && typeof player.seekTo === 'function') {
-          try { player.seekTo(cueStart); } catch (err) { /* seek différé */ }
+        // Se placer sur le début de la plage AVANT de lancer la lecture : une
+        // piste de compilation commence à `cueAt`, jamais à 0. Le lecteur retient
+        // la demande si la source n'est pas encore chargée.
+        if (span.from > 0 && typeof player.seekTo === 'function') {
+          try { player.seekTo(span.from); } catch (err) { /* seek différé par le lecteur */ }
         }
-        S().stopAt[deck] = cueEnd > cueStart ? cueEnd : null;
-        if (S().stopAt[deck]) deps.startStopAtWatch();
-        return Promise.resolve(player.playVideo()).catch(function () { return false; });
+        S().stopAt[deck] = span.to;
+        if (span.to) deps.startStopAtWatch();
+        // La source chargée devient la vérité des voies, avec sa plage : c'est
+        // ce que lisent la popup et le mix, personne ne le devine.
+        if (runtime) {
+          runtime.set(deck, { key: key, span: { from: span.from, to: span.to }, owner: owner });
+        }
+        // On demande la lecture sans attendre qu'elle démarre : un échec est
+        // signalé par le bandeau de la voie, jamais par un blocage.
+        return Promise.resolve(player.playVideo()).catch(function (err) {
+          if (generation === playGeneration) {
+            deps.showDeckError(deck, (err && err.message) || 'La piste ne démarre pas.');
+          }
+          return false;
+        }).then(function (played) {
+          // La nouvelle piste remonte en douceur (même durée que la sortie).
+          if (fadeOut && AudioEngine) AudioEngine.fadeDeck(deck, 1, seconds);
+          return played;
+        });
       })
-      .then(function () {
-        if (generation !== playGeneration) return false;
+      .then(function (played) {
+        // `playVideo()` peut rendre `undefined` : seul `false` veut dire échec.
+        if (played === false || generation !== playGeneration) return played;
         if (!from) return true;
-        return fadeCrossfaderToDeck(deck, seconds, generation);
-      })
-      .then(function (faded) {
-        if (faded && generation === playGeneration && from) {
-          var outgoing = S().players[from];
-          if (outgoing && typeof outgoing.pauseVideo === 'function') outgoing.pauseVideo();
-          S().stopAt[from] = null;
-        }
-        return faded;
-      })
-      .catch(function (err) {
-        if (generation === playGeneration) {
-          deps.showDeckError(deck, (err && err.message) || 'La piste suivante ne démarre pas.');
-        }
-        // Sans enchaînement, la voie sortante s'arrête normalement.
-        var outgoing = from ? S().players[from] : null;
-        if (outgoing && typeof outgoing.pauseVideo === 'function') outgoing.pauseVideo();
-        return false;
+        return fadeCrossfaderToDeck(deck, seconds, generation).then(function (faded) {
+          if (faded && generation === playGeneration) {
+            var outgoing = S().players[from];
+            if (outgoing && typeof outgoing.pauseVideo === 'function') outgoing.pauseVideo();
+            S().stopAt[from] = null;
+          }
+          return faded;
+        });
       });
   }
 
+  // Enchaînement automatique d'une piste de compilation : la piste suivante
+  // démarre sur l'AUTRE voie, le crossfader bascule en `fadeSec`, puis la voie
+  // sortante s'arrête. Aucun mix, aucune reprise de liste.
+  function chainTrack(deck, item, from, fadeSec) {
+    if (!item) return Promise.resolve(false);
+    return play({
+      entry: item, deck: deck, from: from, seconds: fadeSec, owner: 'chain',
+    }).catch(function (err) {
+      // Sans enchaînement, la voie sortante s'arrête normalement.
+      var outgoing = from ? S().players[from] : null;
+      if (outgoing && typeof outgoing.pauseVideo === 'function') outgoing.pauseVideo();
+      deps.showDeckError(deck, (err && err.message) || 'La piste suivante ne démarre pas.');
+      return false;
+    });
+  }
+
+  // ▶ d'une ligne de playlist : choisit la voie, prépare la bascule, puis passe
+  // par `play`. La suite de la liste (mix automatique) est décidée après.
   function playQueueItem(item) {
     if (!item) return Promise.resolve(false);
-    var generation = ++playGeneration;
-    // Une piste de compilation (`track`) se joue SEULE : ni fondu de l'ancienne
-    // voie, ni reprise du mix automatique. Sans ça, `adopt()` reprenait la tête
-    // de liste, effaçait la borne d'arrêt et le morceau demandé n'était plus
-    // celui qu'on entendait.
+    // Une piste de compilation (`track`) se joue SEULE : ni fondu annoncé par le
+    // mix, ni reprise de liste. Sans ça, `adopt()` reprenait la tête de liste,
+    // effaçait la borne d'arrêt et le morceau demandé n'était plus celui qu'on
+    // entendait.
     var single = item.track === true;
     var handoff = single ? null : chooseQueuePlayHandoff();
     var from = handoff ? handoff.from : null;
-    // Piste de compilation : la voie qui a déjà la source se replace au cue
-    // (aucun rechargement, donc aucun retour à 0) ; sinon la voie libre.
-    var holding = single ? deckHoldingItem(item) : '';
-    var deck = single ? (holding || freeDeck()) : handoff.to;
+    var key = entryKey(item);
+    // Piste de compilation : la voie qui porte déjà le fichier se replace au
+    // cue ; sinon la voie libre.
+    var deck = single ? (deckHolding(key) || freeDeck()) : handoff.to;
     var fadeSec = Math.max(0, Number(handoff ? handoff.fadeSec : 0) || 4);
     if (from) S().stopAt[from] = null;
-    // Durée du fondu de bascule entre deux pistes d'une compilation.
-    var switchFadeSec = TRACK_SWITCH_FADE_SEC;
+
     if (single) {
       var mixModule = window.PlaylistMix;
       if (mixModule && typeof mixModule.stop === 'function') mixModule.stop({ keepPlaying: true });
+      // L'autre voie s'efface en douceur au lieu d'être coupée net.
       var otherDeckId = otherDeck(deck);
       var other = S().players[otherDeckId];
       if (other && typeof other.pauseVideo === 'function') {
-        // L'autre voie s'efface en douceur au lieu d'être coupée net.
-        if (switchFadeSec > 0 && Number(other.getPlayerState()) === STATE.PLAYING
+        if (TRACK_SWITCH_FADE_SEC > 0 && Number(other.getPlayerState()) === STATE.PLAYING
           && AudioEngine && typeof AudioEngine.fadeDeck === 'function') {
-          AudioEngine.fadeDeck(otherDeckId, 0, switchFadeSec).then(function () {
+          AudioEngine.fadeDeck(otherDeckId, 0, TRACK_SWITCH_FADE_SEC).then(function () {
             var p = S().players[otherDeckId];
             if (p && typeof p.pauseVideo === 'function') p.pauseVideo();
           });
@@ -297,22 +361,16 @@
       S().stopAt[otherDeckId] = null;
     }
 
-    // Unlock DSP in the click stack before directory access or source loading awaits.
-    var unlock = S().resolvedMode === 'piped' || item.src === 'local'
-      ? (AudioEngine && typeof AudioEngine.resume === 'function' ? AudioEngine.resume() : Promise.resolve())
-      : Promise.resolve();
+    // Fondu déjà en vol côté mix : la voie sortante n'est pas au repos, on
+    // repart de son niveau au lieu de la faire sauter au début.
     if (handoff && handoff.fading && from && AudioEngine && typeof AudioEngine.rampCrossfade === 'function') {
-      var sourceP = from === 'B' ? 1 : 0;
-      AudioEngine.rampCrossfade(sourceP, 0.12);
-      if (Mixer && typeof Mixer.setCrossfade === 'function') Mixer.setCrossfade(sourceP * 100, { apply: false });
-    } else if (!from && Mixer && typeof Mixer.setCrossfade === 'function') {
-      Mixer.setCrossfade(deck === 'B' ? 100 : 0);
+      var sourcePercent = from === 'B' ? 1 : 0;
+      AudioEngine.rampCrossfade(sourcePercent, 0.12);
+      if (Mixer && typeof Mixer.setCrossfade === 'function') Mixer.setCrossfade(sourcePercent * 100, { apply: false });
     }
 
-    S().stopAt[deck] = null;
-    S().playbackErrors[deck] = null;
     // Chaîne d'enchaînement : à la fin de cette piste, la suivante démarre sur
-    // l'autre voie en fondu (voir chainTrack et app.js stopAtTick).
+    // l'autre voie en fondu (voir `chainTrack` et `stopAtTick` dans app.js).
     if (single && Number(item.trackIndex) >= 0) {
       S().trackChain = {
         position: Number(item.trackPosition),
@@ -323,82 +381,41 @@
     } else {
       S().trackChain = null;
     }
-    // Changement de piste sur la voie qui porte déjà le fichier : la piste en
-    // cours s'efface avant le placement au cue, la nouvelle remonte ensuite.
-    var fadeOut = false;
-    if (single && holding && switchFadeSec > 0 && AudioEngine && typeof AudioEngine.fadeDeck === 'function') {
-      var held = S().players[deck];
-      fadeOut = !!(held && Number(held.getPlayerState()) === STATE.PLAYING);
-    }
-    return Promise.resolve(unlock)
-      .then(function () { return fadeOut ? AudioEngine.fadeDeck(deck, 0, switchFadeSec) : null; })
-      .then(function () { return holding ? true : loadQueueItemOnDeck(deck, item); })
-      .then(function (loaded) {
-        if (!loaded) throw new Error('La piste n’a pas pu être chargée.');
-        var player = S().players[deck];
-        if (!player || typeof player.playVideo !== 'function') throw new Error('Lecteur indisponible.');
-        var cueStart = Number(item.cueAt) || 0;
-        var cueEnd = Number(item.cueEndAt) || 0;
-        // Se placer sur le début de la plage AVANT de lancer la lecture : un
-        // morceau de compilation (ou un cue programmé) commence à cueAt, jamais
-        // à 0. Le lecteur retient la demande si la source n'est pas encore
-        // chargée (wrapper piped : pendingSeek appliqué au canplay).
-        if (cueStart > 0 && typeof player.seekTo === 'function') {
-          try { player.seekTo(cueStart); } catch (err) { /* seek différé par le lecteur */ }
-        }
-        S().stopAt[deck] = cueEnd > cueStart ? cueEnd : null;
-        if (S().stopAt[deck]) deps.startStopAtWatch();
-        // On demande la lecture sans attendre qu'elle démarre : un échec est
-        // signalé par onError (bandeau de la voie), jamais par un blocage.
-        return Promise.resolve(player.playVideo()).catch(function (err) {
-          if (generation === playGeneration) {
-            deps.showDeckError(deck, (err && err.message) || 'La piste ne démarre pas.');
-          }
-          return false;
-        }).then(function (played) {
-          // La nouvelle piste remonte en douceur (même durée que la sortie).
-          if (fadeOut) AudioEngine.fadeDeck(deck, 1, switchFadeSec);
+
+    return play({
+      entry: item,
+      deck: deck,
+      from: from,
+      seconds: single ? TRACK_SWITCH_FADE_SEC : fadeSec,
+      owner: single ? 'chain' : 'manual',
+      reuse: single,
+    }).then(function (played) {
+      if (played === false || !from) return played;
+      // Le mix n'a jamais été arrêté : la tête de liste suit le morceau demandé
+      // et l'enchaînement reprend au suivant.
+      var playlistMix = window.PlaylistMix;
+      if (handoff && handoff.keepMix && playlistMix && typeof playlistMix.adopt === 'function'
+        && playlistMix.adopt(item, deck)) return played;
+      if (playlistMix && typeof playlistMix.resumeFrom === 'function') {
+        return Promise.resolve(playlistMix.resumeFrom(item, deck)).then(function (status) {
+          if (!status) throw new Error('Le mix automatique n’a pas pu reprendre après cette piste.');
           return played;
         });
-      })
-      .then(function () {
-        if (generation !== playGeneration) return false;
-        if (!from) return true;
-        return fadeCrossfaderToDeck(deck, fadeSec, generation).then(function (faded) {
-          if (faded && generation === playGeneration) {
-            var outgoing = S().players[from];
-            if (outgoing && typeof outgoing.pauseVideo === 'function') outgoing.pauseVideo();
-            var playlistMix = window.PlaylistMix;
-            if (handoff && handoff.keepMix && playlistMix && typeof playlistMix.adopt === 'function') {
-              // Le mix n'a jamais été arrêté : la tête de liste suit le morceau
-              // demandé et l'enchaînement reprend au suivant.
-              if (playlistMix.adopt(item, deck)) return true;
-            }
-            if (playlistMix && typeof playlistMix.resumeFrom === 'function') {
-              return Promise.resolve(playlistMix.resumeFrom(item, deck)).then(function (status) {
-                if (!status) throw new Error('Le mix automatique n’a pas pu reprendre après cette piste.');
-                return true;
-              });
-            }
-          }
-          return faded;
-        });
-      })
-      .catch(function (err) {
-        // Le chargement manuel a échoué : le mix reprend son cours au lieu de
-        // rester figé sur une prise de main qui n'aboutira jamais.
-        var mixModule = window.PlaylistMix;
-        if (mixModule && typeof mixModule.release === 'function') mixModule.release();
-        if (generation === playGeneration) {
-          deps.showDeckError(deck, (err && err.message) || 'Impossible de lire cette piste de la playlist.');
-          var FL = window.FolderLibrary;
-          if (item.src === 'local' && !(FL && typeof FL.hasFolder === 'function' && FL.hasFolder())
-            && window.QueuePanel && typeof window.QueuePanel.showFolderAssociation === 'function') {
-            window.QueuePanel.showFolderAssociation();
-          }
-        }
-        throw err;
-      });
+      }
+      return played;
+    }).catch(function (err) {
+      // Le chargement manuel a échoué : le mix reprend son cours au lieu de
+      // rester figé sur une prise de main qui n'aboutira jamais.
+      var mixModule = window.PlaylistMix;
+      if (mixModule && typeof mixModule.release === 'function') mixModule.release();
+      deps.showDeckError(deck, (err && err.message) || 'Impossible de lire cette piste de la playlist.');
+      var FL = window.FolderLibrary;
+      if (item.src === 'local' && !(FL && typeof FL.hasFolder === 'function' && FL.hasFolder())
+        && window.QueuePanel && typeof window.QueuePanel.showFolderAssociation === 'function') {
+        window.QueuePanel.showFolderAssociation();
+      }
+      throw err;
+    });
   }
 
   async function loadLocalFileOnDeck(deck, file, fileHandle) {
@@ -486,6 +503,7 @@
 
   window.DeckPlayback = {
     init: init,
+    play: play,
     playQueueItem: playQueueItem,
     chainTrack: chainTrack,
     trackFadeSec: function () { return TRACK_SWITCH_FADE_SEC; },

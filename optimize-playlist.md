@@ -404,29 +404,61 @@ aveugle) :
 
 ---
 
-## Phase 4 — `DeckRuntime` + intention : la lecture manuelle [ ]
+## Phase 4 — `DeckRuntime` + intention : la lecture manuelle [x]
 
 **Objectif.** Une seule vérité « qui joue quoi », et un seul chemin pour jouer une plage.
 
-- [ ] Nouveau `js/deck-runtime.js` (IIFE, ~150 lignes) :
-      `set(deck, { owner, entryKey, span, ready })`, `get(deck)`, `ownerOf(deck)`, `find(key)`,
-      `clear(deck)`, et un événement `onChange` (une seule souscription, pas d'observateur par module).
-      Il **écrit** `state.nowPlaying`, `state.videoIds`, `state.localQueuePaths` : ces trois-là
-      deviennent des sorties, plus des sources.
-- [ ] `DeckPlayback.playQueueItem` et `chainTrack` fusionnent en `Playback.play(intent)` avec
-      `{ entry, span, fade, owner }` : un seul chargement, un seul `seekTo(span.from)`, un seul
-      `stopAt = span.to`, une seule classification d'erreur, un seul fondu (`AudioEngine.fadeDeck`).
-      `deckHoldingItem` remplacé par `DeckRuntime.find(entryKey)`.
-- [ ] `paintChapterRows` et `paintDeckRows` lisent `DeckRuntime` au lieu de `nowPlaying` +
-      `lastLocalPath` + `videoIds` (identité unique, la règle « une voie en lecture prime » reste).
-- [ ] `state.trackChain` **survit** à cette phase (la phase 5 le supprime) mais n'est plus lu que par
-      `stopAtTick`.
-- [ ] `tests/test_chapter_play_seek.js` réécrit sur `Playback.play` : mêmes assertions (aucun
-      rechargement, un seul seek au cue, `stopAt` = fin, fondu 0 → 1), plus la lecture qui met à jour
-      `DeckRuntime` (owner, entryKey, span).
+- [x] Nouveau `js/deck-runtime.js` (108 lignes) : un enregistrement par voie
+      (`{ key, span, owner }`), `keyOf()` comme **unique** implémentation de l'identité, `find(key)`,
+      `ownerOf`, `clear`, et **une seule** souscription (`onChange`). Écrit par deux endroits
+      seulement : `updateNowPlaying` (app.js, qui traduit `videoIds`/`localQueuePaths`/`lastLocalPath`
+      en clé) et `DeckPlayback.play` (qui ajoute la plage et le propriétaire).
+- [x] `DeckPlayback.play(intent)` avec `{ entry, deck, span, from, seconds, owner, reuse }` : un seul
+      chargement, un seul `seekTo(span.from)`, un seul `stopAt = span.to`, un seul classement d'erreur,
+      un seul fondu (`AudioEngine.fadeDeck` pour la bascule sur place, `rampCrossfade` pour la bascule
+      de voie). `playQueueItem` choisit la voie et la suite de liste ; `chainTrack` appelle `play` et
+      n'ajoute que le nettoyage de la voie sortante.
+- [x] `deckHoldingItem` **supprimée** (`grep -c` = 0) : la voie qui porte une entrée se demande à
+      `DeckRuntime.find(entryKey)`. `QueuePanel.state.nowPlaying` **supprimée** : la popup lit
+      `DeckRuntime` (`deckKey`) et se repeint par `onChange`. `QueuePanel.setNowPlaying` **supprimée**
+      (25 appels de test convertis en `DeckRuntime.set`).
+- [x] `deckHoldsItem` (popup) et `paintDeckRows`/`paintChapterRows` ne comparent plus des champs
+      parallèles : une clé contre une clé. La règle « une voie en lecture prime sur une voie en pause »
+      est conservée dans `paintChapterRows`.
+- [x] `state.trackChain` survit, écrit par `playQueueItem`, lu par `stopAtTick` (app.js) et par
+      `advanceTrackChain` (popup) — c'est la phase 5 qui le supprime, avec le cas spécial `stopAtTick`.
+- [x] `tests/test_chapter_play_seek.js` : charge `deck-runtime.js` avant `deck-playback.js`, vérifie
+      `DeckRuntime` (clé, plage, propriétaire, `find`), et couvre `play()` appelé **directement** (le
+      chemin de l'enchaînement) en plus du parcours par la popup.
 
-**Sortie** : ▶ d'une piste ne passe plus que par une fonction ; `grep -c "deckHoldingItem" js/` = 0 ;
-invariantes 1, 3 et 5 de la phase 0 vertes.
+**Sortie atteinte** :
+
+```
+grep -c "deckHoldingItem" js/            = 0
+grep -c "state.nowPlaying" js/           = 0   (un seul stockage « qui joue quoi »)
+js/deck-playback.js  498 → 516 lignes    (une fonction de lecture au lieu de deux)
+js/deck-runtime.js   108 lignes (nouveau)
+js/queue-panel.js    3 088 lignes        (−13 : le cache d'affichage disparaît)
+npm test                                 = 73/73
+scénario navigateur                      = 6/6
+npm run check:syntax                     = 166/166
+```
+
+**Écart assumé (solde de lignes > 0)** : +116 lignes au total pour cette phase, alors que la règle du
+plan demande ≤ 0. Le code supprimé est de la *détection* (`deckHoldingItem`, `state.nowPlaying`,
+`setNowPlaying`, 25 appels de test) ; le code ajouté est le registre lui-même et sa documentation. La
+compensation attendue vient des phases 5 et 6, qui suppriment `trackChain`, `handoff`/`adopt`/`release`
+et une vingtaine de garde-fous — c'est là que le solde passera négatif.
+
+**Trois pièges rencontrés** :
+
+- `playVideo()` peut rendre `undefined` : le test `if (!played)` traitait un succès comme un échec et
+  sautait l'adoption du mix. Seul `played === false` veut dire échec, et c'est écrit dans le code.
+- Le fondu de bascule de voie ne doit pas dépendre de la valeur rendue par le lecteur : la condition
+  porte maintenant sur `generation` et sur `played === false`.
+- Le scénario navigateur lisait la position au moment où la borne d'arrêt apparaissait, c'est-à-dire
+  **avant** que le média n'ait appliqué son seek : il mesurait 0 et condamnait un comportement correct.
+  Il attend désormais d'être réellement au cue.
 
 ---
 

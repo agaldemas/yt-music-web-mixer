@@ -48,7 +48,7 @@
     keys: [],
     totalsBase: '',
     // Clé de l'entrée chargée sur chaque voie : sert à surligner sa ligne.
-    nowPlaying: { A: null, B: null },
+    // Plus de `nowPlaying` ici : la clé de chaque voie vit dans `DeckRuntime`.
     // Ligne déjà amenée à l'écran : « position:alignement ». Évite de replacer
     // la liste à chaque tick du mix ; la clé garde l'alignement pour qu'une
     // ouverture puisse rejouer la même ligne en tête de liste.
@@ -684,28 +684,19 @@
 
   // ===== Morceau chargé sur une voie (surlignage de sa ligne) =====
 
-  // Identité stable d'une entrée : le chemin relatif pour un MP3 local, l'id
-  // pour une référence distante. C'est la même clé pour la playlist, pour le
-  // mix et pour ce que les decks chargent — donc aucun rapprochement par titre,
-  // et une seule fonction d'identité dans tout le programme.
-  // Deux entrées de même titre et de même id mais de chemins différents sont
-  // deux entrées distinctes : la clé suit le support, pas le texte affiché.
+  // Identité d'une entrée : l'implémentation vit dans `DeckRuntime.keyOf`, qui
+  // l'enregistre pour chaque voie. Ici, un simple relais — deux copies de cette
+  // règle finissaient par ne plus désigner la même entrée.
   function entryKey(item) {
-    if (!item) return '';
-    if (item.src === 'local') return item.path ? 'local:' + item.path : '';
-    if (!item.id) return '';
-    return (item.src === 'sc' ? 'sc:' : 'yt:') + item.id;
+    var runtime = window.DeckRuntime;
+    return runtime && typeof runtime.keyOf === 'function' ? runtime.keyOf(item) : '';
   }
 
-  // Appelée par app.js à chaque changement de morceau d'une voie.
-  function setNowPlaying(deck, track) {
-    if (deck !== 'A' && deck !== 'B') return;
-    var key = track ? entryKey(track) : '';
-    state.nowPlaying[deck] = key ? { key: key } : null;
-    applyNowPlaying();
-    // La piste en cours change l'entrée « à venir » : le bandeau Playlist des
-    // decks se rafraîchit par le même canal que le compteur.
-    notify();
+  // Clé de l'entrée que porte une voie, lue depuis l'unique enregistrement.
+  function deckKey(deck) {
+    var runtime = window.DeckRuntime;
+    if (!runtime || typeof runtime.get !== 'function') return '';
+    return runtime.get(deck).key || '';
   }
 
   // Suit le morceau en cours : la ligne mise en avant est amenée dans la zone
@@ -756,8 +747,7 @@
       var item = state.items[Number(row.dataset.position)];
       if (!item) continue;
       var key = entryKey(item);
-      var onDeck = !!(key && ((state.nowPlaying.A && state.nowPlaying.A.key === key)
-        || (state.nowPlaying.B && state.nowPlaying.B.key === key)));
+      var onDeck = !!(key && (deckKey('A') === key || deckKey('B') === key));
       row.classList.toggle('is-mixing', onDeck);
       if (onDeck && shown < 0) shown = Number(row.dataset.position);
     }
@@ -785,19 +775,13 @@
     return -1;
   }
 
-  // Cette voie joue-t-elle bien CE fichier ? L'enchaînement automatique change
-  // de voie sans passer par `setNowPlaying` : la source chargée fait foi.
+  // Cette voie porte-t-elle bien CE fichier ? La réponse vient de l'unique
+  // enregistrement des voies (`DeckRuntime`), alimenté par `updateNowPlaying` à
+  // chaque chargement — y compris ceux de l'enchaînement automatique et des
+  // messages DJ, qui ne passent pas par la popup.
   function deckHoldsItem(deckId, item) {
     var key = entryKey(item);
-    var playing = state.nowPlaying[deckId];
-    if (playing && playing.key === key) return true;
-    var live = window.state && window.state.players ? window.state.players[deckId] : null;
-    if (!live) return false;
-    if (item.src === 'local') {
-      var path = live.lastLocalPath || '';
-      return !!(path && item.path && path === item.path);
-    }
-    return !!(item.id && window.state.videoIds && window.state.videoIds[deckId] === item.id);
+    return !!key && deckKey(deckId) === key;
   }
 
   // Met en avant la ligne de piste réellement en cours dans les compilations
@@ -850,7 +834,7 @@
     if (shown < 0) {
       // La piste en cours peut tomber hors des lignes déjà construites (rendu
       // par tranches) : sa position se déduit de la liste, jamais du DOM.
-      var keys = [state.nowPlaying.A && state.nowPlaying.A.key, state.nowPlaying.B && state.nowPlaying.B.key];
+      var keys = [deckKey('A'), deckKey('B')];
       for (var k = 0; k < keys.length && shown < 0; k += 1) {
         if (!keys[k]) continue;
         for (var j = 0; j < state.items.length; j += 1) {
@@ -1661,11 +1645,11 @@
     var decks = ['A', 'B'];
     var paused = -1;
     for (var d = 0; d < decks.length; d += 1) {
-      var info = state.nowPlaying[decks[d]];
-      if (!info || !info.key) continue;
+      var key = deckKey(decks[d]);
+      if (!key) continue;
       var position = -1;
       for (var i = 0; i < state.items.length; i += 1) {
-        if (entryKey(state.items[i]) === info.key) { position = i; break; }
+        if (entryKey(state.items[i]) === key) { position = i; break; }
       }
       if (position < 0) continue;
       if (isPlaying(decks[d])) return position;
@@ -2880,6 +2864,11 @@
   function isOpen() { return state.open; }
 
   function init(options) {
+    // La popup ne détient plus l'état des voies : elle repeint quand
+    // `DeckRuntime` change, à un seul endroit et une seule fois.
+    if (window.DeckRuntime && typeof window.DeckRuntime.onChange === 'function') {
+      window.DeckRuntime.onChange(function () { applyNowPlaying(); notify(); });
+    }
     // The Android shell intentionally has no persistent /api/queue backend;
     // keep its playlist in this WebView so deck adds and folder mixes work.
     if (window.ReactNativeWebView) state.ephemeral = true;
@@ -3080,7 +3069,6 @@
     isOpen: isOpen,
     openTrackInfo: openTrackInfo,
     showFolderAssociation: showFolderAssociation,
-    setNowPlaying: setNowPlaying,
     advanceTrackChain: advanceTrackChain,
     upcoming: upcoming,
     setCues: setCues,

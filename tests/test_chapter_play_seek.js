@@ -5,7 +5,8 @@
 //
 // Deux chemins couverts :
 //   1. `DeckPlayback.playQueueItem` : item de playlist portant cueAt/cueEndAt
-//      (ce que pose `playChapter` du panneau) → seekTo(242) puis playVideo();
+//      (ce que pose `playChapter` du panneau) → seekTo(242) puis playVideo() ;
+//      la voie enregistre sa clé, sa plage et son propriétaire dans `DeckRuntime` ;
 //   2. le wrapper audio piped : un `seekTo` demandé avant que la source soit
 //      chargée n'est pas perdu, il est retenu (`pendingSeek`) et appliqué au
 //      `canplay` avant la lecture.
@@ -54,6 +55,9 @@ const doc = {
 };
 const sandbox = { window: win, document: doc, console, Promise, Date, Math, Number, String, Array, Object, setTimeout, clearTimeout };
 vm.createContext(sandbox);
+// « Qui joue quoi » : la lecture enregistre, la popup relit. Chargé avant, comme
+// dans la page.
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', 'deck-runtime.js'), 'utf8'), sandbox);
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', 'deck-playback.js'), 'utf8'), sandbox);
 // app.js crée `window.state` et expose les transports utilisés par deck-playback.
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8'), sandbox);
@@ -115,6 +119,11 @@ const track = {
   calls.stops = []; calls.adopts = 0; calls.handoffs = 0; calls.paused = [];
   state.players.A.status = 1;   // STATE.PLAYING
   state.players.B.status = 2;
+  // Le mix occupe A avec une AUTRE entrée : la piste de compilation n'a donc
+  // aucune raison de prendre cette voie.
+  win.DeckRuntime.clear('A');
+  win.DeckRuntime.clear('B');
+  win.DeckRuntime.set('A', { key: 'yt:autreMix0001' });
   state.stopAt.A = null; state.stopAt.B = null;
   win.PlaylistMix = {
     status() { return { running: true, deck: 'A' }; },
@@ -152,8 +161,9 @@ const track = {
   calls.decks.length = 0; calls.seeks.length = 0; calls.plays.length = 0; calls.order.length = 0;
   state.players.A.status = 1;
   state.players.B.status = 2;
-  state.videoIds = { A: 'V2MMb6KCHCk', B: '' };
-  state.sourceKind = { A: 'youtube', B: 'youtube' };
+  // En vrai, c'est `updateNowPlaying` qui enregistre la clé au chargement ;
+  // ici le chargement est simulé, donc on pose ce qu'il aurait posé.
+  win.DeckRuntime.set('A', { key: win.DeckRuntime.keyOf({ src: 'yt', id: 'V2MMb6KCHCk' }) });
   state.stopAt.A = null; state.stopAt.B = null;
   win.PlaylistMix = { status() { return { running: false }; }, getFadeSec() { return 0; } };
   calls.fades.length = 0;
@@ -165,6 +175,29 @@ const track = {
   assert.deepStrictEqual(calls.plays, ['A'], 'la lecture se fait sur la voie qui porte la compilation');
   assert.deepStrictEqual(calls.seeks, [{ deck: 'A', sec: 242 }], 'un seul seek : sur le cue de la piste');
   assert.strictEqual(state.stopAt.A, 548, 'borne de fin posée sur la même voie');
+  // Comparaison champ à champ : l'objet vient de l'autre royaume (sandbox).
+  var spanA = win.DeckRuntime.get('A').span || {};
+  assert.strictEqual(spanA.from === 242 && spanA.to === 548, true,
+    'la plage jouée est enregistrée avec la voie (la popup n’a rien à deviner)');
+  assert.strictEqual(win.DeckRuntime.ownerOf('A'), 'chain', 'une piste de compilation appartient à l’enchaînement');
+
+  // --- 4 bis. `play()` directement : le chemin unique ---------------------
+  // (Une piste de compilation déjà chargée sur A y reste : la voie se replace
+  // au cue au lieu de recharger.)
+  // La même mécanique, appelée sans passer par la popup : c'est ce qu'utilise
+  // l'enchaînement automatique.
+  calls.decks.length = 0; calls.seeks.length = 0; calls.plays.length = 0; calls.order.length = 0;
+  state.players.B.status = 2;
+  state.stopAt.B = null;
+  await win.DeckPlayback.play({
+    entry: { id: 'direct00001', src: 'yt', cueAt: 12, cueEndAt: 90 },
+    deck: 'B', from: null, seconds: 0, owner: 'manual',
+  });
+  assert.deepStrictEqual(calls.seeks.map((e) => e.sec), [12], 'play() se place au début de la plage');
+  assert.strictEqual(state.stopAt.B, 90, 'play() pose la fin de la plage');
+  assert.strictEqual(win.DeckRuntime.get('B').key, 'yt:direct00001', 'play() enregistre la clé de la voie');
+  assert.strictEqual(win.DeckRuntime.ownerOf('B'), 'manual', 'play() enregistre le propriétaire');
+  assert.strictEqual(win.DeckRuntime.find('yt:direct00001'), 'B', 'et la voie se retrouve par sa clé');
 
   // --- 5. Wrapper piped : seekTo retenu avant chargement ----------------
   const src = fs.readFileSync(path.join(ROOT, 'js', 'audio-player.js'), 'utf8');

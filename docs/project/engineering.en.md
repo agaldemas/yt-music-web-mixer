@@ -28,7 +28,7 @@ server/            server.js (createApp + startServer) · config.js · middlewar
 js/                app.js (bootstrap, global state) · config.js · i18n.js · mixer.js · settings-modal.js
   players/audio    youtube · soundcloud · audio-player · audio-engine · piped-streams · deck-mode
                    track-silence · track-waveform · visualizer · bpm-detector · scratch · media-buttons
-  decks            deck-controls · deck-dj-controls · deck-playback · deck-messages · message-send · search
+  decks            deck-controls · deck-dj-controls · deck-playback · deck-runtime · deck-messages · message-send · search
   playlist         queue-panel · playlist-mix · playlist-covers
   library/ID3      local-api · local-load · local-save · music-library · folder-library · id3 · id3-write
                    audio-info · identify-song · shazam-local · mobile-save · mp3-filename · mp3-slice
@@ -40,7 +40,8 @@ js/                app.js (bootstrap, global state) · config.js · i18n.js · m
 
 - **`server/server.js`**: port 5400 (`process.env.PORT`), `HOST` 0.0.0.0. `createApp()` stays importable without starting the server; `startServer()` starts it. Endpoints: `GET /api/session` (token), `/api/health`, `/api/ready` (yt-dlp), `/api/streams/:id` (`yt-dlp -f ba -J`, Piped-compatible JSON pointing at `/api/audio/:id`), `/api/audio/:id` (same-origin relay with Range), `/api/meta/:id`, `/api/download/:id` (bounded cache).
 - **`js/audio-engine.js`**: single shared `AudioContext`; deck graph `MediaElementAudioSourceNode → lowshelf 200 Hz → peaking 1 kHz → highshelf 4 kHz → DJ LP/HP filter → deckGain → AnalyserNode(2048) → masterGain → destination`. `applyCrossfade(p)`, `rampCrossfade(to, sec)`, `setEQ`, `setDjFilter`, `setMasterVolume`, `getAnalyser`, `clearDeckBuffer`.
-- **`js/queue-panel.js`**: `entryKey(item)` is the ONLY identity of an entry (`window.QueuePanel.entryKey`, consumed by the mix). Three named index spaces, never confused: `entryIndex` (server rank, the only one a `PATCH`/`DELETE` accepts), `orderIndex` (mix scope) and the displayed rank (derived from `state.visiblePositions`). A compilation's expanded state follows the entry, not the rank.
+- **`js/deck-runtime.js`**: "who plays what", in one place — one record per deck (`key` = `yt:<id>` / `sc:<id>` / `local:<path>`, `span` = requested range, `owner` = `manual`/`chain`), `keyOf()` as the **only** identity implementation, `find(key)`, a single subscription (`onChange`, used by the popup). Written **only** by `updateNowPlaying` (app.js) and by playback (`DeckPlayback.play`); no module guesses it.
+- **`js/queue-panel.js`**: `entryKey(item)` relays to `DeckRuntime.keyOf`, the only identity of an entry (`window.QueuePanel.entryKey`, consumed by the mix). Three named index spaces, never confused: `entryIndex` (server rank, the only one a `PATCH`/`DELETE` accepts), `orderIndex` (mix scope) and the displayed rank (derived from `state.visiblePositions`). A compilation's expanded state follows the entry, not the rank.
 - **`js/local-api.js`**: local session (`/api/session`, `X-Local-Token`) and a **single call envelope** `request(url, { method, body, timeoutMs, retries })` — 8 s timeout through `AbortController`, one retry on a replayable failure (network, timeout, 5xx, 429), typed result `{ ok, status, data, code, retryable }`, never throws. `authorizedFetch` stays exported for callers that do not need that policy.
 - **`js/piped-streams.js`**: local `/api/streams/:id` first when served over HTTP(S), then the `PIPED_INSTANCES` cascade; best audio OPUS > M4A > WEBMA; in-memory cache with expiration.
 - **`js/mixer.js`**: crossfader plus sync — instant sync seeks the lagging deck to the leader; continuous sync (opt-in) re-seeks above 0.5 s (IFrame) / 0.2 s (DSP) drift.

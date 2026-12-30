@@ -306,17 +306,18 @@
 
     DeckTransport.setNowPlaying(deck, info.id && !info.title
       ? Object.assign({}, info, { title: 'Titre indisponible' }) : info);
-    // Surligne dans la playlist la ligne qui est chargée sur cette voie.
-    if (window.QueuePanel && typeof window.QueuePanel.setNowPlaying === 'function') {
+    // Surligne dans la playlist la ligne chargée sur cette voie. Seul écrivain
+    // de `DeckRuntime` : les autres modules le lisent, aucun ne le devine.
+    if (window.DeckRuntime) {
       var kind = state.sourceKind[deck];
-      var track = null;
+      var held = null;
       if (kind === 'local') {
         var localPath = (player && player.lastLocalPath) || state.localQueuePaths[deck] || '';
-        if (localPath) track = { src: 'local', path: localPath };
+        if (localPath) held = { src: 'local', path: localPath };
       } else if (videoId) {
-        track = { src: kind === 'soundcloud' ? 'sc' : 'yt', id: videoId };
+        held = { src: kind === 'soundcloud' ? 'sc' : 'yt', id: videoId };
       }
-      window.QueuePanel.setNowPlaying(deck, track);
+      window.DeckRuntime.set(deck, { key: window.DeckRuntime.keyOf(held) });
     }
     // Synchronise le bouton "Save local" (local-save.js) avec l'état du deck
     if (window.LocalSave && typeof window.LocalSave.updateSaveButtonState === 'function') {
