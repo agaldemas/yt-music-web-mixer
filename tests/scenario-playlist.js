@@ -339,6 +339,10 @@ async function invariantChain() {
       return at[to] != null;
     }, 12000);
     if (!chained) return { ok: false, detail: { reason: 'aucune bascule de voie', stopAt: s.stopAt() } };
+    // La borne d'arrêt est posée avant que le média n'ait appliqué son seek :
+    // on attend d'être réellement au cue de la piste enchaînée avant de mesurer
+    // (même précaution que l'invariant 1, qui avait le même défaut).
+    await s.until(function () { return s.cur(to) >= 119; }, 5000);
     var startTo = s.cur(to);
     await s.sleep(900);
     var afterTo = s.cur(to);

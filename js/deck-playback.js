@@ -7,7 +7,7 @@
  *     un seul fondu.
  *   - `playQueueItem` : ▶ d'une ligne de playlist. Choisit la voie, décide de la
  *     bascule, puis passe par `play`. Le mix automatique n'est jamais désarmé :
- *     `adopt()` fait suivre la tête de liste (`keepMix`).
+ *     `PlaylistMix.follow()` déclare la tête de liste.
  *   - `next(deck)` : enchaînement d'une piste de compilation. La voie porte sa
  *     suite (`DeckRuntime.next`) ; ici on la consomme et on repasse par `play`.
  *   - `loadQueueItemOnDeck` : résolution d'une entrée `local` (dossier navigateur
@@ -139,14 +139,22 @@
     return 'A';
   }
 
-  function chooseQueuePlayHandoff() {
+  // Voie sortante / voie cible d'une bascule manuelle. Mix en cours : il occupe
+  // une voie, on prend l'autre — pendant un fondu, la voie entrante est déjà
+  // audible, c'est donc elle qui sort. Aucun gel du mix n'est demandé ici : le
+  // morceau joué sur l'autre voie dira de lui-même qu'il est une prise de main
+  // (`owner: 'manual'`), et le mix le reprendra par `follow`.
+  function choosePlaybackSwitch() {
     var M = window.PlaylistMix;
     var status = M && typeof M.status === 'function' ? M.status() : null;
-    // Mix en cours : on ne le désarme pas (§28.14). La voie libre est prêtée
-    // pour le morceau demandé, puis `adopt()` fait suivre la tête de liste.
-    if (status && status.running && M && typeof M.handoff === 'function') {
-      var handoff = M.handoff();
-      if (handoff) return handoff;
+    if (status && status.running) {
+      var mixDeck = status.deck === 'B' ? 'B' : 'A';
+      var outOfMix = status.fading ? otherDeck(mixDeck) : mixDeck;
+      return {
+        from: outOfMix,
+        to: otherDeck(outOfMix),
+        fadeSec: M && typeof M.getFadeSec === 'function' ? M.getFadeSec() : 4,
+      };
     }
     var playing = ['A', 'B'].filter(function (deck) {
       var player = S().players[deck];
@@ -164,7 +172,6 @@
       from: from,
       to: from ? otherDeck(from) : 'A',
       fadeSec: M && typeof M.getFadeSec === 'function' ? M.getFadeSec() : 4,
-      fading: false,
     };
   }
 
@@ -346,17 +353,18 @@
   function playQueueItem(item) {
     if (!item) return Promise.resolve(false);
     // Une piste de compilation (`track`) se joue SEULE : ni fondu annoncé par le
-    // mix, ni reprise de liste. Sans ça, `adopt()` reprenait la tête de liste,
+    // mix, ni reprise de liste. Sans ça, le mix reprenait la tête de liste,
     // effaçait la borne d'arrêt et le morceau demandé n'était plus celui qu'on
     // entendait.
     var single = item.track === true;
-    var handoff = single ? null : chooseQueuePlayHandoff();
-    var from = handoff ? handoff.from : null;
+    var mix = window.PlaylistMix;
+    var bascule = single ? null : choosePlaybackSwitch();
+    var from = bascule ? bascule.from : null;
     var key = entryKey(item);
     // Piste de compilation : la voie qui porte déjà le fichier se replace au
     // cue ; sinon la voie libre.
-    var deck = single ? (deckHolding(key) || freeDeck()) : handoff.to;
-    var fadeSec = Math.max(0, Number(handoff ? handoff.fadeSec : 0) || 4);
+    var deck = single ? (deckHolding(key) || freeDeck()) : bascule.to;
+    var fadeSec = Math.max(0, Number(bascule ? bascule.fadeSec : 0) || 4);
     if (from) S().stopAt[from] = null;
 
     if (single) {
@@ -379,14 +387,6 @@
       S().stopAt[otherDeckId] = null;
     }
 
-    // Fondu déjà en vol côté mix : la voie sortante n'est pas au repos, on
-    // repart de son niveau au lieu de la faire sauter au début.
-    if (handoff && handoff.fading && from && AudioEngine && typeof AudioEngine.rampCrossfade === 'function') {
-      var sourcePercent = from === 'B' ? 1 : 0;
-      AudioEngine.rampCrossfade(sourcePercent, 0.12);
-      if (Mixer && typeof Mixer.setCrossfade === 'function') Mixer.setCrossfade(sourcePercent * 100, { apply: false });
-    }
-
     // L'enchaînement n'est plus un état à part : `play` enregistre la suite sur
     // la voie (`DeckRuntime.next`), et `stopAtTick` n'a qu'à lire le
     // propriétaire de la voie pour savoir qu'il y a quelque chose à enchaîner.
@@ -398,24 +398,16 @@
       owner: single ? 'chain' : 'manual',
       reuse: single,
     }).then(function (played) {
-      if (played === false || !from) return played;
-      // Le mix n'a jamais été arrêté : la tête de liste suit le morceau demandé
-      // et l'enchaînement reprend au suivant.
-      var playlistMix = window.PlaylistMix;
-      if (handoff && handoff.keepMix && playlistMix && typeof playlistMix.adopt === 'function'
-        && playlistMix.adopt(item, deck)) return played;
-      if (playlistMix && typeof playlistMix.resumeFrom === 'function') {
-        return Promise.resolve(playlistMix.resumeFrom(item, deck)).then(function (status) {
-          if (!status) throw new Error('Le mix automatique n’a pas pu reprendre après cette piste.');
-          return played;
-        });
-      }
+      if (played === false) return played;
+      // Le mix tourne encore : il reprend à partir du morceau demandé et
+      // l'enchaînement continue au suivant. `follow` est la seule façon de le
+      // dire — le tick n'a jamais été gelé, donc un échec ne laisse rien à
+      // rattraper. La question est posée MAINTENANT : une piste de compilation
+      // vient d'arrêter le mix, il n'y a plus rien à suivre.
+      if (mix && typeof mix.isRunning === 'function' && mix.isRunning()
+        && typeof mix.follow === 'function') mix.follow(item, deck);
       return played;
     }).catch(function (err) {
-      // Le chargement manuel a échoué : le mix reprend son cours au lieu de
-      // rester figé sur une prise de main qui n'aboutira jamais.
-      var mixModule = window.PlaylistMix;
-      if (mixModule && typeof mixModule.release === 'function') mixModule.release();
       deps.showDeckError(deck, (err && err.message) || 'Impossible de lire cette piste de la playlist.');
       var FL = window.FolderLibrary;
       if (item.src === 'local' && !(FL && typeof FL.hasFolder === 'function' && FL.hasFolder())

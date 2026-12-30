@@ -68,6 +68,13 @@ function setup(order) {
     stopAt: { A: null, B: null },
   };
 
+  // L'application enregistre la clé de la voie à chaque chargement
+  // (`updateNowPlaying` → `DeckRuntime`). Les faux chargeurs ci-dessous font de
+  // même : le mix ne tient plus sa propre détection.
+  function markDeck(deck, key) {
+    if (win.DeckRuntime && typeof win.DeckRuntime.set === 'function') win.DeckRuntime.set(deck, { key: key });
+  }
+
   win.QueuePanel = {
     // Contrat d'identité de la popup : le mix n'en entretient plus de copie,
     // ce faux hôte doit donc le fournir, comme la vraie page.
@@ -108,6 +115,7 @@ function setup(order) {
       win.state.sourceKind[deck] = 'youtube';
       win.state.videoIds[deck] = track.id;
       win.state.localFiles[deck] = null;
+      markDeck(deck, (track.provider === 'soundcloud' ? 'sc:' : 'yt:') + track.id);
       const p = players[deck];
       p.status = 2;
       p.cur = Number(cueAt) || 0;
@@ -119,6 +127,7 @@ function setup(order) {
       win.state.sourceKind[deck] = 'local';
       win.state.videoIds[deck] = '';
       win.state.localFiles[deck] = file;
+      markDeck(deck, 'local:' + String((file && file.name) || ''));
       const p = players[deck];
       p.status = 1;
       p.cur = 0;
@@ -130,6 +139,13 @@ function setup(order) {
       win.state.sourceKind[deck] = 'local';
       win.state.videoIds[deck] = '';
       win.state.localFiles[deck] = { name };
+      // Piste servie par URL : le chemin relatif est dans l'URL (`?path=`).
+      var decoded = '';
+      try {
+        var m = /[?&]path=([^&]+)/.exec(String(url));
+        decoded = m ? decodeURIComponent(m[1]) : '';
+      } catch (_) { decoded = ''; }
+      markDeck(deck, 'local:' + (decoded || String(name || '')));
       const p = players[deck];
       p.status = 1;
       p.cur = 0;
@@ -166,6 +182,7 @@ function setup(order) {
     String: String, Array: Array, Date: Date, Math: Math, JSON: JSON, isNaN: isNaN,
   };
   vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/deck-runtime.js'), 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/playlist-mix.js'), 'utf8'), sandbox);
 
   return {
@@ -174,6 +191,8 @@ function setup(order) {
     calls,
     durations,
     Mix: win.PlaylistMix,
+    // Une piste déjà en lecture : l'app l'a enregistrée sur la voie.
+    mark(deck, key) { markDeck(deck, key); },
     pause(decks) { (decks || []).forEach((d) => players[d].pauseVideo()); },
   };
 }
@@ -329,18 +348,17 @@ function ytEntry(id, extra) {
     t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
     t.Mix.setFadeSec(2);
     await t.Mix.start();
-    const handoff = t.Mix.handoff();
-    ok(handoff && handoff.from === 'A' && handoff.to === 'B' && handoff.fadeSec === 2,
-      'handoff prête l’autre deck et conserve la durée de fondu');
-    ok(handoff.keepMix === true && t.Mix.isRunning() && t.players.A.status === 1,
+    ok(t.Mix.isRunning() && t.players.A.status === 1,
       'la prise de main ne désarme pas le mix et ne coupe pas la voie active');
 
-    // Le morceau demandé est chargé sur la voie prêtée, puis adopté.
+    // Le morceau demandé est chargé sur l'autre voie (`owner: 'manual'`), puis le
+    // mix le reprend : `follow` le déclare tête de liste, sans gel ni état
+    // intermédiaire (`handoff`/`adopt` n'existent plus).
     await t.win.YTMixerApp.cueTrack('B', { id: 'NNNNNNNNNNN' }, 0);
     t.players.B.status = 1;
-    const adopted = t.Mix.adopt(Object.assign(ytEntry('NNNNNNNNNNN'), { index: 1 }), 'B');
-    ok(adopted && adopted.running && adopted.orderIndex === 1 && adopted.deck === 'B',
-      'adopt fait du morceau demandé la nouvelle tête de liste, mix toujours armé');
+    const followed = t.Mix.follow(Object.assign(ytEntry('NNNNNNNNNNN'), { index: 1 }), 'B');
+    ok(followed && followed.running && followed.orderIndex === 1 && followed.deck === 'B',
+      'follow fait du morceau demandé la nouvelle tête de liste, mix toujours armé');
     await sleep(30);
     ok(t.calls.cue.some((c) => c.deck === 'A' && c.id === 'OOOOOOOOOOO'),
       'l’entrée suivante est préchargée sur la voie libérée');
@@ -384,6 +402,7 @@ function ytEntry(id, extra) {
     t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
     // L'utilisateur a lancé la 2e ligne de la playlist : elle joue sur A.
     t.win.state.videoIds.A = 'BBBBBBBBBBB';
+    t.mark('A', 'yt:BBBBBBBBBBB');
     t.players.A.status = 1;
     t.players.A.cur = 42;
     t.players.A.dur = 200;
@@ -406,6 +425,7 @@ function ytEntry(id, extra) {
     const t = setup(order);
     t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
     t.win.state.videoIds.B = 'EEEEEEEEEEE';
+    t.mark('B', 'yt:EEEEEEEEEEE');
     t.players.B.status = 1;
     t.players.B.cur = 12;
     const st = await t.Mix.start();
@@ -417,6 +437,7 @@ function ytEntry(id, extra) {
     const t2 = setup([ytEntry('FFFFFFFFFAA'), ytEntry('FFFFFFFFFBB')]);
     t2.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
     t2.win.state.videoIds.A = 'ZZZZZZZZZZZ'; // morceau venu de la recherche
+    t2.mark('A', 'yt:ZZZZZZZZZZZ');
     t2.players.A.status = 1;
     const st2 = await t2.Mix.start();
     ok(st2 && st2.orderIndex === 0 && st2.deck === 'A',
@@ -450,13 +471,17 @@ function ytEntry(id, extra) {
     await t.Mix.start();
     t.players.A.cur = 198;
     t.Mix.tick();
-    const handoff = t.Mix.handoff();
-    ok(handoff && handoff.from === 'B' && handoff.to === 'A',
-      'prise de main pendant un fondu : la voie entrante est déjà audible, c’est elle qui sort');
+    // Pendant un fondu, les deux voies jouent : c'est `status()` qui le dit, et
+    // c'est de là que la lecture manuelle déduit quelle voie sort (voir
+    // `test_queue_row_play`). Aucun état de prise de main à geler ici.
+    const st = t.Mix.status();
+    ok(st.fading === true && st.deck === 'A',
+      'pendant un fondu, le mix annonce sa voie sortante et son fondu en cours');
     ok(t.Mix.isRunning() && t.players.A.status === 1 && t.players.B.status === 1,
       'prise de main pendant un fondu laisse les deux lecteurs et le mix en place');
-    const released = t.Mix.release();
-    ok(released && released.running, 'release rend la main au mix après un chargement raté');
+    const followed = t.Mix.follow(Object.assign(ytEntry('QQQQQQQQQQQ'), { index: 1 }), 'B');
+    ok(followed && followed.fading === false && followed.orderIndex === 1 && followed.deck === 'B',
+      'follow reprend la main sur la voie entendue, sans laisser un fondu armé');
   }
 
   // --- Entrée cassée sautée ---------------------------------------------
@@ -484,6 +509,7 @@ function ytEntry(id, extra) {
     t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
     await t.Mix.start();
     t.win.state.videoIds.A = 'ZZZZZZZZZZZ'; // l'utilisateur charge autre chose
+    t.mark('A', 'yt:ZZZZZZZZZZZ');
     t.Mix.tick();
     ok(t.Mix.isRunning() === false, 'changement de piste sur la voie active arrête le mix');
     ok(t.players.A.status === 2, 'voie active mise en pause');
@@ -593,6 +619,7 @@ function ytEntry(id, extra) {
     t.win.state.videoIds.A = '';
     t.win.state.localFiles.A = '/api/mobile-folder/file?path=Piste-1.mp3';
     t.win.state.localQueuePaths.A = 'Piste-1.mp3';
+    t.mark('A', 'local:Piste-1.mp3');
     t.players.A.lastLocalPath = 'Piste-1.mp3';
     t.players.A.status = 1;
     t.players.A.cur = 30;
@@ -619,11 +646,12 @@ function ytEntry(id, extra) {
     t.win.state.sourceKind.B = 'local';
     t.win.state.localFiles.B = '/api/mobile-folder/file?path=Piste-2.mp3';
     t.win.state.localQueuePaths.B = 'Piste-2.mp3';
+    t.mark('B', 'local:Piste-2.mp3');
     t.players.B.lastLocalPath = 'Piste-2.mp3';
     t.players.B.status = 1;
     t.players.B.cur = 1;
     t.players.B.dur = 120;
-    t.Mix.adopt(order[2], 'B');
+    t.Mix.follow(order[2], 'B');
     t.Mix.tick();
     ok(t.Mix.isRunning() === true && t.Mix.status().orderIndex === 2 && t.Mix.status().deck === 'B',
       'mobile : un autre morceau du dossier chargé à la main devient la tête sans arrêter le mix');

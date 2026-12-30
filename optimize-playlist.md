@@ -513,25 +513,60 @@ coûtent ~48. Reste la phase 6 pour la coordination `handoff`/`adopt`/`release` 
 
 ---
 
-## Phase 6 — Le mix comme propriétaire [ ]
+## Phase 6 — Le mix comme propriétaire [x]
 
 **Objectif.** Le mix cesse de tenir un second modèle de la lecture. C'est la phase qui supprime le
 `handoff`/`adopt`/`release` et la classe de bug « ça revient au début et le son est en pause ».
 
-- [ ] `PlaylistMix` délègue l'attribution des voies à `DeckRuntime` et à `Playback` : `loadEntry`
-      devient « choisir le span de l'entrée » + `Playback.play({ owner: 'mix', … })`.
-- [ ] Supprimer `handoff`, `adopt`, `release`, `resumeFrom`, `takeover` (déjà retiré) et, avec eux,
-      `manual`, `expected`, `ready`, `fading`, `gen` **là où ils ne servent qu'à se protéger l'un
-      l'autre**. `gen` reste pour annuler un chargement en vol. Objectif : ~10 garde-fous au lieu de 29.
-- [ ] Une intention utilisateur pendant le mix (▶ d'une ligne, morceau chargé à la main) se traduit
-      par `DeckRuntime.set(deck, { owner: 'manual' })` puis un retour au mix au morceau suivant :
-      même comportement qu'aujourd'hui (§28.14), exprimé dans un seul modèle.
-- [ ] `tests/test_playlist_mix.js` : les 71 assertions restent la référence. Celles qui testent
-      `handoff`/`adopt`/`release` sont réécrites sur le runtime ; aucune n'est supprimée sans
-      équivalent.
+- [x] `deckHas` (24 lignes de détection parallèle : `videoIds`, `localQueuePaths`, `localFiles`,
+      `lastLocalPath`, comparaison par nom) **supprimée** : une voie porte une entrée si sa clé
+      `DeckRuntime` est celle de l'entrée. Une seule identité, la même que la popup.
+- [x] `handoff`, `adopt`, `release`, `resumeFrom` **supprimés** (`grep -c` = 0 dans les deux fichiers) ;
+      une seule fonction les remplace : `follow(entry, deck)` — « le mix suit ce morceau ». Elle sert
+      au ▶ d'une ligne, au morceau chargé à la main et à « Lancer le mix » sur une entrée qui joue
+      déjà. Le drapeau `state.manual` (gel du tick) disparaît avec eux : le tick lit le **propriétaire**
+      de l'autre voie (`owner: 'manual'` → une prise de main charge, on n'enchaîne pas dessus).
+- [x] `PlaylistMix` surface publique : 21 → **14 exportés**. `deck-playback` choisit seul la voie de
+      bascule (`choosePlaybackSwitch`, l'ancien corps de `handoff`), marque la voie `manual` par
+      `play({ owner: 'manual' })`, puis appelle `follow` si le mix tourne encore — la question est
+      posée après le chargement, plus besoin de `release` sur échec.
+- [x] `loadEntry` (mix) déclare la clé de la voie qu'il vient de charger (`markDeck`) : le chargeur sait
+      ce qu'il a chargé, y compris un MP3 du dossier dont le lecteur ne connaît pas le chemin relatif.
+      C'est ce qui remplace l'ancien repli par nom de fichier, en gardant l'identité par chemin.
+- [x] `tests/test_playlist_mix.js` réécrit sur l'API actuelle (165 assertions vertes) ;
+      `tests/test_queue_row_play.js` et `tests/test_chapter_play_seek.js` vérifient le nouveau contrat
+      (`follow` appelé une fois, jamais sur une piste de compilation, jamais sur un échec).
 
-**Sortie** : `grep -c "handoff\|adopt\|release" js/` = 0 ; invariantes 1, 2 et 6 vertes ; le mix
-enchaîne sans jamais recharger une entrée à `cueAt 0`.
+**Sortie atteinte** :
+
+```
+grep -c "handoff\|adopt\|release" js/playlist-mix.js js/deck-playback.js  = 0 / 0
+js/playlist-mix.js  1213 → 1133 lignes      (−80)
+js/deck-playback.js  524 →  516 lignes      (−8)
+exports PlaylistMix    21 →   14
+npm test                                     = 75/75
+scénario navigateur                           = 6/6
+npm run check:syntax                          = 168/168
+```
+
+**Premier solde négatif du chantier** : −88 lignes sur cette phase (+89/−177). Cumul phases 4+5+6 :
+**+43** dans `js/`, contre +131 avant. La trajectoire est enfin dans le bon sens ; la phase 8 (rendu par view-model)
+est celle qui fera vraiment baisser `queue-panel.js`.
+
+**Piège majeur rencontré** : `deckHas` était la dernière copie d'une règle d'identité, et le mix s'en
+servait pour « reconnaître sa tête ». En la supprimant, un MP3 du dossier chargé sans chemin relatif
+n'était plus reconnu → le mix s'arrêtait au premier tick. D'où `markDeck` : **le chargeur enregistre ce
+qu'il a chargé**, plutôt qu'un lecteur qui devine a posteriori.
+
+**Écart assumé** : la phase demandait aussi que `loadEntry` passe par `Playback.play`. Non fait : le mix
+**précharge** la piste suivante en pause sur l'autre voie, et `Playback.play` charge-puis-joue. Unifier
+les deux chargeurs supprimerait le préchargement (le fondu attendrait une extraction) — c'est une phase
+à part, avec vérification à l'oreille. Le contrat actuel est explicite : le mix charge, `Playback` joue.
+
+**Couverture manquante, dite franchement** : aucune invariante navigateur ne couvre la **prise de main
+pendant le mix** (▶ d'une ligne alors que le mix tourne). Elle est couverte par deux suites jsdom
+(`test_queue_row_play`, `test_playlist_mix`) mais pas par un vrai navigateur : le scénario n'a qu'une
+entrée dans sa playlist de test, donc aucune autre entrée à cliquer. À faire dans une session dédiée.
 
 ---
 
@@ -619,16 +654,24 @@ Et trois contrôles de principe, à écrire dans le compte rendu de la phase :
 
 Mesures à reporter en fin de phase 6, pour vérifier que le chantier simplifie vraiment :
 
-| Mesure | Aujourd'hui | Cible |
-|---|---:|---:|
-| `queue-panel.js` | 3 019 lignes | < 2 400 |
-| Drapeaux d'état `queue-panel` | 34 | < 22 |
-| Garde-fous conditionnels `playlist-mix` | 29 | < 12 |
-| Fonctions d'identité d'une piste | 9 | 1 |
-| Stockages de « qui joue quoi » | 5 | 1 (`DeckRuntime`) |
-| Chemins de lecture | 8 | 3 (`play`, `next`, `stop`) |
-| Appels playlist hors `LocalAPI.request` | 17 | 0 |
-| `catch` qui se taisent | 6 | 0 |
+| Mesure | Départ | Fin phase 6 | Cible |
+|---|---:|---:|---:|
+| `queue-panel.js` | 3 019 | 3 095 | < 2 400 |
+| Drapeaux d'état `queue-panel` | 34 | 27 | < 22 |
+| Garde-fous `playlist-mix` (`if` + sortie immédiate) | 66 | 60 | — (méthode du plan non reproduite : 29 était compté autrement) |
+| Fonctions d'identité d'une piste | 9 | **1** ✓ | 1 |
+| Stockages de « qui joue quoi » | 5 | **1** ✓ (`DeckRuntime`) | 1 |
+| Chemins de lecture (`deck-playback`) | 8 | 6 | 3 (`play`, `next`, `stop`) |
+| Appels playlist hors `LocalAPI.request` | 17 | **0** ✓ | 0 |
+| `catch` qui se taisent (`queue-panel`) | 6 | 4 | 0 |
+
+Ce que les phases 4-6 ont réglé, et ce qui reste :
+
+- identité, stockage des voies, appels typés : **faits** ;
+- volume de `queue-panel.js` et nombre de drapeaux : stagnation (le code a été *déplacé*, pas retiré) —
+  c'est la phase 8 (rendu par view-model) qui les fait baisser, avec ses 17 fonctions de peinture ;
+- chemins de lecture : 6 → il n'y a toujours pas de `Playback.stop` ; les `pauseVideo()` restent
+  dispersés entre le mix, `stopAtTick` et la lecture. À traiter avant d'annoncer « 3 chemins ».
 
 ## Hors périmètre
 

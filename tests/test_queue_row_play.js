@@ -7,7 +7,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..');
-const calls = { loads: [], plays: [], pauses: [], ramps: [], crossfades: [], resumes: [], adopts: [], deckErrors: [], stopAtWatches: 0, releases: 0, takes: 0, folderAssociation: 0, localProbes: 0, serverLoads: 0 };
+const calls = { loads: [], plays: [], pauses: [], ramps: [], crossfades: [], follows: [], deckErrors: [], stopAtWatches: 0, takes: 0, folderAssociation: 0, localProbes: 0, serverLoads: 0 };
 const win = {
   YT_CONFIG: { PLAYER_MODE_DEFAULT: 'piped', STORAGE_KEYS: {} },
   YTWrapper: { STATE: { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 } },
@@ -70,17 +70,13 @@ win.QueuePanel = {
 };
 win.PlaylistMix = {
   status() { return { running: true, deck: 'B', fading: false, fadeSec: 0.01 }; },
-  // §28.14 : la prise de main ne désarme pas le mix (pas de `stop()`), elle
-  // prête la voie libre puis `adopt()` fait suivre la tête de liste.
-  handoff() { calls.takes += 1; return { from: 'B', to: 'A', fading: false, fadeSec: 0.01, keepMix: true }; },
-  adopt(item, deck) {
-    calls.adopts.push({ id: item.id, deck });
+  isRunning() { return this.status().running; },
+  // §28.14 : la prise de main ne désarme pas le mix (pas de `stop()`). Elle se
+  // dit en jouant sur la voie libre (`owner: 'manual'`), puis `follow` déclare
+  // le morceau tête de liste — plus de `handoff`/`adopt`/`release`.
+  follow(item, deck) {
+    calls.follows.push({ id: item.id, deck });
     return { running: true, index: 0, deck };
-  },
-  release() { calls.releases += 1; return { running: true }; },
-  resumeFrom(item, deck) {
-    calls.resumes.push({ id: item.id, deck });
-    return Promise.resolve({ running: true });
   },
   getFadeSec() { return 0.01; },
 };
@@ -97,15 +93,13 @@ win.YTMixerApp.loadQueuedLocalFile = function (deck, file, filePath, cueAt) {
   assert.deepStrictEqual(calls.plays, ['A']);
   assert.deepStrictEqual(calls.ramps[0], { value: 0, seconds: 0.01 });
   assert.strictEqual(calls.pauses.includes('B'), true);
-  assert.deepStrictEqual(calls.adopts, [{ id: row.id, deck: 'A' }],
+  assert.deepStrictEqual(calls.follows, [{ id: row.id, deck: 'A' }],
     'le morceau demandé devient la tête du mix, sans désarmement');
-  assert.deepStrictEqual(calls.resumes, [], 'aucune reprise froide : le mix n’a jamais été arrêté');
-  assert.strictEqual(calls.takes, 1, 'la prise de main ne dépile pas la ligne sélectionnée');
+  assert.strictEqual(calls.takes, 0, 'la prise de main ne dépile pas la ligne sélectionnée');
   assert.strictEqual(win.QueuePanel.count(), 2);
 
   calls.loads.length = 0; calls.plays.length = 0; calls.pauses.length = 0; calls.ramps.length = 0;
   win.PlaylistMix.status = () => ({ running: false });
-  win.PlaylistMix.handoff = () => { calls.takes += 1; return null; };
   state.players.A.status = 1;
   state.players.B.status = 2;
   await win.YTMixerApp.playQueueItem(row);
@@ -136,15 +130,14 @@ win.YTMixerApp.loadQueuedLocalFile = function (deck, file, filePath, cueAt) {
     win.PlaylistMix.status = () => ({ running: true, deck: 'B', fading: false, fadeSec: 0.01 });
     state.players.A.status = 2;
     state.players.B.status = 1;
-    calls.adopts.length = 0;
-    calls.releases = 0;
+    calls.follows.length = 0;
     win.LocalAPI = { fetch() { return Promise.resolve({ ok: true, status: 206 }); } };
     win.YTMixerApp.loadLocalUrl = () => Promise.reject(new Error('lecture impossible'));
     let failed = '';
     try { await win.YTMixerApp.playQueueItem(row); } catch (error) { failed = error.message; }
     assert.strictEqual(failed, 'lecture impossible');
-    assert.strictEqual(calls.releases, 1, 'un chargement manuel raté rend la main au mix');
-    assert.deepStrictEqual(calls.adopts, [], 'aucune adoption sur un chargement raté');
+    assert.deepStrictEqual(calls.follows, [], 'aucune prise de tête sur un chargement raté');
+    assert.strictEqual(win.PlaylistMix.isRunning(), true, 'le mix tourne encore : rien n’a été gelé');
     assert.strictEqual(calls.deckErrors.at(-1).message, 'lecture impossible',
       'l’échec est signalé sur la voie (showDeckError du boot)');
   }

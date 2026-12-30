@@ -3703,6 +3703,31 @@ est deviné par chaque module, la coordination lecture/mix est un protocole impl
 
 ---
 
+### 46.8 Phase 6 — le mix devient propriétaire de sa lecture
+
+- [x] `deckHas` supprimée (24 lignes de détection parallèle) : une voie porte une entrée si la clé
+      `DeckRuntime` est celle de l'entrée. La dernière copie d'une règle d'identité disparaît.
+- [x] `handoff` / `adopt` / `release` / `resumeFrom` supprimés, remplacés par **une** fonction :
+      `follow(entry, deck)` (« le mix suit ce morceau »). Elle sert au ▶ d'une ligne, au morceau chargé
+      à la main et à « Lancer le mix » sur l'entrée qui joue déjà.
+- [x] `state.manual` (gel du tick) supprimé : le tick lit le **propriétaire** de l'autre voie
+      (`owner: 'manual'` = prise de main en cours de chargement, on n'enchaîne pas dessus).
+      `release()` n'a plus de raison d'être : le mix n'a jamais été gelé, un échec ne laisse rien à
+      rattraper.
+- [x] `PlaylistMix` : 21 → 14 exportés. La bascule manuelle choisit sa voie elle-même
+      (`choosePlaybackSwitch`, l'ancien corps de `handoff`).
+- [x] `markDeck` : le **chargeur** déclare la clé de la voie qu'il vient de charger — indispensable pour
+      un MP3 du dossier dont le lecteur ne connaît pas le chemin relatif (l'ancien repli par nom).
+- ⚠️ Piège payé : sans `markDeck`, un MP3 du dossier n'était plus reconnu par le mix, qui s'arrêtait au
+      premier tick. « Le chargeur enregistre ce qu'il a chargé » plutôt qu'un lecteur qui devine.
+- ⚠️ Écart : `loadEntry` ne passe pas par `Playback.play` — le mix précharge en pause sur l'autre voie,
+      `Playback.play` charge-puis-joue. Unifier supprimerait le préchargement (fondu après extraction) :
+      phase à part, avec écoute réelle.
+- ⚠️ Manque : pas d'invariante navigateur pour la prise de main pendant le mix (la playlist du scénario
+      n'a qu'une entrée). Couvert en jsdom seulement.
+
+---
+
 ## Notes
 
 - **Nettoyage CSS (2026-08-24)** : `css/styles.css` allégé de ~2 100 caractères — suppression des blocs **entièrement dupliqués** (`.piped-fallback-alert` + `.pfa-*`, `.search-result-uploader`, `.dj-bpm`/`.dj-bpm-value`, `.mixer-sync-status` + `.mixer-btn.is-error/.is-pulsing` + `@keyframes btn-pulse`) et des **classes mortes** (`.deck-results-clear-legacy`, `.search-result-popup.np-tooltip`). Aucune classe utilisée n'a été perdue (vérification par scan croisé CSS ↔ JS/HTML, accolades équilibrées 300/300). Backup : `/tmp/styles.css.bak`.

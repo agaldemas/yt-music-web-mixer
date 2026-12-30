@@ -113,10 +113,10 @@ const track = {
 
   // --- 2. Mix en marche : la piste ne lui est PAS rendue ----------------
   // Reproduit le défaut constaté : ▶ sur une piste alors que le mix tournait
-  // → `adopt()` reprenait la tête de liste et effaçait `stopAt`, donc on
+  // → le mix reprenait la tête de liste et effaçait `stopAt`, donc on
   // n'entendait pas le morceau demandé jusqu'à sa fin.
   calls.seeks.length = 0; calls.plays.length = 0; calls.decks.length = 0; calls.order.length = 0;
-  calls.stops = []; calls.adopts = 0; calls.handoffs = 0; calls.paused = [];
+  calls.stops = []; calls.follows = 0; calls.paused = [];
   state.players.A.status = 1;   // STATE.PLAYING
   state.players.B.status = 2;
   // Le mix occupe A avec une AUTRE entrée : la piste de compilation n'a donc
@@ -125,33 +125,33 @@ const track = {
   win.DeckRuntime.clear('B');
   win.DeckRuntime.set('A', { key: 'yt:autreMix0001' });
   state.stopAt.A = null; state.stopAt.B = null;
+  var mixStopped = false;
   win.PlaylistMix = {
-    status() { return { running: true, deck: 'A' }; },
+    status() { return { running: !mixStopped, deck: 'A' }; },
+    isRunning() { return !mixStopped; },
     getFadeSec() { return 4; },
-    handoff() { calls.handoffs += 1; return { from: 'A', to: 'B', fadeSec: 4, fading: false, keepMix: true }; },
-    stop(opts) { calls.stops.push(opts || {}); return { running: false }; },
-    adopt() { calls.adopts += 1; return null; },
-    release() {},
+    stop(opts) { calls.stops.push(opts || {}); mixStopped = true; return { running: false }; },
+    follow() { calls.follows += 1; return { running: true }; },
   };
   state.players.A.pauseVideo = function () { this.status = 2; calls.paused.push('A'); };
   await win.YTMixerApp.playQueueItem(track);
-  assert.strictEqual(calls.handoffs, 0, 'le mix ne prend pas la main sur une piste de compilation');
+  assert.strictEqual(calls.follows, 0, 'le mix ne prend pas la main sur une piste de compilation');
   assert.deepStrictEqual(calls.stops.length, 1, 'le mix automatique est arrêté avant la piste');
   assert.strictEqual(calls.stops[0].keepPlaying, true, 'le mix s\'arrête sans couper les voies à la main');
   assert.deepStrictEqual(calls.plays, ['B'], 'la piste part sur la voie libre (le mix occupait A)');
   assert.deepStrictEqual(calls.paused, ['A'], 'la voie du mix est mise en pause : une seule piste audible');
   assert.deepStrictEqual(calls.seeks.map((entry) => entry.sec), [242], 'la piste démarre à son cue');
   assert.strictEqual(state.stopAt.B, 548, 'la piste s\'arrête à sa fin, même mix en marche');
-  assert.strictEqual(calls.adopts, 0, 'aucun adopt() : la liste ne reprend pas la main');
+  assert.strictEqual(calls.follows, 0, 'aucun follow() : la liste ne reprend pas la main');
 
   // --- 3. Entrée normale, mix en marche : le mix garde la main ----------
   calls.seeks.length = 0; calls.plays.length = 0; calls.order.length = 0;
-  calls.handoffs = 0; calls.adopts = 0;
+  calls.follows = 0;
+  mixStopped = false;   // le mix tourne de nouveau (scénario 3)
   state.players.A.status = 1;
   state.players.B.status = 2;
   await win.YTMixerApp.playQueueItem({ id: 'autre000002', src: 'yt', title: 'Entrée', cueAt: 0, cueEndAt: 0 });
-  assert.strictEqual(calls.handoffs, 1, 'une entrée de playlist rend la main au mix');
-  assert.strictEqual(calls.adopts, 1, 'le mix adopte l\'entrée demandée');
+  assert.strictEqual(calls.follows, 1, 'une entrée de playlist rend la main au mix : `follow` la déclare tête');
   assert.deepStrictEqual(calls.seeks, [], 'aucun seek sans cue');
   win.PlaylistMix = { status() { return { running: false }; }, getFadeSec() { return 0; } };
 
