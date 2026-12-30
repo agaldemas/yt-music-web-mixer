@@ -1926,52 +1926,59 @@
     }
   }
 
-  // Jouer une plage : mêmes bornes que celles qu'écrit le mix (`cueAt`/
-  // `cueEndAt`), donc aucune nouvelle machine à états dans la lecture.
   // Plage prête à jouer : mêmes bornes que celles qu'écrit le mix (`cueAt`/
-  // `cueEndAt`), plus l'origine de la piste pour l'enchaînement automatique.
+  // `cueEndAt`), l'origine de la piste, et sa SUITE (`trackNext`, un pointeur).
+  // C'est la seule construction d'une plage de piste : la lecture en hérite et
+  // n'a aucun état d'enchaînement à tenir.
   function rangeForTrack(item, chapter, position, chapterIndex) {
     var tracks = chaptersOf(item);
+    var at = Number.isInteger(position) ? position : Number(item.position);
     return Object.assign({}, item, {
       track: true,
       cueAt: Number(chapter.start) || 0,
       cueEndAt: Number(chapter.end) || 0,
       cueFit: true,
-      trackPosition: Number.isInteger(position) ? position : Number(item.position),
+      trackPosition: at,
       trackIndex: Number.isInteger(chapterIndex) ? chapterIndex : -1,
       trackTotal: tracks.length,
+      trackNext: Number.isInteger(chapterIndex) ? nextChapterStep(item, at, chapterIndex) : null,
     });
   }
 
-  // Fin d'une piste : la suivante démarre sur l'AUTRE voie, en fondu. Rend
-  // false quand il n'y a rien à enchaîner (dernière piste, piste décochée…).
-  function advanceTrackChain(deck) {
-    var chain = window.state && window.state.trackChain;
-    if (!chain || chain.deck !== deck) return false;
-    var position = Number(chain.position);
-    var item = state.items[position];
-    if (!item) { window.state.trackChain = null; return false; }
+  // Piste suivante à jouer dans une compilation : un POINTEUR (rang de l'entrée
+  // + rang de la piste), pas une copie de la structure. Une piste décochée
+  // reste dans la structure : on l'enjambe. `null` = fin de compilation.
+  function nextChapterStep(item, position, chapterIndex) {
     var tracks = chaptersOf(item);
-    var next = Number(chain.index) + 1;
-    // Une piste décochée reste dans la structure : on l'enjambe.
+    var next = Number(chapterIndex) + 1;
     while (next < tracks.length && !chapterEnabled(tracks[next])) next += 1;
-    var DP = window.DeckPlayback;
-    if (next >= tracks.length || !DP || typeof DP.chainTrack !== 'function') {
-      window.state.trackChain = null;
-      return false;
-    }
-    var target = deck === 'A' ? 'B' : 'A';
-    var fadeSec = typeof DP.trackFadeSec === 'function' ? DP.trackFadeSec() : 1.2;
-    chain.deck = target;
-    chain.index = next;
-    DP.chainTrack(target, rangeForTrack(item, tracks[next], position, next), deck, fadeSec);
-    return true;
+    if (next >= tracks.length) return null;
+    return { position: position, chapterIndex: next };
+  }
+
+  // Convertit un pointeur de piste en plage jouable + pointeur suivant. Appelée
+  // par la lecture au moment d'enchaîner : une piste décochée entre-temps est
+  // donc bien enjambée, et la popup reste la seule à connaître la structure.
+  function chapterStep(step) {
+    var position = Number(step && step.position);
+    var chapterIndex = Number(step && step.chapterIndex);
+    if (!Number.isInteger(position) || position < 0) return null;
+    var item = state.items[position];
+    if (!item) return null;
+    var chapter = chaptersOf(item)[chapterIndex];
+    if (!chapter || !chapterEnabled(chapter)) return null;
+    return {
+      entry: rangeForTrack(item, chapter, position, chapterIndex),
+      next: nextChapterStep(item, position, chapterIndex),
+    };
   }
 
   function playChapterItem(item, chapter, position, chapterIndex) {
     if (!item || !chapter || typeof state.onPlayItem !== 'function') return Promise.resolve(false);
     // `track: true` = piste d'une compilation : la lecture se fait seule, sans
     // fondu ni reprise du mix automatique (voir DeckPlayback.playQueueItem).
+    // La suite voyage avec la piste (`trackNext`) : la voie propriétaire saura
+    // quoi jouer sans qu'aucun état parallèle ne soit tenu ailleurs.
     var ranged = rangeForTrack(item, chapter, position, chapterIndex);
     var result;
     try { result = state.onPlayItem(ranged); } catch (err) { result = Promise.reject(err); }
@@ -3069,7 +3076,7 @@
     isOpen: isOpen,
     openTrackInfo: openTrackInfo,
     showFolderAssociation: showFolderAssociation,
-    advanceTrackChain: advanceTrackChain,
+    chapterStep: chapterStep,
     upcoming: upcoming,
     setCues: setCues,
     setQuery: setQuery,

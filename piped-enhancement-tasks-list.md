@@ -3681,6 +3681,28 @@ est deviné par chaque module, la coordination lecture/mix est un protocole impl
 
 ---
 
+### 46.7 Phase 5 — l'enchaînement devient une propriété de la voie
+
+- [x] `DeckRuntime.next` : un **pointeur** `{ position, chapterIndex }`, pas une plage résolue. La
+      structure d'une compilation reste la propriété de la popup ; le pointeur se résout au moment
+      d'enchaîner, donc une piste décochée entre-temps est enjambée.
+- [x] `stopAtTick` (app.js) n'a plus de branche dédiée : il lit le propriétaire de la voie, la plage et
+      la suite. `owner === 'chain'` et `now ≥ span.to − lead` → `DeckPlayback.next(deck)`.
+- [x] `state.trackChain` et `QueuePanel.advanceTrackChain` supprimés (`grep -rn "trackChain" js/` = 0) ;
+      `chapterStep` convertit un pointeur en plage, `rangeForTrack` emporte `trackNext`, et
+      `chainTrack` disparaît dans `next()` — une fonction et deux exports en moins.
+- [x] `tests/test_deck_runtime.js` (nouveau) : identité, fusion d'enregistrement, souscription unique,
+      suite posée au ▶, piste décochée enjambée, suite consommée une seule fois, dernière piste → rien
+      à enchaîner, autre entrée → suite effacée.
+- ⚠️ Prise de main du mix : c'est la **clé** de la voie qui change, donc propriétaire et suite
+      s'effacent d'eux-mêmes (`DeckRuntime.set`) — plus besoin du `trackChain = null` explicite.
+- ⚠️ Un échec de l'enchaînement a été vu **une fois** juste après une suite complète, jamais reproduit
+      ensuite (7 passes vertes d'affilée, dont 2 après une suite). Suspect : la contention CPU entre le
+      navigateur du scénario et la suite. À surveiller ; la trace à capturer est celle de l'invariant 2
+      (`outgoingStopped`, `nextStart`).
+
+---
+
 ## Notes
 
 - **Nettoyage CSS (2026-08-24)** : `css/styles.css` allégé de ~2 100 caractères — suppression des blocs **entièrement dupliqués** (`.piped-fallback-alert` + `.pfa-*`, `.search-result-uploader`, `.dj-bpm`/`.dj-bpm-value`, `.mixer-sync-status` + `.mixer-btn.is-error/.is-pulsing` + `@keyframes btn-pulse`) et des **classes mortes** (`.deck-results-clear-legacy`, `.search-result-popup.np-tooltip`). Aucune classe utilisée n'a été perdue (vérification par scan croisé CSS ↔ JS/HTML, accolades équilibrées 300/300). Backup : `/tmp/styles.css.bak`.

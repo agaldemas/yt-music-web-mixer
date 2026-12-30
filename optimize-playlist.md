@@ -462,22 +462,54 @@ et une vingtaine de garde-fous — c'est là que le solde passera négatif.
 
 ---
 
-## Phase 5 — L'enchaînement comme propriétaire, sans timer parallèle [ ]
+## Phase 5 — L'enchaînement comme propriétaire, sans timer parallèle [x]
 
 **Objectif.** L'enchaînement n'est pas un mécanisme à part : c'est un propriétaire qui connaît sa suite.
 
-- [ ] `DeckRuntime` porte `next: { entry, span } | null` pour la voie propriétaire `chain`.
-- [ ] `app.js` `stopAtTick` : plus de cas particulier `trackChain`. Il lit le propriétaire de la voie ;
-      si `owner === 'chain'` et que `position ≥ span.to − fade`, il appelle `Playback.next(deck)`.
-      Un seul endroit décide, comme pour le mix.
-- [ ] `state.trackChain` et `QueuePanel.advanceTrackChain` supprimés ; `rangeForTrack` reste (c'est la
-      construction d'un span, pas de la coordination).
-- [ ] `tests/test_queue_chapters_panel.js` : les assertions d'enchaînement migrent vers
-      `tests/test_deck_runtime.js` (nouveau) : `next` posé au ▶ d'une piste, consommé à la fin,
-      piste décochée enjambée, dernière piste → `next = null` et arrêt normal.
+- [x] `DeckRuntime` porte `next` pour la voie propriétaire `chain`. La valeur est un **pointeur**
+      `{ position, chapterIndex }` et non un `{ entry, span }` déjà résolu : la structure d'une
+      compilation appartient à la popup, et un pointeur se résout au moment d'enchaîner — une piste
+      décochée entre-temps est donc bien enjambée, comme avant.
+- [x] `app.js` `stopAtTick` : plus aucun cas particulier. Il lit `DeckRuntime.get(deck)` ; si
+      `owner === 'chain'`, `next` non nul et `now ≥ span.to − chainLeadSec()`, il appelle
+      `DeckPlayback.next(deck)`. La même boucle décide pour toutes les bornes, comme pour le mix.
+- [x] `state.trackChain` **supprimé** (`grep -rn "trackChain" js/` = 0) et `QueuePanel.advanceTrackChain`
+      remplacée par `chapterStep(step)` (pointeur → `{ entry, next }`). `rangeForTrack` reste et gagne
+      `trackNext` : une plage de piste emporte sa suite, la lecture n'a aucun état à tenir.
+- [x] `DeckPlayback.next(deck)` : consomme la suite **une seule fois** (`runtime.set(deck, { next: null })`
+      avant de jouer), demande la plage à la popup, puis repasse par `play` avec `owner: 'chain'`.
+      `chainTrack` a disparu avec son unique appelant : la fonction n'existe plus séparément.
+- [x] `tests/test_deck_runtime.js` (nouveau, 74ᵉ fichier) : `keyOf`, `set`/`find`/`ownerOf`/`clear`,
+      une seule souscription, `next` posé au ▶ d'une piste (piste décochée enjambée), suite consommée
+      une fois, dernière piste → rien à enchaîner et borne d'arrêt conservée, autre entrée sur la voie
+      → suite effacée. Les assertions d'enchaînement de `test_queue_chapters_panel.js` deviennent des
+      assertions de **pointeur** (`chapterStep`, `trackNext`).
 
-**Sortie** : `grep -rn "trackChain" js/` = 0 ; invariant 2 de la phase 0 vert, avec la même trace de
-journal qu'aujourd'hui (`seek B`, `play B`, `ramp`, `pause A`).
+**Sortie atteinte** :
+
+```
+grep -rn "trackChain" js/                 = 0
+js/app.js          977 lignes           (stopAtTick sans branche spéciale)
+js/deck-playback.js 524 lignes          (chainTrack absorbée par next())
+js/queue-panel.js  3 095 lignes         (advanceTrackChain → chapterStep)
+npm test                                  = 74/74
+scénario navigateur                       = 6/6   (invariant 2 : seek B, play B, ramp, pause A)
+npm run check:syntax                      = 167/167
+```
+
+**Écart assumé (bis)** : +15 lignes dans `js/` pour cette phase (`+89 −74`, `chainTrack` absorbée
+comprise). Le solde négatif promis par le plan n'arrive pas encore : les deux fonctions supprimées
+(`advanceTrackChain`, `chainTrack`) rendaient ~33 lignes, la lecture de propriétaire et le pointeur en
+coûtent ~48. Reste la phase 6 pour la coordination `handoff`/`adopt`/`release` et les garde-fous.
+
+**Ce que le pointeur change (et ce qu'il ne change pas)** :
+
+| | avant (`state.trackChain`) | après (`DeckRuntime.next`) |
+|---|---|---|
+| Où vit la suite | objet global de l'application | sur la voie qui la joue |
+| Qui décide | `stopAtTick` + `advanceTrackChain` (deux modules) | `stopAtTick` lit le propriétaire, `Playback.next` agit |
+| Structure d'une compilation | lue par les deux | lue par la popup seule, au moment d'enchaîner |
+| Prise de main du mix | `trackChain = null` explicite | la clé de la voie change → propriétaire et suite effacés |
 
 ---
 

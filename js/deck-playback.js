@@ -8,8 +8,8 @@
  *   - `playQueueItem` : ▶ d'une ligne de playlist. Choisit la voie, décide de la
  *     bascule, puis passe par `play`. Le mix automatique n'est jamais désarmé :
  *     `adopt()` fait suivre la tête de liste (`keepMix`).
- *   - `chainTrack` : enchaînement d'une piste de compilation sur l'autre voie,
- *     par le même `play`.
+ *   - `next(deck)` : enchaînement d'une piste de compilation. La voie porte sa
+ *     suite (`DeckRuntime.next`) ; ici on la consomme et on repasse par `play`.
  *   - `loadQueueItemOnDeck` : résolution d'une entrée `local` (dossier navigateur
  *     puis bibliothèque servie par le backend, avec sonde HTTP HEAD).
  *   - `loadLocalFile`, `loadLocalUrl`, `loadQueuedLocalFile` : chargement d'un
@@ -25,7 +25,7 @@
  * `updateNowPlaying`. Globals relus par `bind()` : YT_CONFIG, STATE, Mixer,
  * AudioEngine, DeckTransport, BPMDetector.
  *
- * Contrat : `window.DeckPlayback = { init, play, playQueueItem, chainTrack,
+ * Contrat : `window.DeckPlayback = { init, play, next, playQueueItem,
  * loadQueueItemOnDeck, cueTrack, loadLocalFile, loadLocalUrl,
  * loadQueuedLocalFile }`.
  */
@@ -274,10 +274,15 @@
         }
         S().stopAt[deck] = span.to;
         if (span.to) deps.startStopAtWatch();
-        // La source chargée devient la vérité des voies, avec sa plage : c'est
-        // ce que lisent la popup et le mix, personne ne le devine.
+        // La source chargée devient la vérité des voies, avec sa plage et sa
+        // suite : c'est ce que lisent la popup et le mix, personne ne le devine.
         if (runtime) {
-          runtime.set(deck, { key: key, span: { from: span.from, to: span.to }, owner: owner });
+          runtime.set(deck, {
+            key: key,
+            span: { from: span.from, to: span.to },
+            owner: owner,
+            next: owner === 'chain' ? (intent.next !== undefined ? intent.next : (entry.trackNext || null)) : null,
+          });
         }
         // On demande la lecture sans attendre qu'elle démarre : un échec est
         // signalé par le bandeau de la voie, jamais par un blocage.
@@ -307,20 +312,33 @@
       });
   }
 
-  // Enchaînement automatique d'une piste de compilation : la piste suivante
-  // démarre sur l'AUTRE voie, le crossfader bascule en `fadeSec`, puis la voie
-  // sortante s'arrête. Aucun mix, aucune reprise de liste.
-  function chainTrack(deck, item, from, fadeSec) {
-    if (!item) return Promise.resolve(false);
-    return play({
-      entry: item, deck: deck, from: from, seconds: fadeSec, owner: 'chain',
+  // Enchaînement : la voie propriétaire `chain` sait quelle suite jouer. Le
+  // pointeur est consommé UNE fois (deux ticks ne peuvent pas enchaîner deux
+  // fois la même piste), puis converti en plage par la popup — seule à connaître
+  // la structure d'une compilation.
+  function next(deck) {
+    var runtime = window.DeckRuntime;
+    var record = runtime && typeof runtime.get === 'function' ? runtime.get(deck) : null;
+    if (!record || record.owner !== 'chain' || !record.next) return false;
+    var step = record.next;
+    runtime.set(deck, { next: null });
+    var QP = window.QueuePanel;
+    var built = QP && typeof QP.chapterStep === 'function' ? QP.chapterStep(step) : null;
+    if (!built || !built.entry) return false;
+    // La suite démarre sur l'AUTRE voie, en fondu ; la sortante s'arrête après.
+    // Aucun mix, aucune reprise de liste.
+    var target = otherDeck(deck);
+    play({
+      entry: built.entry, deck: target, from: deck,
+      seconds: TRACK_SWITCH_FADE_SEC, owner: 'chain', next: built.next,
     }).catch(function (err) {
       // Sans enchaînement, la voie sortante s'arrête normalement.
-      var outgoing = from ? S().players[from] : null;
+      var outgoing = S().players[deck];
       if (outgoing && typeof outgoing.pauseVideo === 'function') outgoing.pauseVideo();
-      deps.showDeckError(deck, (err && err.message) || 'La piste suivante ne démarre pas.');
+      deps.showDeckError(target, (err && err.message) || 'La piste suivante ne démarre pas.');
       return false;
     });
+    return true;
   }
 
   // ▶ d'une ligne de playlist : choisit la voie, prépare la bascule, puis passe
@@ -369,19 +387,9 @@
       if (Mixer && typeof Mixer.setCrossfade === 'function') Mixer.setCrossfade(sourcePercent * 100, { apply: false });
     }
 
-    // Chaîne d'enchaînement : à la fin de cette piste, la suivante démarre sur
-    // l'autre voie en fondu (voir `chainTrack` et `stopAtTick` dans app.js).
-    if (single && Number(item.trackIndex) >= 0) {
-      S().trackChain = {
-        position: Number(item.trackPosition),
-        index: Number(item.trackIndex),
-        total: Number(item.trackTotal) || 0,
-        deck: deck,
-      };
-    } else {
-      S().trackChain = null;
-    }
-
+    // L'enchaînement n'est plus un état à part : `play` enregistre la suite sur
+    // la voie (`DeckRuntime.next`), et `stopAtTick` n'a qu'à lire le
+    // propriétaire de la voie pour savoir qu'il y a quelque chose à enchaîner.
     return play({
       entry: item,
       deck: deck,
@@ -504,8 +512,8 @@
   window.DeckPlayback = {
     init: init,
     play: play,
+    next: next,
     playQueueItem: playQueueItem,
-    chainTrack: chainTrack,
     trackFadeSec: function () { return TRACK_SWITCH_FADE_SEC; },
     loadQueueItemOnDeck: loadQueueItemOnDeck,
     cueTrack: cueTrackOnDeck,

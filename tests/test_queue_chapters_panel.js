@@ -374,28 +374,22 @@ async function waitFor(predicate, label) {
   ok(win.document.querySelectorAll('.queue-chapter-row.is-playing').length === 0,
     'une position hors compilation ne marque aucune piste');
 
-  // --- Enchaînement : la piste suivante part sur l'AUTRE voie, en fondu ---
-  // Le cas signalé : aucune bascule de voie ni fondu entre deux pistes.
-  const chainCalls = [];
-  win.DeckPlayback = {
-    trackFadeSec: function () { return 1.2; },
-    chainTrack: function (deck, item, from, fade) {
-      chainCalls.push({ deck: deck, from: from, fade: fade, cue: item.cueAt, end: item.cueEndAt, track: item.track, index: item.trackIndex });
-      return Promise.resolve(true);
-    },
-  };
-  win.state.trackChain = { position: 0, index: 0, total: 2, deck: 'A' };
-  ok(win.QueuePanel.advanceTrackChain('A') === true, 'la piste suivante est enchaînée à la fin de la première');
-  ok(chainCalls.length === 1, 'un seul enchaînement demandé (' + chainCalls.length + ')');
-  ok(chainCalls[0].deck === 'B' && chainCalls[0].from === 'A',
-    'la piste suivante démarre sur l\'AUTRE voie (' + chainCalls[0].deck + ')');
-  ok(chainCalls[0].cue === 242 && chainCalls[0].end === 548, 'bornes de la piste suivante : 242 → 548');
-  ok(chainCalls[0].track === true, 'piste marquée comme piste de compilation');
-  ok(chainCalls[0].fade > 0, 'le passage se fait en fondu (' + chainCalls[0].fade + ' s)');
-  ok(win.state.trackChain.deck === 'B' && win.state.trackChain.index === 1, 'chaîne avancée sur la voie B');
-  ok(win.QueuePanel.advanceTrackChain('A') === false, 'une voie qui ne porte plus la piste n\'enchaîne rien');
-  ok(win.QueuePanel.advanceTrackChain('B') === false, 'dernière piste : rien à enchaîner');
-  ok(win.state.trackChain === null, 'la chaîne se ferme en fin de compilation');
+  // --- Enchaînement : déplacé dans tests/test_deck_runtime.js --------------
+  // La suite d'une piste n'est plus un état de l'application (`trackChain`) mais
+  // une propriété de la voie (`DeckRuntime.next`) consommée par
+  // `DeckPlayback.next`. Ce que la popup doit garantir ici est le pointeur :
+  // il saute les pistes décochées et vaut `null` après la dernière.
+  const step = win.QueuePanel.chapterStep({ position: 0, chapterIndex: 0 });
+  ok(step && step.entry && step.entry.track === true, 'chapterStep() rend une plage jouable');
+  ok(step.next && step.next.chapterIndex === 1, 'chapterStep() pointe la piste suivante');
+  ok(step.entry.trackNext && step.entry.trackNext.chapterIndex === 1,
+    'la piste emporte sa suite : la lecture n’a aucun état à tenir');
+  const last = win.QueuePanel.chapterStep({ position: 0, chapterIndex: TRACKS.length - 1 });
+  ok(last && last.next === null, 'dernière piste : aucune suite (arrêt normal)');
+  ok(win.QueuePanel.chapterStep({ position: 0, chapterIndex: 9 }) === null,
+    'pointeur hors structure : rien à jouer');
+  ok(typeof win.QueuePanel.advanceTrackChain === 'undefined',
+    'plus d’advanceTrackChain : la coordination est dans la lecture');
 
   console.log(failures ? '\n' + failures + ' échec(s).' : '\nCompilations : popup et fiche conformes.');
   process.exit(failures ? 1 : 0);

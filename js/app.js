@@ -576,7 +576,7 @@
 
   // Durée du fondu d'enchaînement entre deux pistes d'une compilation : la
   // piste suivante démarre sur l'autre voie ce temps avant la fin.
-  function trackChainLeadSec() {
+  function chainLeadSec() {
     var DP = window.DeckPlayback;
     return DP && typeof DP.trackFadeSec === 'function' ? Number(DP.trackFadeSec()) || 0 : 0;
   }
@@ -590,23 +590,18 @@
       if (!player || typeof player.getCurrentTime !== 'function') return;
       if (typeof player.getPlayerState === 'function' && player.getPlayerState() !== 1) return;
       var now = Number(player.getCurrentTime());
-      // Piste d'une compilation : on enchaîne la suivante sur l'autre voie
-      // `lead` secondes avant la fin, en fondu (la sortante s'arrête après).
-      var chain = state.trackChain;
-      if (chain) {
-        // Le mix automatique a repris la main : plus d'enchaînement de piste.
-        var mix = window.PlaylistMix;
-        if (mix && typeof mix.status === 'function' && (mix.status() || {}).running) {
-          state.trackChain = null;
-          chain = null;
-        }
-      }
-      if (chain && chain.deck === deck && now >= at - trackChainLeadSec()) {
-        var QP = window.QueuePanel;
-        if (QP && typeof QP.advanceTrackChain === 'function' && QP.advanceTrackChain(deck)) {
-          state.stopAt[deck] = null;
-          return;
-        }
+      // Piste d'une compilation : la voie le dit elle-même (`owner === 'chain'`,
+      // avec sa plage et sa suite). `lead` secondes avant la fin, la suite part
+      // sur l'autre voie en fondu. Aucun état parallèle, aucune exception : la
+      // même boucle décide pour toutes les bornes.
+      var runtime = window.DeckRuntime;
+      var record = runtime && typeof runtime.get === 'function' ? runtime.get(deck) : null;
+      var DP = window.DeckPlayback;
+      if (record && record.owner === 'chain' && record.next && record.span
+        && record.span.to && now >= record.span.to - chainLeadSec()
+        && DP && typeof DP.next === 'function' && DP.next(deck)) {
+        state.stopAt[deck] = null;
+        return;
       }
       if (now >= at) {
         state.stopAt[deck] = null;

@@ -29,7 +29,10 @@
   var listener = null;
 
   function empty() {
-    return { key: '', span: null, owner: '' };
+    // `next` : pointeur vers la suite à jouer, posé par la lecture quand le
+    // propriétaire est `chain`. C'est l'enchaînement qui devient une propriété
+    // de la voie, au lieu d'un état parallèle tenu par l'application.
+    return { key: '', span: null, owner: '', next: null };
   }
 
   function isDeck(deck) { return deck === 'A' || deck === 'B'; }
@@ -63,6 +66,7 @@
     }
     if (patch.span !== undefined) next.span = patch.span || null;
     if (patch.owner !== undefined) next.owner = String(patch.owner || '');
+    if (patch.next !== undefined) next.next = patch.next || null;
     state[deck] = next;
     notify(deck);
     return get(deck);
@@ -75,6 +79,7 @@
       key: current.key,
       span: current.span ? { from: current.span.from, to: current.span.to } : null,
       owner: current.owner,
+      next: current.next ? Object.assign({}, current.next) : null,
     };
   }
 
