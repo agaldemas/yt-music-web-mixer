@@ -16,7 +16,14 @@ const win = dom.window;
 const players = {};
 const saveInfo = {};
 const openedInfo = [];
-win.QueuePanel = { init: () => {}, openTrackInfo: (item, source) => openedInfo.push({ item, source }) };
+// La playlist fournit l'identité : une entrée SoundCloud est identifiée par son
+// id, alors que la voie ne retient que l'URL du morceau.
+const scEntry = { src: 'sc', id: '74897251705', url: 'https://soundcloud.com/artist/track', title: 'SC Track' };
+win.QueuePanel = {
+  init: () => {},
+  openTrackInfo: (item, source) => openedInfo.push({ item, source }),
+  items: () => [scEntry],
+};
 win.LocalSave = { updateSaveButtonState: (deck, info) => { saveInfo[deck] = info; } };
 win.YT = { Player: function (id, opts) {
   players[id] = this;
@@ -36,7 +43,7 @@ win.LocalAPI = {
     ? { ok: url === '/api/video-info/' + firstId, json: async () => ({ title: 'Frank Zappa (oEmbed)' }) }
     : win.fetch(url, options),
 };
-for (const name of ['config', 'id3', 'audio-info', 'youtube', 'deck-controls', 'search', 'mixer', 'settings-modal', 'message-send', 'deck-mode', 'deck-dj-controls', 'deck-playback', 'app']) win.eval(read('js/' + name + '.js'));
+for (const name of ['config', 'id3', 'audio-info', 'youtube', 'deck-controls', 'search', 'mixer', 'settings-modal', 'message-send', 'deck-mode', 'deck-dj-controls', 'deck-runtime', 'deck-playback', 'app']) win.eval(read('js/' + name + '.js'));
 win.localStorage.setItem(win.YT_CONFIG.STORAGE_KEYS.LAST_VIDEO_A, firstId);
 
 (async function () {
@@ -105,6 +112,20 @@ win.localStorage.setItem(win.YT_CONFIG.STORAGE_KEYS.LAST_VIDEO_A, firstId);
     assert.strictEqual(openedInfo.at(-1).item.description, 'Description entière', 'la fiche conserve la description YouTube complète');
     assert.strictEqual(openedInfo.at(-1).item.views, 123456, 'les vues connues sont transmises à la fiche');
     assert.strictEqual(openedInfo.at(-1).item.uploadDate, '1959-08-17', 'la date connue est transmise à la fiche');
+    // --- Clé de la voie : celle de l'ENTRÉE, pas l'URL du lecteur ---------
+    // Une piste SoundCloud est chargée par son URL (c'est ce que `videoIds`
+    // retient) alors que la playlist identifie l'entrée par son id. Sans
+    // rapprochement, la ligne ne se surligne jamais et le mix perd sa tête.
+    win.state.videoIds.A = 'https://soundcloud.com/artist/track';
+    win.state.sourceKind.A = 'soundcloud';
+    win.updateNowPlaying('A');
+    assert.strictEqual(win.DeckRuntime.get('A').key, 'sc:74897251705',
+      'une piste SoundCloud porte la clé de son entrée de playlist');
+    win.state.videoIds.A = nextId;
+    win.state.sourceKind.A = 'youtube';
+    win.updateNowPlaying('A');
+    assert.strictEqual(win.DeckRuntime.get('A').key, 'yt:' + nextId,
+      'et une piste YouTube garde la sienne');
     console.log('Bandeau : un bouton ! par source, métadonnées complètes transmises, statut indépendant du titre vérifiés.');
   } finally { win.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

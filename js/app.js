@@ -316,6 +316,19 @@
         if (localPath) held = { src: 'local', path: localPath };
       } else if (videoId) {
         held = { src: kind === 'soundcloud' ? 'sc' : 'yt', id: videoId };
+        // SoundCloud : la voie ne retient que l'URL du morceau (`videoIds`),
+        // alors que la playlist identifie l'entrée par son id. On retrouve la
+        // ligne par son URL pour que la clé de la voie soit celle de l'entrée —
+        // sinon la piste en cours ne se surligne jamais et le mix ne trouve pas
+        // sa tête (l'ancienne détection comparait déjà les URL).
+        if (kind === 'soundcloud' && window.QueuePanel && typeof window.QueuePanel.items === 'function') {
+          var scRows = window.QueuePanel.items() || [];
+          for (var r = 0; r < scRows.length; r += 1) {
+            var scRow = scRows[r];
+            if (scRow && scRow.src === 'sc' && scRow.url
+              && String(videoId).indexOf(String(scRow.url)) !== -1) { held = scRow; break; }
+          }
+        }
       }
       window.DeckRuntime.set(deck, { key: window.DeckRuntime.keyOf(held) });
     }
