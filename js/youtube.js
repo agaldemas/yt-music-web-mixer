@@ -85,10 +85,26 @@
     if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
       playerVars.origin = window.location.origin;
     }
+    // enablejsapi est indispensable pour que YT pilote la frame par postMessage.
+    playerVars.enablejsapi = 1;
+
+    // Une voie = une frame. Si une frame traîne encore sous cet identifiant
+    // (double création, démontage partiel), on la retire avant d'en confier une
+    // neuve à YT : deux lecteurs sur le même id se volent leurs messages.
+    function freshHost() {
+      var host = document.getElementById(elementId);
+      if (!host || !host.parentNode) return null;
+      if (host.tagName !== 'IFRAME') return host;
+      var div = document.createElement('div');
+      div.id = elementId;
+      host.parentNode.replaceChild(div, host);
+      return div;
+    }
 
     // Wrapper minimal — délègue vers YT.Player quand _ready passe à true
     var p = {
       _yt: null,
+      _frame: null,
       _ready: false,
       _disposed: false,
       loadVideoById: function (id) { if (this._ready) this._yt.loadVideoById(id); },
@@ -118,32 +134,53 @@
           try { this._yt.destroy(); } catch (_) {}
         }
         this._yt = null;
+        // La frame meurt avec le lecteur : plus personne ne lui poste de
+        // message une fois la voie démontée (bascule de moteur, reload).
+        if (this._frame && this._frame.parentNode) {
+          try { this._frame.parentNode.removeChild(this._frame); } catch (_) {}
+        }
+        this._frame = null;
       },
     };
 
     function build() {
       if (p._disposed) return;
-      p._yt = new window.YT.Player(elementId, {
-        videoId: videoId,
-        playerVars: playerVars,
-        events: {
-          onReady: function (e) {
-            if (p._disposed) { try { e.target.destroy(); } catch (_) {} return; }
-            p._ready = true;
-            onReady(e);
+      // Sans conteneur, YT créerait un widget orphelin qui poste dans le vide :
+      // on préfère une erreur claire à une frame fantôme.
+      if (!freshHost()) {
+        onError({ code: 0, message: 'Conteneur vidéo introuvable pour cette voie.' });
+        return;
+      }
+      try {
+        p._yt = new window.YT.Player(elementId, {
+          videoId: videoId,
+          playerVars: playerVars,
+          events: {
+            onReady: function (e) {
+              if (p._disposed) { try { e.target.destroy(); } catch (_) {} return; }
+              p._frame = document.getElementById(elementId) || p._frame;
+              p._ready = true;
+              onReady(e);
+            },
+            onStateChange: function (event) { if (!p._disposed) onStateChange(event); },
+            onError: function (e) {
+              if (p._disposed) return;
+              var code = (e && e.data) || 0;
+              onError({
+                code: code,
+                message: ERROR_MESSAGES[code] || 'Erreur de lecture YouTube inconnue.',
+                originalEvent: e,
+              });
+            },
           },
-          onStateChange: function (event) { if (!p._disposed) onStateChange(event); },
-          onError: function (e) {
-            if (p._disposed) return;
-            var code = (e && e.data) || 0;
-            onError({
-              code: code,
-              message: ERROR_MESSAGES[code] || 'Erreur de lecture YouTube inconnue.',
-              originalEvent: e,
-            });
-          },
-        },
-      });
+        });
+        // YT remplace le div par son iframe ; on garde la référence pour pouvoir
+        // la retirer nous-mêmes au démontage.
+        p._frame = document.getElementById(elementId) || p._frame;
+      } catch (err) {
+        p._ready = false;
+        onError({ code: 0, message: 'Lecteur YouTube indisponible.', originalEvent: err });
+      }
     }
 
     if (_ready && window.YT && window.YT.Player) {
