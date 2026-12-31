@@ -388,6 +388,15 @@ async function waitFor(predicate, label) {
   ok(last && last.next === null, 'dernière piste : aucune suite (arrêt normal)');
   ok(win.QueuePanel.chapterStep({ position: 0, chapterIndex: 9 }) === null,
     'pointeur hors structure : rien à jouer');
+  // Le pointeur a été calculé AVANT que la piste ne soit décochée : on enjambe
+  // vers la suivante cochée, on ne s'arrête pas.
+  const liveItem = win.QueuePanel.items()[0];
+  liveItem.chapters[0].enabled = false;
+  const skipped = win.QueuePanel.chapterStep({ position: 0, chapterIndex: 0 });
+  ok(skipped && skipped.entry.cueAt === 242 && skipped.entry.trackIndex === 1,
+    'piste décochée entre-temps : la suivante cochée est jouée, sans arrêt');
+  ok(skipped && skipped.next === null, 'et sa suite pointe la fin de la compilation');
+  liveItem.chapters[0].enabled = true;
   ok(typeof win.QueuePanel.advanceTrackChain === 'undefined',
     'plus d’advanceTrackChain : la coordination est dans la lecture');
 

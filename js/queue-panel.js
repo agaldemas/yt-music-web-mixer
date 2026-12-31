@@ -1979,18 +1979,23 @@
 
   // Convertit un pointeur de piste en plage jouable + pointeur suivant. Appelée
   // par la lecture au moment d'enchaîner : une piste décochée entre-temps est
-  // donc bien enjambée, et la popup reste la seule à connaître la structure.
+  // donc bien enjambée (on avance jusqu'à la suivante cochée), et la popup
+  // reste la seule à connaître la structure.
   function chapterStep(step) {
     var position = Number(step && step.position);
     var chapterIndex = Number(step && step.chapterIndex);
     if (!Number.isInteger(position) || position < 0) return null;
     var item = state.items[position];
-    if (!item) return null;
-    var chapter = chaptersOf(item)[chapterIndex];
-    if (!chapter || !chapterEnabled(chapter)) return null;
+    if (!item || item.included === false) return null;
+    var tracks = chaptersOf(item);
+    var next = Number.isInteger(chapterIndex) && chapterIndex >= 0 ? chapterIndex : 0;
+    // Le pointeur a été calculé au chargement de la piste : la case a pu être
+    // décochée depuis. On enjambe les pistes décochées, on ne s'arrête pas.
+    while (next < tracks.length && !chapterEnabled(tracks[next])) next += 1;
+    if (next >= tracks.length) return null;
     return {
-      entry: rangeForTrack(item, chapter, position, chapterIndex),
-      next: nextChapterStep(item, position, chapterIndex),
+      entry: rangeForTrack(item, tracks[next], position, next),
+      next: nextChapterStep(item, position, next),
     };
   }
 

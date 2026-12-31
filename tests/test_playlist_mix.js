@@ -1070,6 +1070,86 @@ function ytEntry(id, extra) {
     setup.folder = false;
   }
 
+  // --- Compilation : chaque piste cochée EST une lecture du mix -----------
+  {
+    const comp = ytEntry('COMPILATION1', {
+      duration: 300,
+      chapters: [
+        { start: 0, end: 100, title: 'Une', enabled: true },
+        { start: 100, end: 200, title: 'Deux', enabled: false },
+        { start: 200, end: 300, title: 'Trois', enabled: true },
+      ],
+    });
+    const t = setup([comp, ytEntry('APRESAAAAAA')]);
+    const computed = t.Mix.plan([comp, ytEntry('APRESAAAAAA')], null, '');
+    ok(computed.order.length === 3, 'plan() : compilation dépliée (2 pistes cochées + 1 entrée)');
+    ok(computed.order[0].track === true && computed.order[0].cueAt === 0 && computed.order[0].cueEndAt === 100,
+      'plan() : la première piste porte ses bornes');
+    ok(computed.order[1].cueAt === 200 && computed.order[1].trackIndex === 2,
+      'plan() : la piste décochée est absente, la suivante prend sa place');
+    ok(computed.orderPositions.join(',') === '0,0,1',
+      'plan() : positions de playlist conservées (surlignage des deux pistes)');
+    ok(computed.order[2].track === undefined, 'plan() : une entrée simple reste entière');
+  }
+
+  // --- Une piste décochée PENDANT le mix n’est pas jouée -------------------
+  {
+    const chapters = [
+      { start: 0, end: 50, title: 'Une', enabled: true },
+      { start: 50, end: 100, title: 'Deux', enabled: true },
+      { start: 100, end: 150, title: 'Trois', enabled: true },
+    ];
+    const order = [ytEntry('COMPILMIDAAA', { duration: 150, chapters }), ytEntry('APRESMIXAAA')];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t.Mix.setFadeSec(1);
+
+    const st = await t.Mix.start();
+    ok(st.total === 4, 'compilation : trois pistes + une entrée dans le mix');
+    ok(t.calls.cue[0].cueAt === 0, 'la première piste démarre à son début');
+
+    // L’utilisateur décoche la piste suivante alors qu’elle est préchargée sur B.
+    order[0].chapters[1].enabled = false;
+    t.players.A.cur = 50; // fin de la première piste
+    t.Mix.tick();
+    await sleep(60);
+    ok(t.calls.cue.some((c) => c.deck === 'B' && c.cueAt === 100),
+      'la piste décochée n’est pas jouée : la troisième est chargée à sa place');
+    ok(t.players.B.cur === 100, 'la voie B est bien positionnée sur la piste suivante cochée');
+    ok(t.Mix.status().orderIndex === 2, 'le mix saute le rang décoché');
+
+    // Décocher TOUT le reste : le mix s’arrête au lieu de rejouer une piste décochée.
+    order[0].chapters.forEach((c) => { c.enabled = false; });
+    order[1].included = false;
+    t.players.B.cur = 150;
+    t.Mix.tick();
+    await sleep(60);
+    ok(t.Mix.isRunning() === false, 'plus rien de sélectionné : le mix se désarme');
+    ok(t.players.B.status === 1, 'la piste en cours finit sa lecture (pas de coupure sèche)');
+    ok(/décoch/i.test(t.Mix.status().hint), 'le mix explique pourquoi il s’est arrêté');
+  }
+
+  // --- Entrée simple décochée PENDANT le mix : enjambée --------------------
+  {
+    const order = [ytEntry('PREMIEREAAA'), ytEntry('DEUXIEMEAAA'), ytEntry('TROISIEMEAA')];
+    const t = setup(order);
+    t.Mix.setTiming({ tickMs: 5, leadMs: 1, durationTimeoutMs: 30 });
+    t.Mix.setFadeSec(1);
+
+    await t.Mix.start();
+    ok(t.calls.cue.some((c) => c.deck === 'B' && c.id === 'DEUXIEMEAAA'), 'B précharge la deuxième entrée');
+
+    // Décocher la deuxième après son préchargement.
+    order[1].included = false;
+    t.players.A.cur = 200;
+    t.Mix.tick();
+    await sleep(60);
+    ok(t.calls.cue.some((c) => c.deck === 'B' && c.id === 'TROISIEMEAA'),
+      'la deuxième, décochée, est sautée : la troisième est chargée sur B');
+    ok(t.Mix.status().orderIndex === 2 && t.players.B.status === 1,
+      'le mix enchaîne sur la troisième entrée');
+  }
+
   if (failures) { console.error(failures + ' assertion(s) en échec.'); process.exit(1); }
   console.log('Mix de playlist : toutes les assertions passent.');
 })().catch((err) => { console.error(err); process.exit(1); });

@@ -26,8 +26,11 @@
 
   var state = {
     running: false,
+    // Liste des LECTURES du mix : une entrée simple, ou une piste d'une
+    // compilation (bornes de la piste, `track: true`). Une compilation occupe
+    // donc autant de rangs que de pistes cochées.
     order: [],
-    // Rang dans la playlist (espace des PATCH) de chaque entrée de `order` :
+    // Rang dans la playlist (espace des PATCH) de chaque lecture de `order` :
     // le mix ne joue que les entrées cochées, l'UI surligne des lignes par
     // leur rang. `orderIndex` est le seul rang que le mix connaisse.
     orderPositions: [],
@@ -39,6 +42,11 @@
     pendingSwitch: null,
     skipped: 0,
     ready: { A: false, B: false },
+    // Rang de `order` chargé sur la voie (préchargement) : la sélection peut
+    // changer entre le chargement et la bascule, ce rang dit ce que la voie
+    // porte VRAIMENT — la clé d'entrée, elle, ne distingue pas deux pistes
+    // d'une même compilation.
+    loaded: { A: -1, B: -1 },
     expected: { A: null, B: null },
     fin: { A: 0, B: 0 },
     // Mesure du silence (§28.12) : point de départ réellement audible et fin
@@ -131,6 +139,64 @@
       if (entryKey(rows[i]) === key) return i;
     }
     return -1;
+  }
+
+  // ===== Une entrée = une ou plusieurs LECTURES =============================
+  //
+  // Une compilation n'est pas un fichier de 51 minutes opaque : ses pistes
+  // cochées sont les morceaux du mix, chacune avec ses bornes. Une piste
+  // décochée n'est donc pas « jouée quand même » : elle n'est pas dans la liste.
+  function chapterPlay(row, chapter, position, index) {
+    return Object.assign({}, row, {
+      track: true,
+      // Le libellé du mix nomme la PISTE, pas le fichier qui la contient.
+      title: String(chapter.title || chapter.label || row.title || ''),
+      cueAt: Number(chapter.start) || 0,
+      cueEndAt: Number(chapter.end) || 0,
+      cueFit: true,
+      trackPosition: position,
+      trackIndex: index,
+      trackTotal: Array.isArray(row.chapters) ? row.chapters.length : 0,
+      trackNext: null,
+    });
+  }
+
+  // `forced` = { position, chapterIndex } : la piste cliquée à la main est
+  // jouée même décochée (elle devient la tête du mix), une seule fois.
+  function playsOf(row, position, forced) {
+    var chapters = row && Array.isArray(row.chapters) ? row.chapters : [];
+    if (!chapters.length) return row ? [row] : [];
+    var plays = [];
+    chapters.forEach(function (chapter, index) {
+      if (!chapter) return;
+      var isForced = !!forced && forced.position === position && forced.index === index;
+      if (chapter.enabled === false && !isForced) return;
+      plays.push(chapterPlay(row, chapter, position, index));
+    });
+    return plays;
+  }
+
+  // Sélection VIVANTE d'une lecture : la popup est la seule vérité, relue à
+  // chaque bascule. Décochée (entrée ou piste), retirée, ou sortie du filtre →
+  // `null`, le mix l'enjambe. Popup absente (tests, stubs) → le snapshot décide.
+  function livePlay(orderIndex) {
+    var play = state.order[orderIndex];
+    if (!play) return null;
+    var QP = window.QueuePanel;
+    if (!QP || typeof QP.items !== 'function') return play;
+    var rows = QP.items();
+    if (!rows || !rows.length) return play;
+    var position = Number.isInteger(play.trackPosition)
+      ? play.trackPosition
+      : state.orderPositions[orderIndex];
+    var row = Number.isInteger(position) ? rows[position] : null;
+    if (!row || row.included === false) return null;
+    if (typeof QP.matchesQuery === 'function' && !QP.matchesQuery(row)) return null;
+    if (Number.isInteger(play.trackIndex)) {
+      var chapter = (Array.isArray(row.chapters) ? row.chapters : [])[play.trackIndex];
+      if (!chapter || chapter.enabled === false) return null;
+    }
+    return play;
   }
 
   function endOf(entry, deck) {
@@ -397,6 +463,7 @@
     var loadGeneration = state.gen;
     var key = entryKey(entry);
     state.ready[deck] = false;
+    state.loaded[deck] = -1;
     state.fin[deck] = 0;
     state.expected[deck] = key;
 
@@ -455,11 +522,13 @@
         return applySilenceFit(entry, orderIndex, deck, cueAt).then(function () {
           if (loadGeneration !== state.gen || !state.running || state.expected[deck] !== key) return false;
           state.ready[deck] = true;
+          state.loaded[deck] = orderIndex;
           return true;
         });
       })
       .catch(function () {
         if (loadGeneration === state.gen && state.expected[deck] === key) state.ready[deck] = false;
+        state.loaded[deck] = -1;
         return false;
       });
   }
@@ -575,20 +644,40 @@
     });
   }
 
-  // Entrée qui suit `orderIndex` dans le mix. La playlist TOURNE : après la dernière
-  // entrée on revient à la première, indéfiniment — une liste d'un seul morceau
-  // se rejoue donc en boucle, A → B → A.
+  // Lecture qui suit `orderIndex` dans le mix. La playlist TOURNE : après la
+  // dernière lecture on revient à la première, indéfiniment — une liste d'un
+  // seul morceau se rejoue donc en boucle, A → B → A.
+  //
+  // La sélection est relue ICI, à chaque bascule : une entrée (ou une piste de
+  // compilation) décochée pendant le mix est enjambée, comme si elle l'avait
+  // été dès le départ. `-1` = plus rien de sélectionné.
   function nextIndex(orderIndex) {
     var total = state.order.length;
     if (!total) return -1;
-    return orderIndex + 1 < total ? orderIndex + 1 : 0;
+    for (var step = 1; step <= total; step += 1) {
+      var i = orderIndex + step;
+      if (i >= total) i -= total;
+      if (i < 0) i += total;
+      if (livePlay(i)) return i;
+    }
+    return -1;
+  }
+
+  // Plus aucune lecture sélectionnée : la voie en cours finit son morceau, le
+  // mix se désarme et le dit — plutôt que de rejouer une piste décochée.
+  function nothingLeftToPlay() {
+    state.hint = 'Plus rien à jouer : les morceaux suivants sont décochés ou hors du filtre.';
+    stop({ keepPlaying: true });
+    notify();
   }
 
   function advance(force) {
     var to = OTHER[state.deck];
     var nextIdx = nextIndex(state.orderIndex);
-    if (nextIdx < 0) { stop(); return; }
-    if (!state.ready[to] || !player(to)) { retryNext(nextIdx, to, force); return; }
+    if (nextIdx < 0) { nothingLeftToPlay(); return; }
+    // La voie libre ne porte pas LA lecture attendue (préchargement écrasé, ou
+    // sélection changée entre-temps) : on la (re)charge avant de basculer.
+    if (!state.ready[to] || !player(to) || state.loaded[to] !== nextIdx) { retryNext(nextIdx, to, force); return; }
     transition(switchDuration(force));
   }
 
@@ -608,8 +697,8 @@
     var from = state.deck;
     var to = OTHER[from];
     var nextIdx = nextIndex(state.orderIndex);
-    if (nextIdx < 0) { stop(); return; }
-    if (!state.ready[to] || !player(to)) { retryNext(nextIdx, to, dur === 0); return; }
+    if (nextIdx < 0) { nothingLeftToPlay(); return; }
+    if (!state.ready[to] || !player(to) || state.loaded[to] !== nextIdx) { retryNext(nextIdx, to, dur === 0); return; }
 
     state.fading = true;
     // Bascule en vol : une pause peut tomber entre le démarrage de la voie
@@ -654,8 +743,9 @@
     if (mixer().applyVolumes) mixer().applyVolumes();
     notify();
     // Précharge la piste d'après sur la voie libérée, sans bloquer le tick.
-    // Après la dernière entrée, c'est la première de la liste (boucle).
-    loadEntry(nextIndex(state.orderIndex), from).then(notify);
+    // Après la dernière lecture, c'est la première de la liste (boucle).
+    var nxt = nextIndex(state.orderIndex);
+    if (nxt >= 0) loadEntry(nxt, from).then(notify);
   }
 
   function tick() {
@@ -680,9 +770,10 @@
       return;
     }
     // Le préchargement de la voie libre a été écrasé par un chargement manuel :
-    // on l'oublie, l'enchaînement rechargera la bonne entrée au moment du fondu.
+    // on l'oublie, l'enchaînement rechargera la bonne lecture au moment du fondu.
     var spare = OTHER[deck];
-    if (state.ready[spare] && state.expected[spare] && !deckHas(spare, state.order[nextIndex(state.orderIndex)])) {
+    var upcoming = nextIndex(state.orderIndex);
+    if (state.ready[spare] && state.loaded[spare] !== upcoming) {
       state.ready[spare] = false;
       state.expected[spare] = null;
     }
@@ -777,9 +868,11 @@
   // ===== Cycle de vie =======================================================
 
   // Périmètre de lecture : entrées cochées ET retenues par le filtre de
-  // recherche de la popup. Fonction pure (aucun état, aucun chargement, aucune
-  // écriture) : `start()`, les tests unitaires et la vérification end-to-end
-  // lisent exactement le même calcul. `matches` absent (vieux stub) = tout.
+  // recherche de la popup, puis DÉPLIÉES en lectures — une compilation donne
+  // une lecture par piste cochée (ses bornes deviennent celles du morceau).
+  // Fonction pure (aucun état, aucun chargement, aucune écriture) : `start()`,
+  // les tests unitaires et la vérification end-to-end lisent exactement le même
+  // calcul. `matches` absent (vieux stub) = tout.
   function plan(rows, matches, query) {
     var inScope = typeof matches === 'function' ? matches : function () { return true; };
     var positions = [];
@@ -790,13 +883,23 @@
     // Ordre aléatoire de la popup (🔀) : le mix lit les positions dans le même
     // ordre que « >> » et les bandeaux, sinon il repartirait toujours de la
     // première ligne affichée. `orderPositions` absent (vieux stub) = liste.
+    // Le tirage porte sur les ENTRÉES ; l'expansion en lectures vient après,
+    // pour qu'une compilation garde ses pistes dans l'ordre du fichier.
     var QP = window.QueuePanel;
     var ordered = QP && typeof QP.orderPositions === 'function'
       ? QP.orderPositions(positions, rows)
       : positions;
+    var order = [];
+    var orderPositions = [];
+    ordered.forEach(function (position) {
+      playsOf(rows[position], position).forEach(function (play) {
+        order.push(play);
+        orderPositions.push(position);
+      });
+    });
     return {
-      order: ordered.map(function (position) { return rows[position]; }),
-      orderPositions: ordered,
+      order: order,
+      orderPositions: orderPositions,
       query: String(query === undefined || query === null ? '' : query),
     };
   }
@@ -904,6 +1007,7 @@
       state.fin = { A: 0, B: 0 };
       state.start = { A: null, B: null };
       state.measure = { A: null, B: null };
+      state.loaded = { A: -1, B: -1 };
       state.scheduled = { A: false, B: false };
       state.silentSince = { A: 0, B: 0 };
       state.written = Object.create(null);
@@ -951,7 +1055,9 @@
         // disponibilité : sans ça un fondu déclenché tout de suite trouverait
         // une voie vide et arrêterait le mix. Liste d'un seul morceau : c'est
         // lui-même qui est préchargé sur l'autre voie (boucle).
-        return loadEntry(nextIndex(state.orderIndex), 'B').then(function () {
+        var after = nextIndex(state.orderIndex);
+        if (after < 0) { notify(); return status(); }
+        return loadEntry(after, 'B').then(function () {
           if (!state.running || state.gen !== startGeneration) return null;
           notify();
           return status();
@@ -991,6 +1097,7 @@
     state.fadeEndsAt = 0;
     state.expected = { A: null, B: null };
     state.ready = { A: false, B: false };
+    state.loaded = { A: -1, B: -1 };
     notify();
     return status();
   }
@@ -1061,12 +1168,30 @@
       orderedPositions.unshift(entryIndex);
     }
     positions = orderedPositions;
-    var rows = positions.map(function (position) { return Object.assign({}, order[position]); });
-    var resumeIndex = positions.indexOf(entryIndex);
+    // Dépliage en lectures : la compilation cliquée occupe autant de rangs que
+    // de pistes retenues. La piste cliquée est FORCÉE (elle se joue même
+    // décochée) ; ses voisines obéissent à leur case à cocher.
+    var headTrack = Number.isInteger(entry.trackIndex) ? entry.trackIndex : null;
+    var forced = headTrack === null ? null : { position: entryIndex, index: headTrack };
+    var plays = [];
+    var playPositions = [];
+    positions.forEach(function (position) {
+      playsOf(order[position], position, forced).forEach(function (play) {
+        plays.push(play);
+        playPositions.push(position);
+      });
+    });
+    var resumeIndex = -1;
+    for (var p = 0; p < plays.length; p += 1) {
+      if (playPositions[p] !== entryIndex) continue;
+      if (headTrack !== null && plays[p].trackIndex !== headTrack) continue;
+      resumeIndex = p;
+      break;
+    }
     if (resumeIndex < 0) return null;
 
-    state.order = rows;
-    state.orderPositions = positions;
+    state.order = plays;
+    state.orderPositions = playPositions;
     state.paused = false;
     state.filterQuery = QP && typeof QP.query === 'function' ? String(QP.query() || '') : '';
     state.orderIndex = resumeIndex;
@@ -1086,8 +1211,10 @@
     if (state.timer) { window.clearInterval(state.timer); state.timer = null; }
     state.expected = { A: null, B: null };
     state.ready = { A: false, B: false };
+    state.loaded = { A: -1, B: -1 };
     state.expected[deck] = entryKey(state.order[resumeIndex]);
     state.ready[deck] = true;
+    state.loaded[deck] = resumeIndex;
     if (window.state && window.state.stopAt) window.state.stopAt = { A: null, B: null };
     // La voie qui porte la tête lui appartient : l'horloge du mix peut repartir.
     var RT = window.DeckRuntime;
@@ -1097,9 +1224,11 @@
     state.timer = window.setInterval(tick, timing.tickMs);
     notify();
 
-    // Préchargement de la suite sur l'autre voie — après la dernière entrée du
+    // Préchargement de la suite sur l'autre voie — après la dernière lecture du
     // périmètre, c'est la première (la liste tourne).
-    loadEntry(nextIndex(resumeIndex), OTHER[deck]).then(function () {
+    var following = nextIndex(resumeIndex);
+    if (following < 0) return status();
+    loadEntry(following, OTHER[deck]).then(function () {
       if (generation === state.gen && state.running) notify();
     });
     return status();
@@ -1118,6 +1247,7 @@
     follow: follow,
     tick: tick,           // exposé pour les tests (horloge simulée)
     plan: plan,           // périmètre du mix (pur : playlist + filtre → ordre)
+    nextIndex: nextIndex, // lecture réellement suivante (sélection relue)
     status: status,
     pause: pause,
     resume: resume,
