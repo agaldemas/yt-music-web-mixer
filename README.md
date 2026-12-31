@@ -20,6 +20,10 @@ A SoundCloud result is marked “Extrait uniquement” (preview only) when DJ pl
 
 ![Two decks with embedded YouTube players](app-youtube-mode.png)
 
+### SoundCloud mode
+
+![Two decks with an embedded SoundCloud player](app-soundcloud-mode.png)
+
 ### DJ mode
 
 ![Two DJ decks with spectrum analysers, scratch platters and mixing controls](app-dj-mode.png)

@@ -20,6 +20,10 @@ Le badge « Extrait uniquement » apparaît sur le résultat SoundCloud si le mo
 
 ![Deux voies avec les lecteurs YouTube intégrés](app-youtube-mode.png)
 
+### Mode SoundCloud
+
+![Deux voies avec le lecteur SoundCloud intégré](app-soundcloud-mode.png)
+
 ### Mode DJ
 
 ![Deux voies DJ avec analyseurs de spectre, platines et commandes de mixage](app-dj-mode.png)
