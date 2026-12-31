@@ -49,6 +49,7 @@ const TESTS = [
   'test_queue_chapters.js',
   'test_queue_chapters_panel.js',
   'test_deck_runtime.js',
+  'test_resume_position.js',
   'test_mobile_queue_play.js',
   'test_chapters_info_sheet.js',
   'test_chapter_play_seek.js',

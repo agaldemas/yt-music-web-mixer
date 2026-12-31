@@ -944,12 +944,22 @@
       // Le son reste actif, comme dans les autres modes : le wrapper SoundCloud
       // démarre muet en interne et deck-mode l'unmute à l'onReady.
       if (resolved === 'soundcloud') updateMuteButtonUI(deck);
-      window.DeckMode.createDeckPlayer(deck, resolved === 'soundcloud' ? '' : id);
+      // Reprise : la position de la dernière session est rendue au lecteur, qui
+      // se replace dessus à l'onReady (en pause — pas d'autoplay au reload).
+      const resume = (id && resolved !== 'soundcloud' && window.ResumePosition)
+        ? window.ResumePosition.restore(deck, id)
+        : null;
+      window.DeckMode.createDeckPlayer(deck, resolved === 'soundcloud' ? '' : id, resume);
     });
     window.DeckMode.updateSearchCatalogs();
 
     window.DeckMode.updateButton();
     window.DeckMode.syncSettingsSelect();
+
+    // Suivi de la position de lecture pour la reprise au rechargement : tick
+    // régulier, enregistrement au départ de la page, et au passage en
+    // arrière-plan (voir ResumePosition).
+    if (window.ResumePosition) window.ResumePosition.start();
 
     // Démarre la boucle de rafraîchissement de la barre de transport (seek +
     // temps) une fois que les joueurs existent. wireDeckTransport a déjà
