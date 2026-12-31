@@ -26,7 +26,8 @@ npm run test:network # intégration Piped réelle : test_multi, test_audio_track
 
 Un seul fichier : `node tests/test_playlist_mix.js`.
 
-Scénario navigateur (six invariants de la playlist, un vrai Chrome) :
+Scénario navigateur (sept invariants de la playlist, un vrai Chrome), dont le
+clic ▶ sur une ligne quand la première demande de déverrouillage audio reste en attente :
 
 ```bash
 node tests/scenario-playlist.js

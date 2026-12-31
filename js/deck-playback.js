@@ -282,12 +282,15 @@
       fadeOut = !!(held && Number(held.getPlayerState()) === STATE.PLAYING);
     }
 
-    // Déverrouillage du DSP dans la pile du clic, avant tout await réseau.
-    var unlock = S().resolvedMode === 'piped' || entry.src === 'local'
-      ? (AudioEngine && typeof AudioEngine.resume === 'function' ? AudioEngine.resume() : Promise.resolve())
-      : Promise.resolve();
+    // Request the audio unlock in the click stack, but don't wait for it:
+    // a suspended AudioContext may leave resume() pending indefinitely.
+    if ((S().resolvedMode === 'piped' || entry.src === 'local')
+      && AudioEngine && typeof AudioEngine.resume === 'function') {
+      var unlocked = AudioEngine.resume();
+      if (unlocked && typeof unlocked.catch === 'function') unlocked.catch(function () {});
+    }
 
-    return Promise.resolve(unlock)
+    return Promise.resolve()
       .then(function () { return fadeOut ? AudioEngine.fadeDeck(deck, 0, seconds) : null; })
       .then(function () { return reuse ? true : loadQueueItemOnDeck(deck, entry); })
       .then(function (loaded) {

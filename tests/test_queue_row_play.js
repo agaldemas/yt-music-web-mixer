@@ -186,7 +186,29 @@ win.DeckMode = {
     assert.strictEqual(win.state.localQueuePaths.A, row.path, 'le chargement garde le chemin relatif de la ligne');
   }
 
-  console.log('Playlist row play: deck selection, crossfade, automatic resume, and local-file fallback verified.');
+  // --- Déverrouillage DSP qui ne se résout jamais ---------------------------
+  // Page cachée, onglet en arrière-plan, WebView throttlée : `ctx.resume()` peut
+  // rester en attente indéfiniment. L'attendre laissait le ▶ sans aucun effet et
+  // sans erreur ; la lecture doit être demandée sans lui.
+  {
+    win.PlaylistMix.status = () => ({ running: false });
+    state.players.A.status = 2;
+    state.players.B.status = 2;
+    win.FolderLibrary.resolve = () => Promise.resolve({ name: 'Believe.mp3', size: 10 });
+    calls.loads.length = 0;
+    calls.plays.length = 0;
+    win.AudioEngine.resume = () => new Promise(() => {});
+    const outcome = await Promise.race([
+      win.YTMixerApp.playQueueItem({ id: 'Believe.mp3', src: 'local', path: 'afro/Believe.mp3', cueAt: 0, cueEndAt: 0 }),
+      new Promise((resolve) => setTimeout(() => resolve('timeout'), 1500)),
+    ]);
+    assert.notStrictEqual(outcome, 'timeout', 'le ▶ ne doit pas attendre un resume() qui ne se résout jamais');
+    assert.strictEqual(calls.plays.length, 1, 'la lecture est demandée malgré le contexte audio suspendu');
+    assert.strictEqual(calls.loads.length, 1, 'la source est chargée malgré le contexte audio suspendu');
+    win.AudioEngine.resume = () => Promise.resolve();
+  }
+
+  console.log('Playlist row play: deck selection, crossfade, automatic resume, local-file fallback and blocked audio-context verified.');
 })().catch((error) => {
   console.error(error);
   process.exitCode = 1;

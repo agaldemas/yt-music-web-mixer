@@ -1,11 +1,10 @@
 #!/usr/bin/env node
-/* English summary: Replay six playlist invariants in a real Chrome over CDP. */
+/* English summary: Replay playlist invariants in a real Chrome over CDP. */
 /* tests/scenario-playlist.js — Filet de la playlist (phase 0 de optimise-playlist).
  *
  * Les suites jsdom ne prouvent pas la lecture : aucun décodage, aucun
- * `requestAnimationFrame`, aucun `stopAtTick`. Ce scénario rejoue les six
- * gestes que l'utilisateur a signalés, dans un vrai Chrome, sur une vraie
- * compilation locale, et rend un verdict mesuré par invariant.
+ * `requestAnimationFrame`, aucun `stopAtTick`. Ce scénario rejoue des gestes
+ * de lecture dans un vrai Chrome sur une vraie compilation locale.
  *
  *   1. Jouer une plage      : le ▶ d'une piste démarre à son cue, jamais à 0,
  *                             le son avance et la voie s'arrête à la fin.
@@ -16,6 +15,8 @@
  *                             pistes reviennent.
  *   5. Réouvrir             : fermer/rouvrir la popup → les pistes sont là.
  *   6. Filtre verrouillé    : pendant le mix, la recherche est désactivée.
+ *   7. Jouer une ligne      : une première demande de déverrouillage en attente
+ *                             ne bloque pas le lancement et la lecture avance.
  *
  * Invariants de sûreté :
  *   - SKIP (succès, code 0) si aucun Chrome n'est disponible, si la fixture
@@ -426,6 +427,45 @@ async function invariantSearchLocked() {
   return verdict.ok;
 }
 
+// Parent row play must not wait indefinitely for the first audio unlock.
+async function invariantRowPlayWhileUnlockPending() {
+  const verdict = await evaluate(`(async function () {
+    var s = window.__scn;
+    var button = document.querySelector('#queue-body .queue-row .queue-play');
+    if (!button) return { ok: false, detail: { reason: 'bouton de ligne absent' } };
+    ['A', 'B'].forEach(function (deck) {
+      var player = s.player(deck);
+      if (player && player.pauseVideo) player.pauseVideo();
+    });
+    var original = window.AudioEngine.resume;
+    var calls = 0;
+    window.AudioEngine.resume = function () {
+      calls += 1;
+      if (calls === 1) return new Promise(function () {});
+      return original.apply(this, arguments);
+    };
+    try {
+      button.click();
+      var started = await s.until(function () {
+        return ['A', 'B'].some(function (deck) {
+          var player = s.player(deck);
+          return window.DeckRuntime.get(deck).owner === 'manual'
+            && player && player.getPlayerState() === 1 && s.cur(deck) > 0;
+        });
+      }, 10000);
+      var deck = ['A', 'B'].find(function (d) { return window.DeckRuntime.get(d).owner === 'manual'; });
+      var first = deck ? s.cur(deck) : null;
+      await s.sleep(1000);
+      var second = deck ? s.cur(deck) : null;
+      return { ok: started && second > first, detail: { deck: deck || null, first: first, after: second, resumeCalls: calls } };
+    } finally {
+      window.AudioEngine.resume = original;
+    }
+  })()`);
+  record('7. ▶ de ligne avec déverrouillage en attente', verdict);
+  return verdict.ok;
+}
+
 // --- Déroulé --------------------------------------------------------------
 
 // Le serveur journalise chaque requête (`requestLogger`). Ce scénario fait des
@@ -467,6 +507,7 @@ async function run() {
   await invariantRestore();
   await invariantReopen();
   await invariantSearchLocked();
+  await invariantRowPlayWhileUnlockPending();
 
   const failed = results.filter((entry) => !entry.ok);
   console.log('');
